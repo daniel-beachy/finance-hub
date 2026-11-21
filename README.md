@@ -36,6 +36,8 @@ npm run serve
 
 Then open http://127.0.0.1:5202.
 
+On a Mac, `npm run fh -- app` (also part of `install`) builds **Finance Hub.app** into `~/Applications`: double-click it and the dashboard opens in its own window. The app starts the local server and stops it when you quit. It's compiled on your Mac from `packages/server/macos/FinanceHub.swift` with the Xcode command line tools, so nothing is downloaded. Run it again after pulling changes to rebuild the dashboard.
+
 ## Commands
 
 | Command | What it does |
@@ -53,6 +55,7 @@ Then open http://127.0.0.1:5202.
 | `npm run fh -- restore <file>` | Replace the database with a backup (asks first; keeps the old one) |
 | `npm run fh -- replay` | Rebuild everything Plaid sent from the raw archive into a new file, and compare it with the live database |
 | `npm run fh -- install` | Run `fh sync` every day at 06:30 (a launchd job), register the MCP server with Claude Code and print Claude desktop's config; `uninstall` turns the sync off |
+| `npm run fh -- app` | Build the dashboard and Finance Hub.app (macOS), a window you double-click to open it |
 | `npm run fh -- serve` | Start the dashboard and API on port 5202 |
 | `npm run fh -- env sandbox` | Choose Sandbox or Production for new links |
 | `npm run fh -- sandbox-link` | Create a test connection to Plaid's fake bank |

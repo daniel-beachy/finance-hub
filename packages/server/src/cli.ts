@@ -32,6 +32,7 @@ import {
 import initSqlJs from "sql.js";
 import { type BackupResult, runBackup } from "./backup.ts";
 import { type AppContext, openContext } from "./context.ts";
+import { appBuildBlocker, buildDashboard, buildMacApp } from "./macApp.ts";
 import { runMcpServer } from "./mcp.ts";
 import { replayToFile, restoreDatabase } from "./recovery.ts";
 import {
@@ -71,8 +72,11 @@ const HELP = `fh: Finance Hub
   fh replay [--out FILE]        Rebuild Plaid data from the raw archive into a new file
                                 and compare it with the live database
   fh install [--print]          Run "fh sync" every day at 06:30 (launchd), register the
-                                MCP server with Claude Code, and print Claude desktop's config
+                                MCP server with Claude Code, print Claude desktop's config,
+                                and build the Finance Hub app (see fh app)
   fh uninstall                  Stop the daily sync
+  fh app                        Build the dashboard and put Finance Hub.app in
+                                ~/Applications: double-click it to open the dashboard
   fh serve [--port N]           Start the local dashboard and API
   fh mcp                        Run the MCP server for Claude over stdio
   fh sandbox-link [ins_id]      Create a Plaid Sandbox connection (no real bank)
@@ -109,6 +113,8 @@ export async function main(argv: string[]): Promise<number> {
       return installCommand("print" in flags.named);
     case "uninstall":
       return uninstallCommand();
+    case "app":
+      return appCommand();
     case "serve":
       return serveCommand(Number(flags.named.port) || DEFAULT_PORT);
     case "mcp":
@@ -387,7 +393,7 @@ async function restoreCommand(file: string | undefined, yes: boolean): Promise<n
     return 2;
   }
   if (await portInUse(DEFAULT_PORT)) {
-    console.error(`Something is running on port ${DEFAULT_PORT}. Stop "fh serve" first.`);
+    console.error(`Something is running on port ${DEFAULT_PORT}. Quit the Finance Hub app (or stop "fh serve") first.`);
     return 1;
   }
   const ctx = await openContext();
@@ -470,8 +476,37 @@ async function installCommand(printOnly: boolean): Promise<number> {
     console.log(`\nRegistered the "${MCP_NAME}" MCP server with Claude Code (user scope). Check it with: claude mcp list`);
   }
   console.log(desktop);
+  await installApp();
   await notify("The daily sync is installed. Notifications like this one tell you when something needs you.");
   return 0;
+}
+
+/** Build the dashboard and Finance Hub.app. Returns false when it couldn't. */
+async function installApp(): Promise<boolean> {
+  const blocker = await appBuildBlocker();
+  if (blocker) {
+    console.log(`\nSkipped the Finance Hub app: ${blocker}. Use "fh serve" instead.`);
+    return false;
+  }
+  const ctx = await openContext();
+  const options = { ...defaultPlistOptions(""), port: DEFAULT_PORT, log: join(ctx.paths.logs, "app.log") };
+  ctx.close();
+  try {
+    console.log("\nBuilding the dashboard and the Finance Hub app (under a minute)...");
+    await buildDashboard(options);
+    const path = await buildMacApp(options);
+    console.log(`Finance Hub.app is in ${dirname(path)}. Double-click it, or find it with Spotlight (⌘ Space, "Finance Hub").`);
+    console.log("To keep it in the Dock: open it, then right-click its Dock icon > Options > Keep in Dock.");
+    return true;
+  } catch (err) {
+    const e = err as { stderr?: string; message?: string };
+    console.log(`\nCouldn't build the Finance Hub app: ${(e.stderr || e.message || String(err)).trim().slice(0, 2000)}`);
+    return false;
+  }
+}
+
+async function appCommand(): Promise<number> {
+  return (await installApp()) ? 0 : 1;
 }
 
 /** Quote a word for a shell command line only when it needs it. */
