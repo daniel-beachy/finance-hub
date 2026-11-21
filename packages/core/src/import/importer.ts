@@ -7,6 +7,7 @@ import { taxTreatment } from "../sync/sync.ts";
 import { fidelityActivityParser, fidelityPositionsParser, netBenefitsParser } from "./fidelity.ts";
 import { ofxParser } from "./ofx.ts";
 import { type FileAccount, type FileAccountType, type FileParser, ParseError, type ParsedFile } from "./types.ts";
+import { classifySecurity } from "../wealth.ts";
 
 /** In detection order: the first parser whose `detect` accepts a file reads it. */
 export const PARSERS: FileParser[] = [ofxParser, fidelityPositionsParser, fidelityActivityParser, netBenefitsParser];
@@ -317,7 +318,7 @@ async function securityFor(deps: CoreDeps, ticker: string | null, name: string |
     ticker,
     name,
     isCash ? "cash" : null,
-    isCash ? "cash" : "other",
+    isCash ? "cash" : classifySecurity(ticker, name, null),
   ]);
   return id;
 }

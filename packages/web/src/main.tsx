@@ -7,6 +7,7 @@ import { Shell } from "./components/Shell.tsx";
 import { Accounts } from "./pages/Accounts.tsx";
 import { Budget } from "./pages/Budget.tsx";
 import { Home } from "./pages/Home.tsx";
+import { Investments } from "./pages/Investments.tsx";
 import { NetWorth } from "./pages/NetWorth.tsx";
 import { Recurring } from "./pages/Recurring.tsx";
 import { Review } from "./pages/Review.tsx";
@@ -33,6 +34,7 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/budget" element={<Budget />} />
             <Route path="/recurring" element={<Recurring />} />
             <Route path="/net-worth" element={<NetWorth />} />
+            <Route path="/investments" element={<Investments />} />
             <Route path="/accounts" element={<Accounts />} />
             <Route path="/rules" element={<Rules />} />
             <Route path="*" element={<Navigate to="/" replace />} />

@@ -23,6 +23,14 @@ import type {
   UnmatchedAccount,
   UpcomingCharge,
   WeeklyDigest,
+  Allocation,
+  ContributionLine,
+  EquityView,
+  GrantView,
+  NetWorthAccount,
+  NetWorthBreakdown,
+  Position,
+  Snapshot,
 } from "@finance-hub/core";
 
 export type {
@@ -50,6 +58,14 @@ export type {
   UnmatchedAccount,
   UpcomingCharge,
   WeeklyDigest,
+  Allocation,
+  ContributionLine,
+  EquityView,
+  GrantView,
+  NetWorthAccount,
+  NetWorthBreakdown,
+  Position,
+  Snapshot,
 };
 
 export interface RecurringData {
@@ -97,6 +113,18 @@ export interface NetWorthData {
   now: Status["net_worth"];
   history: NetWorthPoint[];
   accounts: AccountView[];
+  breakdown: NetWorthBreakdown;
+  snapshots: Snapshot[];
+  equity: EquityView;
+}
+
+export interface InvestmentsData {
+  today: string;
+  year: number;
+  allocation: Allocation;
+  contributions: ContributionLine[];
+  hsa_coverage: "self" | "family";
+  equity: EquityView;
 }
 
 export class ApiError extends Error {

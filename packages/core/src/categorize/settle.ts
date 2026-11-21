@@ -1,5 +1,6 @@
 import type { SqlDriver } from "../db/driver.ts";
-import type { CoreDeps } from "../deps.ts";
+import { type CoreDeps, localDate } from "../deps.ts";
+import { closeQuarter, refreshSecurityClasses } from "../wealth.ts";
 import { refreshAlerts } from "../alerts.ts";
 import { refreshRecurring } from "../recurring.ts";
 import { refreshReviewQueue } from "../review.ts";
@@ -273,6 +274,10 @@ export interface SettleResult {
   recurring: number;
   /** Open alerts. */
   alerts: number;
+  /** Securities whose asset class the classifier changed. */
+  classified: number;
+  /** The quarter end just snapshotted, or null. */
+  quarter_closed: string | null;
 }
 
 export async function settle(deps: Pick<CoreDeps, "db" | "now" | "newId">): Promise<SettleResult> {
@@ -313,7 +318,10 @@ export async function settle(deps: Pick<CoreDeps, "db" | "now" | "newId">): Prom
     // Recurring series depend on categories (transfers are left out), and alerts on both.
     const recurring = await refreshRecurring(deps);
     const alerts = await refreshAlerts(deps);
-    return { merchants_created, pairs_made: pairs.length, pairs_dissolved, changed, queued, recurring, alerts };
+    // Investments: classify new securities, and keep a net worth snapshot per quarter end.
+    const classified = await refreshSecurityClasses(db);
+    const quarter_closed = await closeQuarter(deps, localDate(deps.now()));
+    return { merchants_created, pairs_made: pairs.length, pairs_dissolved, changed, queued, recurring, alerts, classified, quarter_closed };
   });
 }
 

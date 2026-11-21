@@ -227,12 +227,15 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
       ]);
     }
 
+    const finalBalance = new Map<AccountKey, number>();
     for (const [key, date, cents] of buildBalances(rng, txs, start, asOf)) {
       await db.run(
         "INSERT INTO balances (account_id, as_of, current_cents, source) VALUES (?, ?, ?, 'file')",
         [accountIds.get(key)!, date, cents],
       );
+      finalBalance.set(key, cents);
     }
+    await buildWealth(db, { newId, accountIds, finalBalance, start, asOf, stamp });
   });
 
   // The demo's clock is pinned to its last day of data, so "this month"
@@ -283,7 +286,147 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   await setSetting(db, "review_since", addDays(asOf, -45));
   await settle({ db, now: () => new Date(stamp), newId });
 
-  return { accounts: ACCOUNTS.length, transactions: txs.length, from: start, to: asOf };
+  return { accounts: ACCOUNTS.length + 2, transactions: txs.length, from: start, to: asOf };
+}
+
+// ---------------------------------------------------------------------------
+// Net worth and investments (M7): positions, contributions, manual accounts,
+// an RSU grant and the quarterly snapshots from before the data starts.
+
+/** Prices per share; NMBS is the fictional employer, Nimbus Labs. */
+const PRICES: Record<string, { name: string; type: string; price: number }> = {
+  FSKAX: { name: "Fidelity Total Market Index Fund", type: "mutual fund", price: 171.42 },
+  FXAIX: { name: "Fidelity 500 Index Fund", type: "mutual fund", price: 228.15 },
+  FTIHX: { name: "Fidelity Total International Index Fund", type: "mutual fund", price: 16.08 },
+  FXNAX: { name: "Fidelity U.S. Bond Index Fund", type: "mutual fund", price: 10.62 },
+  SPAXX: { name: "Fidelity Government Money Market Fund", type: "cash", price: 1 },
+  FDRXX: { name: "Fidelity Government Cash Reserves", type: "cash", price: 1 },
+  NMBS: { name: "Nimbus Labs Inc", type: "equity", price: 84.3 },
+  "": { name: "Nimbus Labs 2055 Target Date Trust", type: "mutual fund", price: 27.9 },
+};
+
+/** Each investment account's mix: [ticker, share of the balance]. The last takes the remainder. */
+const MIXES: Partial<Record<AccountKey, [string, number][]>> = {
+  brokerage: [["FSKAX", 0.52], ["FTIHX", 0.18], ["NMBS", 0.2], ["SPAXX", 0.1]],
+  ira: [["FXAIX", 0.6], ["FXNAX", 0.3], ["FTIHX", 0.1]],
+  roth: [["FSKAX", 0.7], ["FTIHX", 0.3]],
+  k401: [["", 0.45], ["FXAIX", 0.4], ["FXNAX", 0.15]],
+  hsa: [["FXAIX", 0.8], ["FDRXX", 0.2]],
+};
+
+/** Monthly contributions the plan reports, in cents, and the Roth's yearly lump sum. */
+const MONTHLY_CONTRIBUTION: Partial<Record<AccountKey, number>> = { k401: 190_000, hsa: 30_000 };
+
+async function buildWealth(
+  db: SqlDriver,
+  ctx: { newId: () => string; accountIds: Map<AccountKey, string>; finalBalance: Map<AccountKey, number>; start: string; asOf: string; stamp: string },
+): Promise<void> {
+  const { newId, accountIds, finalBalance, start, asOf, stamp } = ctx;
+
+  // A second person, so contribution limits show per person.
+  const partner = newId();
+  await db.run("INSERT INTO owners (id, name) VALUES (?, ?)", [partner, "Jordan"]);
+  await db.run("UPDATE accounts SET owner_id = ? WHERE id = ?", [partner, accountIds.get("roth")!]);
+
+  const securityIds = new Map<string, string>();
+  for (const [ticker, s] of Object.entries(PRICES)) {
+    const id = newId();
+    securityIds.set(ticker, id);
+    await db.run("INSERT INTO securities (id, ticker, name, type) VALUES (?, ?, ?, ?)", [id, ticker || null, s.name, s.type]);
+  }
+
+  // Latest positions add up to each account's final balance exactly.
+  for (const [key, mix] of Object.entries(MIXES) as [AccountKey, [string, number][]][]) {
+    const balance = finalBalance.get(key)!;
+    let left = balance;
+    for (const [i, [ticker, share]] of mix.entries()) {
+      const price = PRICES[ticker]!.price;
+      const cents = i === mix.length - 1 ? left : Math.round(balance * share);
+      left -= cents;
+      const quantity = Math.round((cents / 100 / price) * 1000) / 1000;
+      await db.run(
+        "INSERT INTO holdings (account_id, security_id, as_of, quantity, price, value_cents, cost_basis_cents) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        [accountIds.get(key)!, securityIds.get(ticker)!, asOf, quantity, price, cents, Math.round(cents * 0.82)],
+      );
+    }
+  }
+
+  // Contributions as the plan reports them (our sign: money in is positive).
+  let n = 0;
+  const contribute = async (key: AccountKey, date: string, cents: number) => {
+    n++;
+    await db.run(
+      `INSERT INTO investment_transactions (id, account_id, external_id, date, type, subtype, amount_cents, description)
+       VALUES (?, ?, ?, ?, 'cash', 'contribution', ?, 'CONTRIBUTION')`,
+      [newId(), accountIds.get(key)!, `demo-inv-${n}`, date, cents],
+    );
+  };
+  for (let month = start.slice(0, 7); `${month}-15` <= asOf; month = shiftMonth(month, 1)) {
+    for (const [key, cents] of Object.entries(MONTHLY_CONTRIBUTION) as [AccountKey, number][]) await contribute(key, `${month}-15`, cents);
+    if (month.endsWith("-02")) await contribute("roth", `${month}-20`, 600_000);
+  }
+
+  // Things no bank feeds: a car, its loan (left a while, so it shows as due for an update).
+  const manual: [string, "property" | "loan", string, [number, number][]][] = [
+    ["2021 Hatchback", "property", "vehicle", [[-400, 2_150_000], [-220, 1_980_000], [-40, 1_820_000]]],
+    ["Hatchback loan", "loan", "auto", [[-400, -1_420_000], [-220, -1_060_000], [-130, -940_000]]],
+  ];
+  for (const [name, type, subtype, points] of manual) {
+    const id = newId();
+    await db.run(
+      `INSERT INTO accounts (id, owner_id, name, type, subtype, tax_treatment, feed, created_at) VALUES (?, ?, ?, ?, ?, 'none', 'manual', ?)`,
+      [id, DEFAULT_OWNER_ID, name, type, subtype, stamp],
+    );
+    for (const [days, cents] of points) {
+      await db.run("INSERT INTO balances (account_id, as_of, current_cents, source) VALUES (?, ?, ?, 'manual')", [id, addDays(asOf, days), cents]);
+    }
+  }
+
+  // An RSU grant at the fictional employer: 160 shares, quarterly over four years.
+  const vests: { date: string; shares: number }[] = [];
+  for (let i = 0; i < 16; i++) vests.push({ date: addMonths("2025-06-15", i * 3), shares: 10 });
+  await db.run(
+    "INSERT INTO equity_grants (id, owner_id, kind, ticker, grant_date, label, details, created_at, updated_at) VALUES (?, ?, 'rsu', 'NMBS', '2025-03-15', '2025 new-hire grant', ?, ?, ?)",
+    [newId(), DEFAULT_OWNER_ID, JSON.stringify({ vests }), stamp, stamp],
+  );
+
+  // Two years of quarterly snapshots from before the data starts, as if
+  // brought in from a spreadsheet: smaller the further back they go.
+  const firstQuarter = quarterEndBefore(start);
+  const base: Record<string, number> = { cash: 0, taxable: 0, roth: 0, traditional: 0, hsa: 0, credit: -320_000 };
+  for (const a of ACCOUNTS) {
+    if (a.type === "credit") continue;
+    const bucket = a.type === "depository" ? "cash" : a.tax;
+    base[bucket] = (base[bucket] ?? 0) + a.start;
+  }
+  for (let i = 0; i < 8; i++) {
+    const date = shiftQuarter(firstQuarter, -i);
+    const scale = 1 - 0.045 * (i + 1);
+    for (const [bucket, cents] of Object.entries(base)) {
+      if (cents === 0) continue;
+      await db.run("INSERT INTO net_worth_snapshots (date, bucket, cents, source, note, created_at) VALUES (?, ?, ?, 'import', 'Spreadsheet', ?)", [
+        date,
+        bucket,
+        bucket === "credit" ? Math.round(cents * (1 - 0.05 * i)) : Math.round(cents * scale),
+        stamp,
+      ]);
+    }
+  }
+}
+
+/** The last quarter end before a date. */
+function quarterEndBefore(date: string): string {
+  const y = Number(date.slice(0, 4));
+  const md = date.slice(5);
+  if (md > "09-30") return `${y}-09-30`;
+  if (md > "06-30") return `${y}-06-30`;
+  if (md > "03-31") return `${y}-03-31`;
+  return `${y - 1}-12-31`;
+}
+
+function shiftQuarter(quarterEnd: string, delta: number): string {
+  const month = shiftMonth(quarterEnd.slice(0, 7), delta * 3);
+  return lastDayOfMonth(month);
 }
 
 function shiftMonth(month: string, delta: number): string {

@@ -21,6 +21,9 @@ import { type CoreDeps, localDate } from "./deps.ts";
 import { InvalidInput, NotFound } from "./errors.ts";
 import { getTransaction, type TransactionView } from "./queries.ts";
 import { UNCATEGORIZED } from "./seed/categories.ts";
+import { DEFAULT_OWNER_ID } from "./db/seed.ts";
+import { addMonths } from "./recurring.ts";
+import { ASSET_CLASSES, type AssetClass, BUCKETS, classifySecurity, type GrantDetails, TAX_TREATMENTS, type TaxTreatment, type Vest } from "./wealth.ts";
 
 /**
  * Everything a person or Claude can change: transactions, rules, transfer
@@ -1063,7 +1066,401 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
       await db.run("UPDATE alerts SET dismissed_at = ? WHERE id = ?", [before?.dismissed_at ?? null, row.entity_id]);
       return null;
     }
+    case "row":
+      return reverseRow(deps, row);
     default:
       return `changes to a ${row.entity} can't be undone`;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Net worth and investments (M7): account settings, manual accounts and
+// balances, security classes, equity grants and net worth snapshots. Each
+// edit is a row change, logged with the columns it touched, so undo puts
+// exactly those columns back.
+
+type Row = Record<string, SqlValue>;
+
+/** Tables a row change may touch. */
+const ROW_TABLES = new Set(["accounts", "balances", "securities", "equity_grants", "net_worth_snapshots", "owners", "settings"]);
+
+const ACCOUNT_COLUMNS = [
+  "connection_id",
+  "owner_id",
+  "plaid_account_id",
+  "name",
+  "official_name",
+  "mask",
+  "type",
+  "subtype",
+  "tax_treatment",
+  "tax_treatment_set_by",
+  "currency",
+  "feed",
+  "include_in_net_worth",
+  "closed_at",
+  "created_at",
+];
+const GRANT_COLUMNS = ["owner_id", "kind", "ticker", "grant_date", "label", "details", "created_at", "updated_at"];
+
+function where(key: Row): { sql: string; values: SqlValue[] } {
+  const cols = Object.keys(key);
+  return { sql: cols.map((c) => `${c} = ?`).join(" AND "), values: cols.map((c) => key[c] ?? null) };
+}
+
+async function readRow(db: SqlDriver, table: string, key: Row, cols: string[]): Promise<Row | null> {
+  const w = where(key);
+  return (await first<Row>(db, `SELECT ${cols.join(", ")} FROM ${table} WHERE ${w.sql}`, w.values)) ?? null;
+}
+
+async function writeRow(db: SqlDriver, table: string, key: Row, cols: string[], values: Row | null): Promise<void> {
+  const w = where(key);
+  const exists = await first<{ n: number }>(db, `SELECT 1 AS n FROM ${table} WHERE ${w.sql}`, w.values);
+  if (values === null) {
+    if (exists) await db.run(`DELETE FROM ${table} WHERE ${w.sql}`, w.values);
+    return;
+  }
+  if (exists) {
+    await db.run(`UPDATE ${table} SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE ${w.sql}`, [...cols.map((c) => values[c] ?? null), ...w.values]);
+  } else {
+    const all = [...Object.keys(key), ...cols];
+    await db.run(`INSERT INTO ${table} (${all.join(", ")}) VALUES (${all.map(() => "?").join(", ")})`, [
+      ...Object.keys(key).map((c) => key[c] ?? null),
+      ...cols.map((c) => values[c] ?? null),
+    ]);
+  }
+}
+
+/** Set a row's columns (or delete it with null), and log it. Returns whether anything changed. */
+async function changeRow(deps: Deps, batch: Batch, table: string, key: Row, cols: string[], next: Row | null): Promise<boolean> {
+  if (!ROW_TABLES.has(table)) throw new Error(`Row changes to ${table} aren't allowed`);
+  const before = await readRow(deps.db, table, key, cols);
+  const after = next === null ? null : Object.fromEntries(cols.map((c) => [c, next[c] ?? null]));
+  if (JSON.stringify(before) === JSON.stringify(after)) return false;
+  await writeRow(deps.db, table, key, cols, after);
+  await log(deps, batch, "row", JSON.stringify({ table, key, cols }), before, after);
+  return true;
+}
+
+async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
+  const { table, key, cols } = JSON.parse(row.entity_id) as { table: string; key: Row; cols: string[] };
+  if (!ROW_TABLES.has(table)) return `changes to ${table} can't be undone`;
+  const current = await readRow(deps.db, table, key, cols);
+  if (JSON.stringify(current) !== (row.after ?? "null")) return `the ${table.replace(/_/g, " ").replace(/s$/, "")} was changed again afterwards`;
+  try {
+    await writeRow(deps.db, table, key, cols, row.before ? (JSON.parse(row.before) as Row) : null);
+  } catch (err) {
+    // An owner another account now uses, say: leave it rather than break the link.
+    if (err instanceof Error && /FOREIGN KEY/i.test(err.message)) return `the ${table.replace(/_/g, " ").replace(/s$/, "")} is still in use`;
+    throw err;
+  }
+  return null;
+}
+
+const ACCOUNT_TYPES = new Set(["depository", "credit", "investment", "loan", "property", "other"]);
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Find an owner by name, or add one. */
+async function ownerFor(deps: Deps, batch: Batch, name: string): Promise<string> {
+  const trimmed = name.trim();
+  if (!trimmed) throw new InvalidInput("owner name can't be empty");
+  const found = await first<{ id: string }>(deps.db, "SELECT id FROM owners WHERE LOWER(name) = LOWER(?)", [trimmed]);
+  if (found) return found.id;
+  const id = deps.newId();
+  await changeRow(deps, batch, "owners", { id }, ["name"], { name: trimmed });
+  return id;
+}
+
+/** Debts are stored negative. A positive amount for a loan or card means what's owed. */
+function signed(type: string, cents: number): number {
+  if (!Number.isInteger(cents)) throw new InvalidInput("balance_cents must be a whole number of cents");
+  return (type === "loan" || type === "credit") && cents > 0 ? -cents : cents;
+}
+
+export interface AccountPatch {
+  tax_treatment?: TaxTreatment;
+  include_in_net_worth?: boolean;
+  /** Whose account it is; a new name adds an owner. */
+  owner_name?: string;
+  /** Manual accounts only. */
+  name?: string;
+  /** Manual accounts only: close it (it leaves net worth, its history stays). */
+  closed?: boolean;
+}
+
+/** Change how an account is treated: tax treatment, whether it counts, whose it is. */
+export async function updateAccount(deps: Deps, id: string, patch: AccountPatch, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
+  const { db } = deps;
+  const current = await readRow(db, "accounts", { id }, ACCOUNT_COLUMNS);
+  if (!current) throw new NotFound(`No account with id ${id}`);
+  if (patch.tax_treatment !== undefined && !(TAX_TREATMENTS as readonly string[]).includes(patch.tax_treatment)) {
+    throw new InvalidInput(`tax_treatment must be one of ${TAX_TREATMENTS.join(", ")}`);
+  }
+  if ((patch.name !== undefined || patch.closed !== undefined) && current.feed !== "manual") {
+    throw new InvalidInput("Only manual accounts can be renamed or closed here");
+  }
+  const actor = options.actor ?? "user";
+  return inBatch(deps, actor, options.tool ?? "update_account", async (batch) => {
+    const next: Row = { ...current };
+    if (patch.tax_treatment !== undefined) {
+      next.tax_treatment = patch.tax_treatment;
+      next.tax_treatment_set_by = actor;
+    }
+    if (patch.include_in_net_worth !== undefined) next.include_in_net_worth = patch.include_in_net_worth ? 1 : 0;
+    if (patch.owner_name !== undefined) next.owner_id = await ownerFor(deps, batch, patch.owner_name);
+    if (patch.name !== undefined) {
+      if (!patch.name.trim()) throw new InvalidInput("name can't be empty");
+      next.name = patch.name.trim();
+    }
+    if (patch.closed !== undefined) next.closed_at = patch.closed ? localDate(deps.now()) : null;
+    await changeRow(deps, batch, "accounts", { id }, ACCOUNT_COLUMNS, next);
+    return done(batch);
+  });
+}
+
+export interface ManualAccountInput {
+  name: string;
+  type: "depository" | "credit" | "investment" | "loan" | "property" | "other";
+  /** e.g. home, vehicle, mortgage, student, fsa. */
+  subtype?: string | null;
+  tax_treatment?: TaxTreatment;
+  /** Worth to the owner; a positive amount for a loan or card is what's owed. */
+  balance_cents: number;
+  as_of?: string;
+  owner_name?: string;
+}
+
+/** Add an account no bank feeds: a house, a car, a loan, an FSA. Its balance is entered by hand. */
+export async function createManualAccount(
+  deps: Deps,
+  input: ManualAccountInput,
+  options: { actor?: Actor; tool?: string } = {},
+): Promise<EditResult & { account_id: string }> {
+  if (!input.name?.trim()) throw new InvalidInput("name is required");
+  if (!ACCOUNT_TYPES.has(input.type)) throw new InvalidInput(`type must be one of ${[...ACCOUNT_TYPES].join(", ")}`);
+  if (input.tax_treatment !== undefined && !(TAX_TREATMENTS as readonly string[]).includes(input.tax_treatment)) {
+    throw new InvalidInput(`tax_treatment must be one of ${TAX_TREATMENTS.join(", ")}`);
+  }
+  const asOf = input.as_of ?? localDate(deps.now());
+  if (!DATE.test(asOf)) throw new InvalidInput("as_of must look like 2026-11-21");
+  const cents = signed(input.type, input.balance_cents);
+  const actor = options.actor ?? "user";
+  return inBatch(deps, actor, options.tool ?? "add_manual_account", async (batch) => {
+    const id = deps.newId();
+    const owner = input.owner_name ? await ownerFor(deps, batch, input.owner_name) : DEFAULT_OWNER_ID;
+    await changeRow(deps, batch, "accounts", { id }, ACCOUNT_COLUMNS, {
+      connection_id: null,
+      owner_id: owner,
+      plaid_account_id: null,
+      name: input.name.trim(),
+      official_name: null,
+      mask: null,
+      type: input.type,
+      subtype: input.subtype?.trim() || null,
+      tax_treatment: input.tax_treatment ?? "none",
+      tax_treatment_set_by: input.tax_treatment ? actor : null,
+      currency: "USD",
+      feed: "manual",
+      include_in_net_worth: 1,
+      closed_at: null,
+      created_at: deps.now().toISOString(),
+    });
+    await changeRow(deps, batch, "balances", { account_id: id, as_of: asOf }, ["current_cents", "available_cents", "limit_cents", "source"], {
+      current_cents: cents,
+      source: "manual",
+    });
+    return { ...done(batch), account_id: id };
+  });
+}
+
+/** Record a manual account's balance on a date (today by default). */
+export async function setManualBalance(
+  deps: Deps,
+  accountId: string,
+  balanceCents: number,
+  asOf?: string,
+  options: { actor?: Actor; tool?: string } = {},
+): Promise<EditResult> {
+  const account = await first<{ type: string; feed: string }>(deps.db, "SELECT type, feed FROM accounts WHERE id = ?", [accountId]);
+  if (!account) throw new NotFound(`No account with id ${accountId}`);
+  if (account.feed !== "manual") throw new InvalidInput("Balances come from the bank for this account; only manual accounts take one by hand");
+  const date = asOf ?? localDate(deps.now());
+  if (!DATE.test(date)) throw new InvalidInput("as_of must look like 2026-11-21");
+  const cents = signed(account.type, balanceCents);
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "set_manual_balance", async (batch) => {
+    await changeRow(deps, batch, "balances", { account_id: accountId, as_of: date }, ["current_cents", "available_cents", "limit_cents", "source"], {
+      current_cents: cents,
+      source: "manual",
+    });
+    return done(batch);
+  });
+}
+
+/** Set a security's asset class by hand, or hand it back to the classifier with null. */
+export async function setSecurityClass(
+  deps: Deps,
+  id: string,
+  assetClass: AssetClass | null,
+  options: { actor?: Actor; tool?: string } = {},
+): Promise<EditResult> {
+  const s = await first<{ ticker: string | null; name: string | null; type: string | null }>(deps.db, "SELECT ticker, name, type FROM securities WHERE id = ?", [id]);
+  if (!s) throw new NotFound(`No security with id ${id}`);
+  if (assetClass !== null && !ASSET_CLASSES.includes(assetClass)) throw new InvalidInput(`asset_class must be one of ${ASSET_CLASSES.join(", ")}`);
+  const actor = options.actor ?? "user";
+  return inBatch(deps, actor, options.tool ?? "set_security_class", async (batch) => {
+    await changeRow(deps, batch, "securities", { id }, ["asset_class", "asset_class_set_by"], {
+      asset_class: assetClass ?? classifySecurity(s.ticker, s.name, s.type),
+      asset_class_set_by: assetClass === null ? null : actor,
+    });
+    return done(batch);
+  });
+}
+
+export interface GrantSchedule {
+  /** The first vest date. */
+  start: string;
+  /** Months between vests: 1, 3, 6 or 12. */
+  every_months: number;
+  count: number;
+  total_shares?: number;
+  total_value_cents?: number;
+}
+
+/** Even vests from a schedule: the remainder of shares or cents lands on the last vest. */
+export function evenVests(s: GrantSchedule): Vest[] {
+  if (!DATE.test(s.start)) throw new InvalidInput("schedule.start must look like 2027-02-15");
+  if (!Number.isInteger(s.count) || s.count < 1 || s.count > 120) throw new InvalidInput("schedule.count must be 1 to 120");
+  if (![1, 3, 6, 12].includes(s.every_months)) throw new InvalidInput("schedule.every_months must be 1, 3, 6 or 12");
+  if (s.total_shares === undefined && s.total_value_cents === undefined) throw new InvalidInput("schedule needs total_shares or total_value_cents");
+  const vests: Vest[] = [];
+  for (let i = 0; i < s.count; i++) {
+    const v: Vest = { date: addMonths(s.start, i * s.every_months) };
+    if (s.total_shares !== undefined) {
+      const each = Math.floor((s.total_shares / s.count) * 1000) / 1000;
+      v.shares = i === s.count - 1 ? Math.round((s.total_shares - each * (s.count - 1)) * 1000) / 1000 : each;
+    }
+    if (s.total_value_cents !== undefined) {
+      const each = Math.floor(s.total_value_cents / s.count);
+      v.value_cents = i === s.count - 1 ? s.total_value_cents - each * (s.count - 1) : each;
+    }
+    vests.push(v);
+  }
+  return vests;
+}
+
+export interface GrantInput {
+  /** Give an id to change a grant; leave it out to add one. */
+  id?: string;
+  kind: "rsu" | "espp";
+  ticker: string;
+  grant_date: string;
+  label?: string | null;
+  /** Either the vests themselves or an even schedule. */
+  vests?: Vest[];
+  schedule?: GrantSchedule;
+  price_cents?: number;
+  note?: string;
+  owner_name?: string;
+}
+
+/** Add or change an RSU or ESPP grant and its vest schedule. */
+export async function saveEquityGrant(deps: Deps, input: GrantInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { grant_id: string }> {
+  if (input.kind !== "rsu" && input.kind !== "espp") throw new InvalidInput("kind must be rsu or espp");
+  if (!input.ticker?.trim()) throw new InvalidInput("ticker is required");
+  if (!DATE.test(input.grant_date ?? "")) throw new InvalidInput("grant_date must look like 2026-11-15");
+  const vests = input.vests ?? (input.schedule ? evenVests(input.schedule) : []);
+  for (const v of vests) {
+    if (!DATE.test(v.date ?? "")) throw new InvalidInput("each vest needs a date like 2027-02-15");
+    if (v.shares === undefined && v.value_cents === undefined) throw new InvalidInput("each vest needs shares or value_cents");
+    if (v.shares !== undefined && !(v.shares > 0)) throw new InvalidInput("vest shares must be more than 0");
+    if (v.value_cents !== undefined && (!Number.isInteger(v.value_cents) || v.value_cents <= 0)) throw new InvalidInput("vest value_cents must be a whole number above 0");
+  }
+  if (input.price_cents !== undefined && (!Number.isInteger(input.price_cents) || input.price_cents <= 0)) throw new InvalidInput("price_cents must be a whole number above 0");
+  const existing = input.id ? await readRow(deps.db, "equity_grants", { id: input.id }, GRANT_COLUMNS) : null;
+  if (input.id && !existing) throw new NotFound(`No equity grant with id ${input.id}`);
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "save_equity_grant", async (batch) => {
+    const id = input.id ?? deps.newId();
+    const now = deps.now().toISOString();
+    const owner = input.owner_name ? await ownerFor(deps, batch, input.owner_name) : ((existing?.owner_id as string | undefined) ?? DEFAULT_OWNER_ID);
+    const details: GrantDetails = { vests: vests.map((v) => ({ date: v.date, ...(v.shares !== undefined ? { shares: v.shares } : {}), ...(v.value_cents !== undefined ? { value_cents: v.value_cents } : {}) })) };
+    if (input.price_cents !== undefined) details.price_cents = input.price_cents;
+    if (input.note?.trim()) details.note = input.note.trim();
+    await changeRow(deps, batch, "equity_grants", { id }, GRANT_COLUMNS, {
+      owner_id: owner,
+      kind: input.kind,
+      ticker: input.ticker.trim().toUpperCase(),
+      grant_date: input.grant_date,
+      label: input.label?.trim() || null,
+      details: JSON.stringify(details),
+      created_at: (existing?.created_at as string | null) ?? now,
+      updated_at: now,
+    });
+    return { ...done(batch), grant_id: id };
+  });
+}
+
+export async function deleteEquityGrant(deps: Deps, id: string, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
+  if (!(await readRow(deps.db, "equity_grants", { id }, ["kind"]))) throw new NotFound(`No equity grant with id ${id}`);
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "delete_equity_grant", async (batch) => {
+    await changeRow(deps, batch, "equity_grants", { id }, GRANT_COLUMNS, null);
+    return done(batch);
+  });
+}
+
+export interface SnapshotInput {
+  date: string;
+  /** Cents by bucket (cash, taxable, roth, traditional, hsa, property, vehicles, other, credit, loans). Debts negative. */
+  buckets: Record<string, number>;
+  note?: string;
+}
+
+/**
+ * Record net worth by bucket on a past date, from a spreadsheet or a
+ * statement. Replaces whatever that date held.
+ */
+export async function recordNetWorthSnapshot(deps: Deps, input: SnapshotInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
+  if (!DATE.test(input.date ?? "")) throw new InvalidInput("date must look like 2024-03-31");
+  if (input.date > localDate(deps.now())) throw new InvalidInput("a snapshot can't be in the future");
+  const entries = Object.entries(input.buckets ?? {});
+  if (entries.length === 0) throw new InvalidInput("buckets needs at least one amount");
+  for (const [bucket, cents] of entries) {
+    if (!(BUCKETS as readonly string[]).includes(bucket)) throw new InvalidInput(`Unknown bucket ${bucket}; use ${BUCKETS.join(", ")}`);
+    if (!Number.isInteger(cents)) throw new InvalidInput(`${bucket} must be a whole number of cents`);
+    if ((bucket === "credit" || bucket === "loans") && cents > 0) throw new InvalidInput(`${bucket} is a debt: give it as a negative amount`);
+  }
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "record_net_worth_snapshot", async (batch) => {
+    const now = deps.now().toISOString();
+    const existing = await deps.db.all<{ bucket: string }>("SELECT bucket FROM net_worth_snapshots WHERE date = ?", [input.date]);
+    const cols = ["cents", "source", "note", "created_at"];
+    for (const { bucket } of existing) {
+      if (!(bucket in input.buckets)) await changeRow(deps, batch, "net_worth_snapshots", { date: input.date, bucket }, cols, null);
+    }
+    for (const [bucket, cents] of entries) {
+      await changeRow(deps, batch, "net_worth_snapshots", { date: input.date, bucket }, cols, {
+        cents,
+        source: "import",
+        note: input.note?.trim() || null,
+        created_at: now,
+      });
+    }
+    return done(batch);
+  });
+}
+
+export async function deleteNetWorthSnapshot(deps: Deps, date: string, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
+  const rows = await deps.db.all<{ bucket: string }>("SELECT bucket FROM net_worth_snapshots WHERE date = ?", [date]);
+  if (rows.length === 0) throw new NotFound(`No snapshot on ${date}`);
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "delete_net_worth_snapshot", async (batch) => {
+    for (const { bucket } of rows) await changeRow(deps, batch, "net_worth_snapshots", { date, bucket }, ["cents", "source", "note", "created_at"], null);
+    return done(batch);
+  });
+}
+
+/** Whether the HSA limit is the self-only or the family one. */
+export async function setHsaCoverage(deps: Deps, coverage: "self" | "family", options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
+  if (coverage !== "self" && coverage !== "family") throw new InvalidInput("coverage must be self or family");
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "set_hsa_coverage", async (batch) => {
+    await changeRow(deps, batch, "settings", { key: "hsa_coverage" }, ["value"], { value: JSON.stringify(coverage) });
+    return done(batch);
+  });
 }

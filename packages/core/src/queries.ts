@@ -9,7 +9,11 @@ export interface AccountView {
   type: string;
   subtype: string | null;
   tax_treatment: string;
+  /** "user" or "claude" when set by hand; null when it came from the bank. */
+  tax_treatment_set_by: string | null;
   feed: string;
+  owner_name: string;
+  include_in_net_worth: number;
   current_cents: number | null;
   available_cents: number | null;
   balance_as_of: string | null;
@@ -31,10 +35,12 @@ export interface ConnectionView {
 
 export async function listAccounts(db: SqlDriver): Promise<AccountView[]> {
   return db.all<AccountView>(
-    `SELECT a.id, a.connection_id, a.name, a.official_name, a.mask, a.type, a.subtype, a.tax_treatment, a.feed,
+    `SELECT a.id, a.connection_id, a.name, a.official_name, a.mask, a.type, a.subtype, a.tax_treatment, a.tax_treatment_set_by, a.feed,
+       o.name AS owner_name, a.include_in_net_worth,
        b.current_cents, b.available_cents, b.as_of AS balance_as_of,
        (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id AND t.removed_at IS NULL) AS transaction_count
      FROM accounts a
+     JOIN owners o ON o.id = a.owner_id
      LEFT JOIN balances b ON b.account_id = a.id
        AND b.as_of = (SELECT MAX(as_of) FROM balances WHERE account_id = a.id)
      WHERE a.closed_at IS NULL

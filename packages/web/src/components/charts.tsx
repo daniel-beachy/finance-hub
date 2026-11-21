@@ -40,6 +40,8 @@ function Tooltip({ x, width, children }: { x: number; width: number; children: R
 export interface LinePoint {
   label: string;
   value: number;
+  /** A time (ms) to place the point by. Without it points are evenly spaced. */
+  t?: number;
 }
 
 /** One series over time, with a crosshair and a readout. */
@@ -56,16 +58,29 @@ export function LineChart({ points, height = 200 }: { points: LinePoint[]; heigh
   const yMax = ticks[ticks.length - 1]!;
   const innerW = Math.max(width - pad.left - pad.right, 1);
   const innerH = height - pad.top - pad.bottom;
-  const x = (i: number) => pad.left + (points.length === 1 ? innerW / 2 : (i / (points.length - 1)) * innerW);
+  const timed = points.length > 1 && points.every((p) => p.t !== undefined);
+  const t0 = points[0]?.t ?? 0;
+  const span = (points[points.length - 1]?.t ?? 0) - t0 || 1;
+  const x = (i: number) =>
+    pad.left + (points.length === 1 ? innerW / 2 : timed ? ((points[i]!.t! - t0) / span) * innerW : (i / (points.length - 1)) * innerW);
   const y = (v: number) => pad.top + innerH - ((v - yMin) / (yMax - yMin)) * innerH;
   const path = points.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.value).toFixed(1)}`).join("");
   const last = points.length - 1;
   const shown = hover ?? last;
-  const labelEvery = Math.max(1, Math.ceil(points.length / Math.max(Math.floor(innerW / 64), 1)));
+  // Axis labels from the newest back, each at least 64px from the one after it.
+  const labelled = new Set<number>();
+  for (let i = last, next = Number.POSITIVE_INFINITY; i >= 0; i--) {
+    if (next - x(i) >= 64) {
+      labelled.add(i);
+      next = x(i);
+    }
+  }
 
   const onMove = (clientX: number, rect: DOMRect) => {
-    const ratio = (clientX - rect.left - pad.left) / innerW;
-    setHover(Math.min(last, Math.max(0, Math.round(ratio * last))));
+    const px = clientX - rect.left;
+    let best = 0;
+    for (let i = 1; i <= last; i++) if (Math.abs(x(i) - px) < Math.abs(x(best) - px)) best = i;
+    setHover(best);
   };
 
   return (
@@ -91,7 +106,7 @@ export function LineChart({ points, height = 200 }: { points: LinePoint[]; heigh
             ))}
             {points.map(
               (p, i) =>
-                (last - i) % labelEvery === 0 && (
+                labelled.has(i) && (
                   <text
                     // biome-ignore lint/suspicious/noArrayIndexKey: points are a fixed time series
                     key={p.label + i}

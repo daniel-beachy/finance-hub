@@ -8,7 +8,7 @@ import { type McpContext, TOOLS } from "./tools.ts";
  */
 
 export const SERVER_NAME = "finance-hub";
-export const SERVER_VERSION = "0.5.0";
+export const SERVER_VERSION = "0.6.0";
 const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 const INSTRUCTIONS = `Finance Hub is the user's own ledger: bank, card and investment accounts synced from Plaid and file imports into a local database.
@@ -16,6 +16,7 @@ Money is integer cents everywhere; negative is money out of an account. Dates ar
 Start with overview. Use query_transactions and spending_summary for questions, run_sql only when no other tool fits.
 Every write tool returns a batch_id; tell the user what changed and that it can be undone. Dry-run a rule before making one that would change more than 20 transactions.
 Categories set by hand (by the user or by you) are locked; rules, merchant memory and Plaid's category only fill in the rest.
+Investments and balances sync on their own; only manual accounts (a home, a car, a loan) and equity grants need entering, and the user updates those once a quarter.
 These are estimates and records, not financial advice.`;
 
 interface Prompt {
@@ -63,6 +64,18 @@ const PROMPTS: Prompt[] = [
 3. Compare the month's spending and income with the previous three months, and name the biggest changes by category.
 4. Check for anything odd: uncategorized transactions left, large one-off charges, transfers that didn't pair (query_transactions with kind transfer).
 5. Report the month's income, spending, net and savings rate, the notable changes, and anything still open.`,
+  },
+  {
+    name: "quarterly-update",
+    description: "The once-a-quarter money check-in: manual balances, grants, account settings and how net worth moved.",
+    text: () => `Run my quarterly Finance Hub update.
+
+1. Call sync_status and overview. If a connection needs me to sign in, tell me first; balances and holdings are only as fresh as the last sync.
+2. Call net_worth. For every manual account (stale or not), ask me for today's value: home, vehicles, loans. Record each with set_manual_balance. Don't guess a value.
+3. Call equity_grants. Ask whether there's a new grant or a changed schedule; save it with save_equity_grant.
+4. Call investments. Point out any position whose asset_class looks wrong and fix it with set_security_class; any account whose tax treatment looks wrong (a Roth 401(k) reported as pre-tax) and ask before update_account; and contributions against each limit, with the room left.
+5. Compare net worth with the previous snapshot in net_worth.snapshots: the change by bucket, and how much came from saving versus market moves where the data shows it.
+6. Report: net worth now and the change since last quarter, allocation, contribution room, what you changed (with batch_ids), and anything that needs me. These are records and estimates, not financial advice.`,
   },
 ];
 

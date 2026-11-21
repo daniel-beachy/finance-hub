@@ -20,7 +20,18 @@ import {
   unmarkTransfer,
   updateRecurring,
   updateRule,
+  createManualAccount,
+  deleteEquityGrant,
+  recordNetWorthSnapshot,
+  saveEquityGrant,
+  setManualBalance,
+  setSecurityClass,
+  updateAccount,
+  type GrantSchedule,
+  type ManualAccountInput,
 } from "../mutations.ts";
+import { getSetting } from "../db/seed.ts";
+import { allocation, ASSET_CLASSES, type AssetClass, type Vest, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS } from "../wealth.ts";
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab } from "../queries.ts";
 import { holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
@@ -294,6 +305,43 @@ const READ: ToolDef[] = [
     inputSchema: object({}),
     readOnly: true,
     run: async (ctx) => holdingsReport(ctx.read),
+  },
+  {
+    name: "net_worth",
+    description:
+      "Net worth now from each account's latest balance, by bucket (cash, taxable, roth, traditional, hsa, property, vehicles, other, credit, loans), with every account, its owner and whether a manual balance is stale (older than about a quarter). Also the recorded snapshots (source import from a spreadsheet, close from the automatic quarter-end snapshot) and unvested RSUs, which are not counted in net worth. Cents.",
+    inputSchema: object({}),
+    readOnly: true,
+    run: async (ctx) => {
+      const equity = await equityView(ctx.read, today(ctx));
+      return {
+        ...(await netWorthBreakdown(ctx.read, today(ctx))),
+        snapshots: await listSnapshots(ctx.read),
+        unvested_rsu_cents: equity.unvested_cents,
+      };
+    },
+  },
+  {
+    name: "investments",
+    description:
+      "Investments: allocation by asset class and by tax treatment (shares sum to 1), every position with its security_id and asset_class (asset_class_set_by null means the classifier chose it), investment accounts, and contributions so far this year (or the given year) against the IRS limits per person. Values in cents.",
+    inputSchema: object({ year: S.int("Tax year for contributions (default this year)") }),
+    readOnly: true,
+    run: async (ctx, a) => {
+      const year = int(a, "year") ?? Number(today(ctx).slice(0, 4));
+      return {
+        allocation: await allocation(ctx.read),
+        contributions: { year, hsa_coverage: await getSetting<string>(ctx.read, "hsa_coverage", "family"), lines: await contributions(ctx.read, year) },
+      };
+    },
+  },
+  {
+    name: "equity_grants",
+    description:
+      "RSU and ESPP grants with each vest (date, shares or value, whether vested), valued at the latest price the data has for the ticker. Unvested value is shown on its own and never counted in net worth.",
+    inputSchema: object({}),
+    readOnly: true,
+    run: async (ctx) => equityView(ctx.read, today(ctx)),
   },
   {
     name: "review_queue",
@@ -670,6 +718,192 @@ const WRITE: ToolDef[] = [
     async run(ctx, a) {
       const r = await dismissAlerts(ctx.deps, ids(a, "ids"), { actor: "claude" });
       return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids, dismissed: r.dismissed };
+    },
+  },
+  {
+    name: "update_account",
+    description:
+      "Change how an account is treated: tax_treatment (e.g. a Roth 401(k) the bank reports as pre-tax), include_in_net_worth, owner_name (whose account it is; a new name adds that person, and contribution limits are per person), and for manual accounts name or closed. What's set here is never overwritten by a sync. Returns batch_id for undo.",
+    inputSchema: object(
+      {
+        id: S.text("Account id from list_accounts or net_worth"),
+        tax_treatment: { type: "string", enum: [...TAX_TREATMENTS] },
+        include_in_net_worth: S.bool("Count it in net worth"),
+        owner_name: S.text("Whose account, e.g. the name of a spouse"),
+        name: S.text("Manual accounts only: a new name"),
+        closed: S.bool("Manual accounts only: close it (it leaves net worth, its history stays)"),
+      },
+      ["id"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const r = await updateAccount(
+        ctx.deps,
+        str(a, "id", true)!,
+        {
+          tax_treatment: str(a, "tax_treatment") as (typeof TAX_TREATMENTS)[number] | undefined,
+          include_in_net_worth: bool(a, "include_in_net_worth"),
+          owner_name: str(a, "owner_name"),
+          name: str(a, "name"),
+          closed: bool(a, "closed"),
+        },
+        { actor: "claude" },
+      );
+      return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "set_security_class",
+    description:
+      "Set a security's asset class when the classifier got it wrong (security_id from investments). null hands it back to the classifier. Returns batch_id for undo.",
+    inputSchema: object(
+      { security_id: S.text("Security id"), asset_class: { type: ["string", "null"], enum: [...ASSET_CLASSES, null] } },
+      ["security_id", "asset_class"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const cls = a.asset_class === null ? null : (str(a, "asset_class", true) as AssetClass);
+      const r = await setSecurityClass(ctx.deps, str(a, "security_id", true)!, cls, { actor: "claude" });
+      return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "add_manual_account",
+    description:
+      "Add an account no bank feeds: a house (type property, subtype home), a car (property, vehicle), a mortgage or car loan (loan), an FSA or an employer plan Plaid can't reach (investment). balance_cents is its worth; for a loan or card give what's owed as a positive number and it's stored negative. Returns account_id and batch_id for undo.",
+    inputSchema: object(
+      {
+        name: S.text("e.g. 2019 Subaru Outback"),
+        type: { type: "string", enum: ["depository", "credit", "investment", "loan", "property", "other"] },
+        subtype: S.text("e.g. home, vehicle, mortgage, auto, student, 401k, fsa"),
+        tax_treatment: { type: "string", enum: [...TAX_TREATMENTS] },
+        balance_cents: S.int("Worth today, or what's owed for a loan"),
+        as_of: S.date("Date of the balance (default today)"),
+        owner_name: S.text("Whose it is (default the main owner)"),
+      },
+      ["name", "type", "balance_cents"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const input: ManualAccountInput = {
+        name: str(a, "name", true)!,
+        type: str(a, "type", true) as ManualAccountInput["type"],
+        subtype: str(a, "subtype"),
+        tax_treatment: str(a, "tax_treatment") as ManualAccountInput["tax_treatment"],
+        balance_cents: int(a, "balance_cents")!,
+        as_of: date(a, "as_of"),
+        owner_name: str(a, "owner_name"),
+      };
+      if (input.balance_cents === undefined) throw new InvalidInput("balance_cents is required");
+      const r = await createManualAccount(ctx.deps, input, { actor: "claude" });
+      return { account_id: r.account_id, batch_id: r.batch_id, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "set_manual_balance",
+    description:
+      "Record a manual account's balance (a home value, a car's worth, a loan's payoff) on a date, today by default. Only manual accounts; bank-fed accounts update on sync. For a loan give what's owed as a positive number. Returns batch_id for undo.",
+    inputSchema: object(
+      { account_id: S.text("Manual account id from net_worth"), balance_cents: S.int("The balance"), as_of: S.date("Date (default today)") },
+      ["account_id", "balance_cents"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const cents = int(a, "balance_cents");
+      if (cents === undefined) throw new InvalidInput("balance_cents is required");
+      const r = await setManualBalance(ctx.deps, str(a, "account_id", true)!, cents, date(a, "as_of"), { actor: "claude" });
+      return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "save_equity_grant",
+    description:
+      "Add or change an RSU or ESPP grant (give id to change one from equity_grants). Give the vests themselves, or a schedule for even vests (first vest date, months between, count, and total shares or total value). price_cents is a fallback price when the data has none for the ticker. Returns grant_id and batch_id for undo.",
+    inputSchema: object(
+      {
+        id: S.text("Grant id, to change an existing grant"),
+        kind: { type: "string", enum: ["rsu", "espp"] },
+        ticker: S.text("e.g. the employer's ticker"),
+        grant_date: S.date("Grant date"),
+        label: S.text("e.g. 2026 annual refresh"),
+        vests: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: { date: S.date("Vest date"), shares: { type: "number" }, value_cents: S.int("Value at grant, if given in dollars") },
+            required: ["date"],
+            additionalProperties: false,
+          },
+        },
+        schedule: {
+          type: "object",
+          properties: {
+            start: S.date("First vest date"),
+            every_months: { type: "integer", enum: [1, 3, 6, 12] },
+            count: S.int("Number of vests"),
+            total_shares: { type: "number" },
+            total_value_cents: S.int("Total value, if the grant is in dollars"),
+          },
+          required: ["start", "every_months", "count"],
+          additionalProperties: false,
+        },
+        price_cents: S.int("Fallback price per share"),
+        note: S.text("Anything worth keeping"),
+        owner_name: S.text("Whose grant (default the main owner)"),
+      },
+      ["kind", "ticker", "grant_date"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const r = await saveEquityGrant(
+        ctx.deps,
+        {
+          id: str(a, "id"),
+          kind: str(a, "kind", true) as "rsu" | "espp",
+          ticker: str(a, "ticker", true)!,
+          grant_date: date(a, "grant_date", true)!,
+          label: str(a, "label"),
+          vests: Array.isArray(a.vests) ? (a.vests as Vest[]) : undefined,
+          schedule: a.schedule && typeof a.schedule === "object" ? (a.schedule as GrantSchedule) : undefined,
+          price_cents: int(a, "price_cents"),
+          note: str(a, "note"),
+          owner_name: str(a, "owner_name"),
+        },
+        { actor: "claude" },
+      );
+      return { grant_id: r.grant_id, batch_id: r.batch_id, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "delete_equity_grant",
+    description: "Remove an equity grant (id from equity_grants). Returns batch_id for undo.",
+    inputSchema: object({ id: S.text("Grant id") }, ["id"]),
+    readOnly: false,
+    async run(ctx, a) {
+      const r = await deleteEquityGrant(ctx.deps, str(a, "id", true)!, { actor: "claude" });
+      return { batch_id: r.batch_id, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "record_net_worth_snapshot",
+    description: `Record net worth by bucket on a past date, e.g. a quarter from the user's own net worth spreadsheet, so history reaches back before the bank data. Buckets: ${BUCKETS.join(", ")}; debts (credit, loans) negative. Replaces whatever that date held. Only dates before live data began show on the chart; later ones are kept as a record. Returns batch_id for undo.`,
+    inputSchema: object(
+      {
+        date: S.date("The snapshot's date, usually a quarter end"),
+        buckets: { type: "object", additionalProperties: { type: "integer" }, description: "Cents by bucket" },
+        note: S.text("Where it came from"),
+      },
+      ["date", "buckets"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      if (!a.buckets || typeof a.buckets !== "object" || Array.isArray(a.buckets)) throw new InvalidInput("buckets must be an object of cents by bucket");
+      const r = await recordNetWorthSnapshot(
+        ctx.deps,
+        { date: date(a, "date", true)!, buckets: a.buckets as Record<string, number>, note: str(a, "note") },
+        { actor: "claude" },
+      );
+      return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
     },
   },
   {

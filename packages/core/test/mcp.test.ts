@@ -46,7 +46,7 @@ describe("MCP protocol", () => {
     expect(await rpc("ping")).toEqual({});
   });
 
-  it("lists the M4 and M6 tools and leaves out what M8 will add", async () => {
+  it("lists the M4, M6 and M7 tools and leaves out what M8 will add", async () => {
     const { tools } = await rpc("tools/list");
     const names = tools.map((t: any) => t.name).sort();
     for (const name of [
@@ -79,6 +79,16 @@ describe("MCP protocol", () => {
       "set_budget",
       "update_recurring",
       "dismiss_alert",
+      "net_worth",
+      "investments",
+      "equity_grants",
+      "update_account",
+      "set_security_class",
+      "add_manual_account",
+      "set_manual_balance",
+      "save_equity_grant",
+      "delete_equity_grant",
+      "record_net_worth_snapshot",
     ]) {
       expect(names).toContain(name);
     }
@@ -88,12 +98,14 @@ describe("MCP protocol", () => {
     expect(byName.categorize_transactions.annotations.readOnlyHint).toBe(false);
     expect(byName.categorize_transactions.description).toMatch(/remember to false/);
     expect(byName.create_rule.description).toMatch(/more than 20/);
+    expect(byName.investments.annotations.readOnlyHint).toBe(true);
+    expect(byName.set_manual_balance.annotations.readOnlyHint).toBe(false);
     for (const t of tools) expect(t.inputSchema.type).toBe("object");
   });
 
-  it("serves the three prompts", async () => {
+  it("serves the four prompts", async () => {
     const { prompts } = await rpc("prompts/list");
-    expect(prompts.map((p: any) => p.name).sort()).toEqual(["clear-review-queue", "month-close", "weekly-review"]);
+    expect(prompts.map((p: any) => p.name).sort()).toEqual(["clear-review-queue", "month-close", "quarterly-update", "weekly-review"]);
     const got = await rpc("prompts/get", { name: "month-close", arguments: { month: "2026-05" } });
     expect(got.messages[0].content.text).toContain("2026-05");
     expect(got.messages[0].content.text).toContain("spending_summary");
@@ -115,7 +127,7 @@ describe("run_sql", () => {
     expect(r.rows).toHaveLength(500);
     expect(r.truncated).toBe(true);
     const small = await tool("run_sql", { sql: "SELECT COUNT(*) AS n FROM accounts;" });
-    expect(small.rows[0].n).toBe(10);
+    expect(small.rows[0].n).toBe(12);
     const cte = await tool("run_sql", { sql: "WITH x AS (SELECT 2 AS v) SELECT v * 3 AS w FROM x" });
     expect(cte.rows).toEqual([{ w: 6 }]);
     const quoted = await tool("run_sql", { sql: "SELECT 'a; DELETE FROM accounts' AS s, replace('x', 'x', 'y') AS r" });
@@ -145,7 +157,7 @@ describe("run_sql", () => {
     }
     expect(() => checkSelect(42)).toThrow();
     const n = await deps.db.all<{ n: number }>("SELECT COUNT(*) AS n FROM accounts");
-    expect(n[0]!.n).toBe(10);
+    expect(n[0]!.n).toBe(12);
   });
 });
 
@@ -177,7 +189,7 @@ describe("read tools", () => {
   it("gives an overview, accounts, cash flow, net worth, categories and sync status", async () => {
     const o = await tool("overview");
     expect(o.review_queue.all).toBeGreaterThan(0);
-    expect((await tool("list_accounts")).accounts).toHaveLength(10);
+    expect((await tool("list_accounts")).accounts).toHaveLength(12);
     expect((await tool("cash_flow", { months: 3 })).months).toHaveLength(3);
     expect((await tool("net_worth_history", { months: 3 })).points.length).toBeGreaterThan(0);
     expect((await tool("list_categories")).categories.some((c: any) => c.id === "food.groceries")).toBe(true);

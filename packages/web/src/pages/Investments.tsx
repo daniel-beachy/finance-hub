@@ -1,0 +1,378 @@
+import { useState } from "react";
+import type { ContributionLine, EquityView, GrantView, InvestmentsData, Position } from "../api.ts";
+import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
+import { ASSET_CLASS_OPTIONS, Meter, parseDollars, ShareBars } from "../components/wealth.tsx";
+import { money, shortDate } from "../lib/format.ts";
+import { useEdit, useGet } from "../lib/hooks.ts";
+
+export function Investments() {
+  const thisYear = new Date().getFullYear();
+  const [year, setYear] = useState(thisYear);
+  const { data, error } = useGet<InvestmentsData>(`/api/investments?year=${year}`);
+  if (error) return <ErrorNote error={error} />;
+  if (!data) return null;
+  const { allocation, today } = data;
+
+  return (
+    <>
+      <PageHeader title="Investments" sub={`${money(allocation.total_cents, { whole: true })} invested across ${allocation.accounts.length} accounts`} />
+
+      {allocation.total_cents === 0 ? (
+        <Card>
+          <Empty>No investment accounts yet. Connect one on Accounts, or import a Fidelity positions file.</Empty>
+        </Card>
+      ) : (
+        <div className="grid items-start gap-4 md:grid-cols-2">
+          <Card title="By asset class">
+            <ShareBars rows={allocation.by_asset_class} />
+          </Card>
+          <Card title="By tax treatment">
+            <ShareBars rows={allocation.by_tax_treatment} />
+          </Card>
+        </div>
+      )}
+
+      <div className="mt-4 grid items-start gap-4 md:grid-cols-[1.25fr_1fr]">
+        <Positions data={data} />
+        <div className="grid content-start gap-4">
+          <Contributions lines={data.contributions} year={year} thisYear={thisYear} setYear={setYear} coverage={data.hsa_coverage} />
+          <Equity equity={data.equity} today={today} />
+        </div>
+      </div>
+
+      <p className="mt-4 text-xs text-muted">
+        Positions and balances come from each account's latest sync or import. Asset classes are guessed from fund names and tickers; anything you set by hand stays. Records and
+        estimates, not financial advice.
+      </p>
+    </>
+  );
+}
+
+function Positions({ data }: { data: InvestmentsData }) {
+  const { allocation, today } = data;
+  const [editing, setEditing] = useState<string | null>(null);
+  const edit = useEdit();
+  const byAccount = new Map<string, Position[]>();
+  for (const p of allocation.positions) byAccount.set(p.account_id, [...(byAccount.get(p.account_id) ?? []), p]);
+
+  return (
+    <Card title="Accounts and positions">
+      {allocation.accounts.length === 0 ? (
+        <Empty>No investment accounts.</Empty>
+      ) : (
+        <ul className="pt-1 pb-1.5">
+          {allocation.accounts.map((a) => {
+            const positions = byAccount.get(a.id) ?? [];
+            return (
+              <li key={a.id} className="border-b border-line-soft py-2 last:border-0">
+                <div className="flex items-baseline justify-between gap-3 px-4">
+                  <span className="min-w-0 truncate text-[13.5px] font-medium">
+                    {a.name}
+                    {a.mask && <span className="font-normal text-faint"> ··{a.mask}</span>}
+                  </span>
+                  <span className="num shrink-0 text-[13.5px]">{money(a.balance_cents, { whole: true })}</span>
+                </div>
+                <div className="px-4 text-xs text-muted">
+                  {a.owner_name} · {labelFor(a.tax_treatment)}
+                  {a.tax_treatment_set_by && " (set by hand)"}
+                  {a.positions_as_of && ` · positions ${shortDate(a.positions_as_of, today)}`}
+                </div>
+                {positions.length === 0 ? (
+                  <p className="px-4 pt-1 text-xs text-faint">{a.balance_cents > 0 ? "No positions reported; counted as Other." : "Empty."}</p>
+                ) : (
+                  <ul className="mt-1 text-[13px]">
+                    {positions.map((p) => (
+                      <li key={p.security_id} className="flex items-baseline gap-2 px-4 py-0.5">
+                        <span className="w-14 shrink-0 font-mono text-[12px]">{p.ticker ?? "—"}</span>
+                        <span className="min-w-0 flex-1 truncate text-xs text-muted" title={p.security_name ?? undefined}>
+                          {p.security_name}
+                        </span>
+                        <span className="shrink-0 text-xs">
+                          {editing === `${a.id}:${p.security_id}` ? (
+                            <select
+                              className="field !py-0.5 text-xs"
+                              aria-label={`Asset class for ${p.ticker ?? p.security_name}`}
+                              value={p.asset_class_set_by ? p.asset_class : ""}
+                              // biome-ignore lint/a11y/noAutofocus: opened by the person to change it
+                              autoFocus
+                              onBlur={() => setEditing(null)}
+                              onChange={(e) => {
+                                const v = e.target.value || null;
+                                const label = ASSET_CLASS_OPTIONS.find(([k]) => k === v)?.[1] ?? "automatic";
+                                edit.mutate({ path: `/api/securities/${p.security_id}`, method: "PATCH", body: { asset_class: v }, message: `${p.ticker ?? "Security"} set to ${label}` });
+                                setEditing(null);
+                              }}
+                            >
+                              <option value="">Automatic</option>
+                              {ASSET_CLASS_OPTIONS.map(([k, label]) => (
+                                <option key={k} value={k}>
+                                  {label}
+                                </option>
+                              ))}
+                            </select>
+                          ) : (
+                            <button
+                              type="button"
+                              className="cursor-pointer whitespace-nowrap text-muted underline decoration-line decoration-dotted underline-offset-2 hover:text-ink"
+                              title="Change the asset class"
+                              onClick={() => setEditing(`${a.id}:${p.security_id}`)}
+                            >
+                              {ASSET_CLASS_OPTIONS.find(([k]) => k === p.asset_class)?.[1] ?? p.asset_class}
+                            </button>
+                          )}
+                        </span>
+                        <span className="num w-20 shrink-0 text-right">{money(p.value_cents, { whole: true })}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function labelFor(treatment: string): string {
+  return (
+    { taxable: "Taxable", traditional: "Traditional (pre-tax)", roth: "Roth", hsa: "HSA", fsa: "FSA", espp: "ESPP", rsu: "RSU", none: "No tax treatment" }[treatment] ?? treatment
+  );
+}
+
+function Contributions({
+  lines,
+  year,
+  thisYear,
+  setYear,
+  coverage,
+}: {
+  lines: ContributionLine[];
+  year: number;
+  thisYear: number;
+  setYear: (y: number) => void;
+  coverage: "self" | "family";
+}) {
+  const edit = useEdit();
+  const hasHsa = lines.some((l) => l.kind.startsWith("hsa"));
+  return (
+    <Card
+      title={`Contributions ${year}`}
+      action={
+        <span className="flex gap-1">
+          <button type="button" className="btn !px-2 !py-0" aria-label="Previous year" onClick={() => setYear(year - 1)}>
+            ‹
+          </button>
+          <button type="button" className="btn !px-2 !py-0" aria-label="Next year" disabled={year >= thisYear} onClick={() => setYear(year + 1)}>
+            ›
+          </button>
+        </span>
+      }
+    >
+      {lines.length === 0 ? (
+        <Empty>No retirement or HSA contributions found for {year}.</Empty>
+      ) : (
+        <ul className="pt-1.5 pb-2">
+          {lines.map((l) => (
+            <li key={`${l.kind}-${l.owner_id}`} className="px-4 py-1.5">
+              <div className="flex items-baseline justify-between gap-3 text-[13px]">
+                <span className="min-w-0 truncate">
+                  {l.label}
+                  <span className="ml-2 text-xs text-muted">{l.owner_name}</span>
+                </span>
+                <span className="num shrink-0">
+                  {money(l.cents, { whole: true })}
+                  {l.limit_cents !== null && <span className="text-muted"> of {money(l.limit_cents, { whole: true })}</span>}
+                </span>
+              </div>
+              {l.limit_cents !== null && <Meter value={l.cents} limit={l.limit_cents} />}
+              <p className="mt-1 text-xs text-muted">
+                {l.room_cents !== null && l.room_cents > 0 && <>{money(l.room_cents, { whole: true })} of room left. </>}
+                {l.note}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {hasHsa && (
+        <div className="flex items-center gap-2 border-t border-line-soft px-4 py-2 text-xs text-muted">
+          HSA coverage
+          <select
+            className="field !py-0.5 text-xs"
+            value={coverage}
+            aria-label="HSA coverage"
+            onChange={(e) => edit.mutate({ path: "/api/investments/hsa-coverage", body: { coverage: e.target.value }, message: `HSA limit set to ${e.target.value === "self" ? "self-only" : "family"}` })}
+          >
+            <option value="family">Family</option>
+            <option value="self">Self-only</option>
+          </select>
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function Equity({ equity, today }: { equity: EquityView; today: string }) {
+  const [adding, setAdding] = useState(false);
+  const edit = useEdit();
+  return (
+    <Card title="Equity grants" action={equity.unvested_cents > 0 ? <span className="num">{money(equity.unvested_cents, { whole: true })} unvested</span> : undefined}>
+      {equity.grants.length === 0 && !adding && <Empty>No RSU or ESPP grants recorded.</Empty>}
+      {equity.upcoming.length > 0 && (
+        <div className="px-4 pt-2">
+          <div className="eyebrow">Next 12 months</div>
+          <ul className="mt-1">
+            {equity.upcoming.map((v) => (
+              <li key={`${v.grant_id}-${v.date}`} className="flex items-baseline justify-between gap-3 py-0.5 text-[13px]">
+                <span className="num w-20 shrink-0 text-xs text-muted">{shortDate(v.date, today)}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  {v.ticker} <span className="text-xs text-muted">{v.label}</span>
+                </span>
+                <span className="num shrink-0 text-xs">
+                  {v.shares !== undefined && `${v.shares} sh · `}
+                  {v.est_value_cents !== null ? money(v.est_value_cents, { whole: true }) : "—"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {equity.grants.length > 0 && (
+        <ul className="pt-2 pb-1">
+          {equity.grants.map((g) => (
+            <Grant key={g.id} grant={g} today={today} onDelete={() => edit.mutate({ path: `/api/equity-grants/${g.id}`, method: "DELETE", message: `${g.label} removed` })} />
+          ))}
+        </ul>
+      )}
+      <div className="border-t border-line-soft px-4 py-2.5">
+        {adding ? (
+          <GrantForm today={today} onDone={() => setAdding(false)} />
+        ) : (
+          <button type="button" className="btn" onClick={() => setAdding(true)}>
+            Add a grant
+          </button>
+        )}
+      </div>
+      <p className="px-4 pb-3 text-xs text-muted">Unvested shares aren't counted in net worth. They're valued at the latest price the data has for the ticker.</p>
+    </Card>
+  );
+}
+
+function Grant({ grant: g, today, onDelete }: { grant: GrantView; today: string; onDelete: () => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="border-b border-line-soft last:border-0">
+      <button type="button" className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-1.5 text-left hover:bg-raised" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className="min-w-0 flex-1 truncate text-[13px]">
+          {g.label}
+          <span className="ml-2 text-xs text-muted">
+            {g.kind.toUpperCase()} · granted {shortDate(g.grant_date, today)}
+            {g.next_vest && ` · next ${shortDate(g.next_vest.date, today)}`}
+          </span>
+        </span>
+        <span className="num shrink-0 text-[13px]">{money(g.unvested_cents, { whole: true })}</span>
+      </button>
+      {open && (
+        <div className="bg-raised px-4 pt-1.5 pb-2.5 text-xs">
+          <p className="text-muted">
+            {g.unvested_shares > 0 && `${g.unvested_shares} shares unvested, ${g.vested_shares} vested. `}
+            {g.price ? `Priced at ${money(g.price.price_cents)} (${g.price.source === "entered" ? "entered" : `from ${g.price.source}`}, ${shortDate(g.price.as_of, today)}).` : "No price on file for this ticker."}
+            {g.note && ` ${g.note}`}
+          </p>
+          <ul className="mt-1 grid grid-cols-2 gap-x-6 sm:grid-cols-3">
+            {g.vests.map((v) => (
+              <li key={v.date} className={`flex justify-between gap-2 py-0.5 ${v.vested ? "text-faint" : ""}`}>
+                <span className="num">{shortDate(v.date, today)}</span>
+                <span className="num">{v.shares !== undefined ? `${v.shares} sh` : money(v.value_cents ?? 0, { whole: true })}</span>
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="btn mt-2" onClick={onDelete}>
+            Remove grant
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
+function GrantForm({ today, onDone }: { today: string; onDone: () => void }) {
+  const edit = useEdit();
+  const [form, setForm] = useState({ kind: "rsu", ticker: "", label: "", grant_date: today, start: "", every: "3", count: "16", unit: "shares", total: "" });
+  const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const total = form.unit === "shares" ? Number(form.total) : parseDollars(form.total);
+  const valid = form.ticker.trim() && form.start && Number(form.count) > 0 && total !== null && Number.isFinite(total) && total > 0;
+  return (
+    <form
+      className="grid gap-2 text-[13px]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!valid) return;
+        edit.mutate(
+          {
+            path: "/api/equity-grants",
+            body: {
+              kind: form.kind,
+              ticker: form.ticker,
+              label: form.label || null,
+              grant_date: form.grant_date,
+              schedule: {
+                start: form.start,
+                every_months: Number(form.every),
+                count: Number(form.count),
+                ...(form.unit === "shares" ? { total_shares: total } : { total_value_cents: total }),
+              },
+            },
+            message: `${form.label || form.ticker.toUpperCase()} grant saved`,
+          },
+          { onSuccess: onDone },
+        );
+      }}
+    >
+      <div className="flex flex-wrap gap-2">
+        <select className="field" value={form.kind} aria-label="Kind" onChange={(e) => set({ kind: e.target.value })}>
+          <option value="rsu">RSU</option>
+          <option value="espp">ESPP</option>
+        </select>
+        <input className="field w-24 font-mono uppercase" placeholder="Ticker" aria-label="Ticker" value={form.ticker} onChange={(e) => set({ ticker: e.target.value })} />
+        <input className="field min-w-0 flex-1" placeholder="Label, e.g. 2026 refresh" aria-label="Label" value={form.label} onChange={(e) => set({ label: e.target.value })} />
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className="flex items-center gap-1.5 text-muted">
+          Granted
+          <input className="field num" type="date" value={form.grant_date} onChange={(e) => set({ grant_date: e.target.value })} />
+        </label>
+        <label className="flex items-center gap-1.5 text-muted">
+          First vest
+          <input className="field num" type="date" value={form.start} onChange={(e) => set({ start: e.target.value })} />
+        </label>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="field num w-16" inputMode="numeric" aria-label="Number of vests" value={form.count} onChange={(e) => set({ count: e.target.value })} />
+        <span className="text-muted">vests every</span>
+        <select className="field" value={form.every} aria-label="Months between vests" onChange={(e) => set({ every: e.target.value })}>
+          <option value="1">month</option>
+          <option value="3">3 months</option>
+          <option value="6">6 months</option>
+          <option value="12">year</option>
+        </select>
+        <span className="text-muted">totalling</span>
+        <input className="field num w-28" inputMode="decimal" aria-label="Total" value={form.total} onChange={(e) => set({ total: e.target.value })} />
+        <select className="field" value={form.unit} aria-label="Total in" onChange={(e) => set({ unit: e.target.value })}>
+          <option value="shares">shares</option>
+          <option value="dollars">dollars</option>
+        </select>
+      </div>
+      {edit.error && <ErrorNote error={edit.error} />}
+      <div className="flex gap-2">
+        <button type="submit" className="btn btn-primary" disabled={!valid || edit.isPending}>
+          Save grant
+        </button>
+        <button type="button" className="btn" onClick={onDone}>
+          Cancel
+        </button>
+      </div>
+    </form>
+  );
+}

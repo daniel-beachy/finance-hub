@@ -30,6 +30,7 @@ export * from "./seed/categories.ts";
 export * from "./sync/replay.ts";
 export * from "./sync/sync.ts";
 export * from "./util/ids.ts";
+export * from "./wealth.ts";
 export * from "./util/money.ts";
 export * from "./util/rng.ts";
 export * from "./mcp/reports.ts";

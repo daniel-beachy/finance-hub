@@ -147,6 +147,13 @@
     "annualAdditions": 72000
   },
 
+  "ira": {
+    "source": "https://www.irs.gov/newsroom/401k-limit-increases-to-24500-for-2026-ira-limit-increases-to-7500",
+    "cite": "IRS news release IR-2025-111 (Nov. 13, 2025), summarizing Notice 2025-67: \"The limit on annual contributions to an IRA is increased to $7,500 from $7,000\"; the catch-up at 50 and over is $1,100. The limit is per person, across all of that person's traditional and Roth IRAs.",
+    "limit": 7500,
+    "catchUp50": 1100
+  },
+
   "hsa": {
     "source": "https://www.irs.gov/pub/irs-drop/rp-25-19.pdf",
     "cite": "Rev. Proc. 2025-19, section 2.01(1)",

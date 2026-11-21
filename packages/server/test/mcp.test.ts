@@ -95,7 +95,7 @@ describe("fh mcp over stdio", () => {
     expect(lines.map((l) => l.id)).toEqual([1, 2, 3, 4]);
     expect(lines[0].result.serverInfo.name).toBe("finance-hub");
     expect(lines[1].result.tools.length).toBeGreaterThan(15);
-    expect(JSON.parse(lines[2].result.content[0].text).rows[0].n).toBe(10);
+    expect(JSON.parse(lines[2].result.content[0].text).rows[0].n).toBe(12);
     expect(lines[3].result.isError).toBe(true);
   }, 30_000);
 });

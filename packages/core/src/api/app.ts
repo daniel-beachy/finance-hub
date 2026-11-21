@@ -37,7 +37,21 @@ import {
   updateRecurring,
   updateRule,
   updateTransaction,
+  type AccountPatch,
+  createManualAccount,
+  deleteEquityGrant,
+  deleteNetWorthSnapshot,
+  type GrantInput,
+  type ManualAccountInput,
+  recordNetWorthSnapshot,
+  saveEquityGrant,
+  setHsaCoverage,
+  setManualBalance,
+  setSecurityClass,
+  updateAccount,
 } from "../mutations.ts";
+import { getSetting } from "../db/seed.ts";
+import { allocation, type AssetClass, contributions, equityView, listSnapshots, netWorthBreakdown } from "../wealth.ts";
 import { PlaidError } from "../plaid/client.ts";
 import {
   listAccounts,
@@ -307,8 +321,76 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
       now: await netWorth(deps.db),
       history: await netWorthHistory(deps.db, today(), months),
       accounts: await listAccounts(deps.db),
+      breakdown: await netWorthBreakdown(deps.db, today()),
+      snapshots: await listSnapshots(deps.db),
+      equity: await equityView(deps.db, today()),
     });
   });
+
+  app.post("/api/net-worth/snapshots", async (c) => {
+    const body = await readJson(c.req.raw);
+    return c.json(
+      await recordNetWorthSnapshot(deps, {
+        date: String(body.date ?? ""),
+        buckets: (body.buckets ?? {}) as Record<string, number>,
+        note: typeof body.note === "string" ? body.note : undefined,
+      }),
+    );
+  });
+
+  app.delete("/api/net-worth/snapshots/:date", async (c) => c.json(await deleteNetWorthSnapshot(deps, c.req.param("date"))));
+
+  app.get("/api/investments", async (c) => {
+    const year = Number(c.req.query("year")) || Number(today().slice(0, 4));
+    return c.json({
+      today: today(),
+      year,
+      allocation: await allocation(deps.db),
+      contributions: await contributions(deps.db, year),
+      hsa_coverage: await getSetting<string>(deps.db, "hsa_coverage", "family"),
+      equity: await equityView(deps.db, today()),
+    });
+  });
+
+  app.post("/api/investments/hsa-coverage", async (c) => {
+    const body = await readJson(c.req.raw);
+    return c.json(await setHsaCoverage(deps, body.coverage as "self" | "family"));
+  });
+
+  app.patch("/api/accounts/:id", async (c) => {
+    const body = await readJson(c.req.raw);
+    const patch: AccountPatch = {};
+    if (typeof body.tax_treatment === "string") patch.tax_treatment = body.tax_treatment as AccountPatch["tax_treatment"];
+    if (typeof body.include_in_net_worth === "boolean") patch.include_in_net_worth = body.include_in_net_worth;
+    if (typeof body.owner_name === "string") patch.owner_name = body.owner_name;
+    if (typeof body.name === "string") patch.name = body.name;
+    if (typeof body.closed === "boolean") patch.closed = body.closed;
+    return c.json(await updateAccount(deps, c.req.param("id"), patch));
+  });
+
+  app.post("/api/accounts/manual", async (c) => {
+    const body = await readJson(c.req.raw);
+    return c.json(await createManualAccount(deps, body as unknown as ManualAccountInput));
+  });
+
+  app.post("/api/accounts/:id/balance", async (c) => {
+    const body = await readJson(c.req.raw);
+    if (typeof body.balance_cents !== "number") return c.json({ error: "balance_cents is required" }, 400);
+    return c.json(await setManualBalance(deps, c.req.param("id"), body.balance_cents, typeof body.as_of === "string" ? body.as_of : undefined));
+  });
+
+  app.patch("/api/securities/:id", async (c) => {
+    const body = await readJson(c.req.raw);
+    if (body.asset_class !== null && typeof body.asset_class !== "string") return c.json({ error: "asset_class is required (or null)" }, 400);
+    return c.json(await setSecurityClass(deps, c.req.param("id"), body.asset_class as AssetClass | null));
+  });
+
+  app.post("/api/equity-grants", async (c) => {
+    const body = await readJson(c.req.raw);
+    return c.json(await saveEquityGrant(deps, body as unknown as GrantInput));
+  });
+
+  app.delete("/api/equity-grants/:id", async (c) => c.json(await deleteEquityGrant(deps, c.req.param("id"))));
 
   app.get("/api/review", async (c) => {
     const tab = (c.req.query("tab") || "all") as ReviewTab;

@@ -172,3 +172,14 @@ export function useDismissAlerts() {
     onSettled: () => client.invalidateQueries(),
   });
 }
+
+/** Any edit that returns a batch: send it, offer undo, refresh. */
+export function useEdit() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { path: string; body?: unknown; method?: "POST" | "PATCH" | "DELETE"; message: string }) =>
+      api<{ batch_id: string; change_ids: string[] }>(input.path, input.body ?? {}, input.method ?? "POST"),
+    onSuccess: (res, input) => offerUndo(input.message, res.change_ids.length ? res.batch_id : null),
+    onSettled: () => client.invalidateQueries(),
+  });
+}

@@ -15,7 +15,7 @@ export interface Balances {
   hsaCents: number;
 }
 
-export interface AssetClass {
+export interface ReturnAssumption {
   name: string;
   /** Share of the portfolio, 0 to 1. Weights sum to 1. */
   weight: number;
@@ -45,7 +45,7 @@ export interface RetirementInput {
   retirementSpendingCents: number;
   /** The household's yearly benefit in today's dollars and the age it starts. */
   socialSecurity?: { annualBenefitCents: number; startAge: number };
-  assetClasses: AssetClass[];
+  assetClasses: ReturnAssumption[];
   /** Correlation between each pair of asset classes. Default 0. */
   correlation?: number;
   /** Yearly inflation. Only used to wear down the taxable account's cost basis in today's dollars. */
@@ -189,11 +189,11 @@ export function portfolioOf(input: Pick<RetirementInput, "assetClasses" | "corre
   let mean = 0;
   let variance = 0;
   for (let i = 0; i < classes.length; i++) {
-    const a = classes[i] as AssetClass;
+    const a = classes[i] as ReturnAssumption;
     mean += a.weight * a.realReturn;
     variance += (a.weight * a.volatility) ** 2;
     for (let j = i + 1; j < classes.length; j++) {
-      const b = classes[j] as AssetClass;
+      const b = classes[j] as ReturnAssumption;
       variance += 2 * rho * a.weight * a.volatility * b.weight * b.volatility;
     }
   }

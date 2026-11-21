@@ -46,7 +46,7 @@ export function defineQuerySuite(name: string, open: () => Promise<SqlDriver>) {
 
     it("lists accounts with their latest balance", async () => {
       const accounts = await listAccounts(db);
-      expect(accounts).toHaveLength(10);
+      expect(accounts).toHaveLength(12);
       const checking = accounts.find((a) => a.name === "Everyday Checking");
       expect(checking?.balance_as_of).toBe("2026-06-30");
       expect(checking?.transaction_count).toBeGreaterThan(10);

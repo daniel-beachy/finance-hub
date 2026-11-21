@@ -94,7 +94,7 @@ describe("API routes", () => {
     const { call, deps } = await setup();
     await generateDemoData(deps.db, { months: 2, asOf: "2026-06-30" });
     const accounts = await (await call("/api/accounts")).json();
-    expect(accounts.accounts).toHaveLength(10);
+    expect(accounts.accounts).toHaveLength(12);
     const txs = await (await call("/api/transactions?limit=5")).json();
     expect(txs.rows).toHaveLength(5);
     expect((await call("/api/nope")).status).toBe(404);

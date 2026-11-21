@@ -124,6 +124,8 @@ export interface NetWorthPoint {
   assets_cents: number;
   liabilities_cents: number;
   net_cents: number;
+  /** "live" from balances; "snapshot" from a recorded snapshot before live data began. */
+  source: "live" | "snapshot";
 }
 
 /**
@@ -138,7 +140,23 @@ export async function netWorthHistory(db: SqlDriver, today: string, months: numb
      ORDER BY b.as_of`,
     [today],
   );
-  if (rows.length === 0) return [];
+  // Before live balances began, recorded snapshots (a spreadsheet's quarterly
+  // totals) fill in the line.
+  const start = monthEnd(shiftMonth(monthOf(today), -months));
+  const before = rows[0]?.as_of ?? today;
+  const snaps = await db.all<{ date: string; assets: number; liabilities: number }>(
+    `SELECT date, SUM(CASE WHEN cents >= 0 THEN cents ELSE 0 END) AS assets, SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END) AS liabilities
+     FROM net_worth_snapshots WHERE date >= ? AND date < ? GROUP BY date ORDER BY date`,
+    [start, before],
+  );
+  const past: NetWorthPoint[] = snaps.map((s) => ({
+    date: s.date,
+    assets_cents: s.assets,
+    liabilities_cents: s.liabilities,
+    net_cents: s.assets + s.liabilities,
+    source: "snapshot",
+  }));
+  if (rows.length === 0) return past;
   const earliest = monthOf(rows[0]!.as_of);
   const dates: string[] = [];
   for (let month = shiftMonth(monthOf(today), -months); month < monthOf(today); month = shiftMonth(month, 1)) {
@@ -147,7 +165,7 @@ export async function netWorthHistory(db: SqlDriver, today: string, months: numb
   dates.push(today);
 
   const latest = new Map<string, number>();
-  const out: NetWorthPoint[] = [];
+  const out: NetWorthPoint[] = past;
   let i = 0;
   for (const date of dates) {
     while (i < rows.length && rows[i]!.as_of <= date) {
@@ -160,7 +178,7 @@ export async function netWorthHistory(db: SqlDriver, today: string, months: numb
       if (cents >= 0) assets += cents;
       else liabilities += cents;
     }
-    out.push({ date, assets_cents: assets, liabilities_cents: liabilities, net_cents: assets + liabilities });
+    out.push({ date, assets_cents: assets, liabilities_cents: liabilities, net_cents: assets + liabilities, source: "live" });
   }
   return out;
 }

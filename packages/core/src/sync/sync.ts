@@ -15,6 +15,7 @@ import { type PlaidEnv, SECRET_CLIENT_ID, secretNameForEnv, tokenNameForConnecti
 import { addDays, toCents, toCentsOrNull } from "../util/money.ts";
 import { settleQuietly } from "../categorize/settle.ts";
 import { DEFAULT_OWNER_ID } from "../db/seed.ts";
+import { classifySecurity } from "../wealth.ts";
 
 export type SyncTrigger = "schedule" | "manual" | "mcp";
 
@@ -566,11 +567,7 @@ async function fetchInvestments(
 }
 
 function assetClass(s: PlaidSecurity): string {
-  const type = (s.type ?? "").toLowerCase();
-  if (s.is_cash_equivalent || type === "cash") return "cash";
-  if (type === "fixed income") return "bond";
-  if (type === "equity" || type === "etf") return "us_stock";
-  return "other";
+  return s.is_cash_equivalent ? "cash" : classifySecurity(s.ticker_symbol, s.name, s.type);
 }
 
 async function applyInvestments(

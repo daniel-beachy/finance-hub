@@ -47,6 +47,12 @@ export const TrendIcon = () => (
     <path d="M12.5 5h4v4" />
   </Icon>
 );
+export const ChartPieIcon = () => (
+  <Icon>
+    <path d="M10 3.5a6.5 6.5 0 1 0 6.5 6.5H10z" />
+    <path d="M12.5 2.8a6.5 6.5 0 0 1 4.7 4.7h-4.7z" />
+  </Icon>
+);
 export const BankIcon = () => (
   <Icon>
     <path d="M3.5 8 10 4l6.5 4M4.5 16.5h11M5.5 8.5v5.5M8.5 8.5v5.5M11.5 8.5v5.5M14.5 8.5v5.5" />
