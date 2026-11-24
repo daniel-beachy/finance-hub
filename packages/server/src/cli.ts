@@ -25,6 +25,8 @@ import {
   setSetting,
   settle,
   slotsUsed,
+  localDate,
+  type SyncResult,
   syncAll,
   syncConnection,
   tokenNameForConnection,
@@ -51,6 +53,7 @@ import {
   SYNC_MINUTE,
   uninstallSchedule,
 } from "./schedule.ts";
+import { dueConnections, syncWithRetry, waitForNetwork } from "./scheduledSync.ts";
 import { DEFAULT_PORT, startServer } from "./serve.ts";
 
 const HELP = `fh: Finance Hub
@@ -284,10 +287,24 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
   const ctx = await openContext();
   const scheduled = trigger === "schedule";
   try {
-    if (scheduled) console.log(`\n=== Scheduled sync ${new Date().toString()}`);
-    const results = connectionId
-      ? [await syncConnection(ctx.deps, connectionId, scheduled ? "schedule" : "manual")]
-      : await syncAll(ctx.deps, scheduled ? "schedule" : "manual");
+    let results: SyncResult[];
+    if (scheduled && !connectionId) {
+      // Hourly catch-up: only what hasn't synced since this morning.
+      const due = await dueConnections(ctx.deps);
+      if (due.length === 0) return 0;
+      console.log(`\n=== Scheduled sync ${new Date().toString()}`);
+      const env = await getPlaidEnv(ctx.deps);
+      if (!(await waitForNetwork(`${env}.plaid.com`))) {
+        console.log("No network after 2 minutes; trying again next hour.");
+        return 0;
+      }
+      results = await syncWithRetry(ctx.deps, due.map((c) => c.id));
+    } else {
+      if (scheduled) console.log(`\n=== Scheduled sync ${new Date().toString()}`);
+      results = connectionId
+        ? [await syncConnection(ctx.deps, connectionId, scheduled ? "schedule" : "manual")]
+        : await syncAll(ctx.deps, scheduled ? "schedule" : "manual");
+    }
     if (results.length === 0) console.log("No connections to sync.");
     for (const r of results) {
       console.log(
@@ -302,8 +319,18 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
     const backup = connectionId ? null : await backupAndReport(ctx);
     if (scheduled) {
       for (const r of results) {
+        if (r.status !== "login_required" && r.status !== "error") continue;
+        // Once a day per connection, and a plain failure only after a day with no good sync.
+        const today = localDate(ctx.deps.now());
+        const key = `sync_notice:${r.connectionId}`;
+        if ((await getSetting(ctx.deps.db, key, "")) === today) continue;
+        const conn = await ctx.deps.db.all<{ last_synced_at: string | null }>("SELECT last_synced_at FROM connections WHERE id = ?", [r.connectionId]);
+        const last = conn[0]?.last_synced_at ?? null;
+        const longFailing = last === null || Date.parse(last) < ctx.deps.now().getTime() - 26 * 3600_000;
+        if (r.status === "error" && !longFailing) continue;
+        await setSetting(ctx.deps.db, key, today);
         if (r.status === "login_required") await notify(`${r.institution} needs you to sign in again. Open Finance Hub, Accounts.`);
-        else if (r.status === "error") await notify(`${r.institution} didn't sync (${r.errorCode ?? "error"}). It tries again tomorrow.`);
+        else await notify(`${r.institution} hasn't synced since ${last ? new Date(last).toLocaleDateString() : "it was linked"} (${r.errorCode ?? "error"}). It keeps trying every hour.`);
       }
       const waiting = imported.filter((o) => o.status !== "imported" && o.status !== "duplicate").length;
       if (waiting) await notify(`${waiting} file${waiting === 1 ? "" : "s"} in the inbox need${waiting === 1 ? "s" : ""} you. Open Finance Hub, Accounts.`);
@@ -464,7 +491,7 @@ async function installCommand(printOnly: boolean): Promise<number> {
   await installSchedule(options);
   const time = `${String(SYNC_HOUR).padStart(2, "0")}:${String(SYNC_MINUTE).padStart(2, "0")}`;
   console.log(`Installed ${PLIST}`);
-  console.log(`"fh sync" now runs every day at ${time}, or when the Mac wakes if it was asleep then.`);
+  console.log(`"fh sync" now runs every day at ${time}, or when the Mac wakes if it was asleep then, and retries hourly until it gets through.`);
   console.log(`Log: ${options.log}`);
   console.log('The job runs through /bin/bash, which needs Full Disk Access for the iCloud backup copy.');
 

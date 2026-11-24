@@ -815,6 +815,13 @@ Added while building M7 (Opus, 2026-11-21):
 - **The demo** gains positions in every investment account (adding up to each balance exactly), monthly 401(k) and HSA contributions and a yearly Roth lump sum, a second person who owns the Roth, a car and its loan entered by hand (the loan left stale), an RSU grant at the fictional employer, and eight quarterly snapshots from before the data starts.
 - **The line chart** places points by date when it's given times, so quarterly snapshots and monthly balances share one honest time axis.
 
+Added after M7, from Dan's first week on real data (Opus, 2026-11-24):
+
+- **The scheduled sync catches up.** The 06:30 run often fired as the Mac woke with no network yet (`fetch failed` for every bank, three mornings running), and nothing tried again until the next day. launchd now also starts the job hourly (`StartInterval`). Each scheduled run syncs only connections without a good sync since 06:00 local (`scheduledSync.ts`), so later runs do nothing once the day's sync worked. It waits up to two minutes for the Plaid host to resolve, logs "no network" and exits if it doesn't, and retries a network failure once after 30 seconds. Notifications come at most once a day per connection, and a plain failure only after a day with no good sync; the dashboard's connection alert follows the same day-long rule. Re-run `fh install` to get the new job.
+- **Sync history:** `syncHistory` gives each connection's last 14 local days as ok, recovered (a run failed and a later one worked), error, login_required or none. It's a grid on the Accounts page (each state has its own glyph and a legend) and part of the `sync_status` tool.
+- **Hidden accounts:** `accounts.hidden` (migration 0008) keeps an account out of lists and pickers (an empty BrokerageLink). It still counts toward net worth if included; that stays `include_in_net_worth`. Set it from the account's row on Net worth, through `update_account`, and undo it from the Accounts page.
+- **Roth and pre-tax in one 401(k):** `accounts.tax_split` holds the amounts from the plan's balance-by-source page and its date. Net worth, allocation and quarter closes divide the live balance in those proportions (exact to the cent) until the next update. Plaid doesn't report sources for a workplace plan, so the `quarterly-update` prompt gets them once a quarter: Claude reads the page in a browser where Dan is already signed in (read only), or asks for a screenshot. Tool `set_tax_split`; the editor is on the account's row on Net worth.
+
 ## When the plan is wrong
 
 - If a fact in section 2 has changed, or an acceptance criterion can't be met as written, stop and tell Dan what changed and what you'd do instead. Don't quietly pick a different approach.

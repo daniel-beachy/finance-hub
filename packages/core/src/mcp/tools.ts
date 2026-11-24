@@ -25,6 +25,7 @@ import {
   recordNetWorthSnapshot,
   saveEquityGrant,
   setManualBalance,
+  setTaxSplit,
   setSecurityClass,
   updateAccount,
   type GrantSchedule,
@@ -32,7 +33,7 @@ import {
 } from "../mutations.ts";
 import { getSetting } from "../db/seed.ts";
 import { allocation, ASSET_CLASSES, type AssetClass, type Vest, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS } from "../wealth.ts";
-import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab } from "../queries.ts";
+import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
 import { holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
 import { listAlerts } from "../alerts.ts";
@@ -373,10 +374,11 @@ const READ: ToolDef[] = [
   },
   {
     name: "sync_status",
-    description: "Each connection's status, last sync and Plaid consent expiry, the latest sync runs, and how many of the Plaid connection slots are used.",
+    description:
+      "Each connection's status, last sync and Plaid consent expiry, the latest sync runs, how many of the Plaid connection slots are used, and history: per connection, each of the last 14 days as ok, recovered (a run failed, a later one worked), error, login_required or none.",
     inputSchema: object({}),
     readOnly: true,
-    run: async (ctx) => syncStatus(ctx.read),
+    run: async (ctx) => ({ ...(await syncStatus(ctx.read)), history: await syncHistory(ctx.read, today(ctx), 14) }),
   },
   {
     name: "budget_status",
@@ -723,12 +725,13 @@ const WRITE: ToolDef[] = [
   {
     name: "update_account",
     description:
-      "Change how an account is treated: tax_treatment (e.g. a Roth 401(k) the bank reports as pre-tax), include_in_net_worth, owner_name (whose account it is; a new name adds that person, and contribution limits are per person), and for manual accounts name or closed. What's set here is never overwritten by a sync. Returns batch_id for undo.",
+      "Change how an account is treated: tax_treatment (e.g. a Roth 401(k) the bank reports as pre-tax), include_in_net_worth, hidden (keep an empty or unused account out of lists and pickers; it still counts if included), owner_name (whose account it is; a new name adds that person, and contribution limits are per person), and for manual accounts name or closed. What's set here is never overwritten by a sync. Returns batch_id for undo.",
     inputSchema: object(
       {
         id: S.text("Account id from list_accounts or net_worth"),
         tax_treatment: { type: "string", enum: [...TAX_TREATMENTS] },
         include_in_net_worth: S.bool("Count it in net worth"),
+        hidden: S.bool("Hide it from lists and pickers"),
         owner_name: S.text("Whose account, e.g. the name of a spouse"),
         name: S.text("Manual accounts only: a new name"),
         closed: S.bool("Manual accounts only: close it (it leaves net worth, its history stays)"),
@@ -743,12 +746,42 @@ const WRITE: ToolDef[] = [
         {
           tax_treatment: str(a, "tax_treatment") as (typeof TAX_TREATMENTS)[number] | undefined,
           include_in_net_worth: bool(a, "include_in_net_worth"),
+          hidden: bool(a, "hidden"),
           owner_name: str(a, "owner_name"),
           name: str(a, "name"),
           closed: bool(a, "closed"),
         },
         { actor: "claude" },
       );
+      return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "set_tax_split",
+    description:
+      "Record how an investment account divides between Roth and pre-tax (traditional) money, for a 401(k) holding both. Copy the amounts from the plan's balance-by-source page (on Fidelity NetBenefits: the 401(k)'s Balance, by source). Roth sources: Roth deferrals, after-tax money converted to Roth (mega backdoor), Roth match. Pre-tax: pre-tax deferrals, pre-tax employer match, after-tax money not yet converted. Net worth and allocation then divide the live balance in these proportions until the next update, normally once a quarter. clear: true removes it. Returns batch_id for undo.",
+    inputSchema: object(
+      {
+        account_id: S.text("Investment account id from list_accounts or net_worth"),
+        roth_cents: S.int("Roth money in the account on as_of"),
+        traditional_cents: S.int("Pre-tax money in the account on as_of"),
+        as_of: S.date("When the amounts were read (default today)"),
+        clear: S.bool("Remove the split"),
+      },
+      ["account_id"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const id = str(a, "account_id", true)!;
+      const r =
+        bool(a, "clear") === true
+          ? await setTaxSplit(ctx.deps, id, null, { actor: "claude" })
+          : await setTaxSplit(
+              ctx.deps,
+              id,
+              { roth_cents: int(a, "roth_cents"), traditional_cents: int(a, "traditional_cents"), as_of: date(a, "as_of") },
+              { actor: "claude" },
+            );
       return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
     },
   },

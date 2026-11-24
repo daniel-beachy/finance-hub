@@ -85,7 +85,7 @@ Every Plaid response, and every Plaid error, is saved to the `raw/` folder befor
 
 ## The daily sync
 
-`npm run fh -- install` adds a launchd job that runs `fh sync` at 06:30, or when the Mac wakes if it was asleep then. It logs to `logs/sync.log` in the data folder. It posts a macOS notification when a bank needs you to sign in again, a sync fails, a file in the inbox needs you, the iCloud copy fails, or a connection's Plaid access is about to expire.
+`npm run fh -- install` adds a launchd job that runs `fh sync` at 06:30, or when the Mac wakes if it was asleep then. It also runs every hour, syncing only connections that haven't had a good sync since 06:00, so a Mac that wakes with no network catches up later in the day; it waits up to two minutes for the network and retries a network failure once. It logs to `logs/sync.log` in the data folder, and the Accounts page charts the last two weeks of syncs. It posts a macOS notification (at most once a day per bank) when a bank needs you to sign in again, a bank has gone a day without a good sync, a file in the inbox needs you, the iCloud copy fails, or a connection's Plaid access is about to expire.
 
 The job runs through `/bin/bash`, so for the iCloud copy `/bin/bash` needs Full Disk Access (System Settings › Privacy & Security › Full Disk Access).
 

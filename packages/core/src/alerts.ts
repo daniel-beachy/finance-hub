@@ -238,9 +238,14 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
     }
   }
 
-  // Connections that need Dan.
+  // Connections that need Dan. A failed sync only counts once a whole day
+  // has passed without a good one: the scheduled job retries every hour, so
+  // a Mac waking up offline isn't worth an alert.
   const connections = await db.all<{ id: string; institution_name: string; status: string; last_error: string | null }>(
-    "SELECT id, institution_name, status, last_error FROM connections WHERE source = 'plaid' AND status IN ('login_required', 'error')",
+    `SELECT id, institution_name, status, last_error FROM connections
+     WHERE source = 'plaid' AND (status = 'login_required'
+       OR (status = 'error' AND (last_synced_at IS NULL OR substr(last_synced_at, 1, 10) < ?)))`,
+    [addDays(today, -1)],
   );
   for (const c of connections) {
     out.push({

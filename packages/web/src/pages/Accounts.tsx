@@ -3,9 +3,10 @@ import { useState } from "react";
 import { Link } from "react-router";
 import { type AccountView, api, type ConnectionView, DEMO, type SyncRunView } from "../api.ts";
 import { Imports } from "../components/Imports.tsx";
+import { SyncHistory } from "../components/SyncHistory.tsx";
 import { Card, Empty, PageHeader } from "../components/Shell.tsx";
 import { money, txLink } from "../lib/format.ts";
-import { useGet, useStatus } from "../lib/hooks.ts";
+import { useEdit, useGet, useStatus } from "../lib/hooks.ts";
 import { openLink } from "../plaidLink.ts";
 
 /** Linked institutions, their accounts and the sync log. Linking happens here. */
@@ -143,7 +144,11 @@ export function Accounts() {
                 </button>
               )}
             </div>
-            {c.status === "error" && c.last_error && <p className="bg-alert-wash px-4 py-2 text-[13px]">{c.last_error}</p>}
+            {c.status === "error" && c.last_error && (
+              <p className="bg-alert-wash px-4 py-2 text-[13px]">
+                The last try failed ({c.last_error}). The daily job retries every hour; Sync now tries at once.
+              </p>
+            )}
             <AccountList accounts={c.accounts} />
           </Card>
         ))}
@@ -154,7 +159,9 @@ export function Accounts() {
         )}
       </div>
 
-      {!DEMO && <Imports accounts={accounts} />}
+      {!DEMO && <Imports accounts={accounts.filter((a) => !a.hidden)} />}
+
+      <SyncHistory />
 
       {runs.length > 0 && (
         <Card title="Recent syncs" className="mt-4">
@@ -181,9 +188,13 @@ export function Accounts() {
 }
 
 function AccountList({ accounts }: { accounts: AccountView[] }) {
+  const [showHidden, setShowHidden] = useState(false);
+  const edit = useEdit();
+  const hidden = accounts.filter((a) => a.hidden);
+  const shown = showHidden ? accounts : accounts.filter((a) => !a.hidden);
   return (
     <ul className="py-1.5">
-      {accounts.map((a) => (
+      {shown.map((a) => (
         <li key={a.id}>
           <Link to={txLink({ account_id: a.id })} className="flex items-baseline justify-between gap-4 px-4 py-1.5 hover:bg-raised">
             <span className="min-w-0 truncate">
@@ -195,8 +206,28 @@ function AccountList({ accounts }: { accounts: AccountView[] }) {
             </span>
             <span className="num shrink-0">{money(a.current_cents)}</span>
           </Link>
+          {a.hidden === 1 && !DEMO && (
+            <div className="flex justify-end px-4 pb-1.5 text-xs text-muted">
+              Hidden from lists ·{" "}
+              <button
+                type="button"
+                className="ml-1 underline hover:text-ink"
+                disabled={edit.isPending}
+                onClick={() => edit.mutate({ path: `/api/accounts/${a.id}`, method: "PATCH", body: { hidden: false }, message: `${a.name} shown again` })}
+              >
+                Show it again
+              </button>
+            </div>
+          )}
         </li>
       ))}
+      {hidden.length > 0 && (
+        <li className="px-4 pt-1 pb-0.5 text-xs text-faint">
+          <button type="button" className="hover:text-ink" onClick={() => setShowHidden((v) => !v)}>
+            {showHidden ? "Hide hidden accounts" : `${hidden.length} hidden account${hidden.length === 1 ? "" : "s"}`}
+          </button>
+        </li>
+      )}
     </ul>
   );
 }

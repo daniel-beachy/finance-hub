@@ -61,7 +61,7 @@ function Positions({ data }: { data: InvestmentsData }) {
         <Empty>No investment accounts.</Empty>
       ) : (
         <ul className="pt-1 pb-1.5">
-          {allocation.accounts.map((a) => {
+          {allocation.accounts.filter((a) => !a.hidden).map((a) => {
             const positions = byAccount.get(a.id) ?? [];
             return (
               <li key={a.id} className="border-b border-line-soft py-2 last:border-0">
@@ -73,8 +73,11 @@ function Positions({ data }: { data: InvestmentsData }) {
                   <span className="num shrink-0 text-[13.5px]">{money(a.balance_cents, { whole: true })}</span>
                 </div>
                 <div className="px-4 text-xs text-muted">
-                  {a.owner_name} · {labelFor(a.tax_treatment)}
-                  {a.tax_treatment_set_by && " (set by hand)"}
+                  {a.owner_name} ·{" "}
+                  {a.tax_split
+                    ? `Roth ${money(Math.round((a.balance_cents * (a.tax_split.parts.roth ?? 0)) / ((a.tax_split.parts.roth ?? 0) + (a.tax_split.parts.traditional ?? 0))), { whole: true })}, pre-tax ${money(Math.round((a.balance_cents * (a.tax_split.parts.traditional ?? 0)) / ((a.tax_split.parts.roth ?? 0) + (a.tax_split.parts.traditional ?? 0))), { whole: true })} (split from ${shortDate(a.tax_split.as_of, today)})`
+                    : labelFor(a.tax_treatment)}
+                  {!a.tax_split && a.tax_treatment_set_by && " (set by hand)"}
                   {a.positions_as_of && ` · positions ${shortDate(a.positions_as_of, today)}`}
                 </div>
                 {positions.length === 0 ? (

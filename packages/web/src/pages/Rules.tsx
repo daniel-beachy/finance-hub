@@ -13,7 +13,7 @@ const ORIGIN: Record<string, string> = { seed: "Built in", user: "You", claude: 
  */
 export function Rules() {
   const { data, error } = useGet<{ rules: RuleView[] }>("/api/rules");
-  const accounts = useGet<{ accounts: AccountView[] }>("/api/accounts").data?.accounts ?? [];
+  const accounts = (useGet<{ accounts: AccountView[] }>("/api/accounts").data?.accounts ?? []).filter((a) => !a.hidden);
   const categories = useCategories();
   const edit = useRuleEdit();
   const [editing, setEditing] = useState<string | null>(null);

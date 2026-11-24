@@ -84,6 +84,58 @@ export async function refreshSecurityClasses(db: SqlDriver): Promise<number> {
 }
 
 // ---------------------------------------------------------------------------
+// Tax split: one account holding money under more than one tax treatment
+
+/** The treatments one account's balance can be split across (a 401(k)'s Roth and pre-tax sources). */
+export const SPLIT_TREATMENTS = ["roth", "traditional"] as const;
+export type SplitTreatment = (typeof SPLIT_TREATMENTS)[number];
+
+export interface TaxSplit {
+  /** When the amounts were read off the plan's "balance by source" page. */
+  as_of: string;
+  /** Cents by treatment on that date. Only the proportions are used afterwards. */
+  parts: Partial<Record<SplitTreatment, number>>;
+}
+
+export function parseTaxSplit(text: string | null | undefined): TaxSplit | null {
+  if (!text) return null;
+  try {
+    const v = JSON.parse(text) as TaxSplit;
+    const total = Object.values(v.parts ?? {}).reduce((n, c) => n + (c ?? 0), 0);
+    return total > 0 ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+export interface TaxSplitPart {
+  treatment: SplitTreatment;
+  cents: number;
+}
+
+/**
+ * Divide a balance across a split's parts in proportion, exact to the cent:
+ * each part is rounded down, then leftover cents go to the largest remainders.
+ */
+export function divideBySplit(cents: number, split: TaxSplit): TaxSplitPart[] {
+  const parts = SPLIT_TREATMENTS.filter((t) => (split.parts[t] ?? 0) > 0).map((t) => ({ treatment: t, weight: split.parts[t]! }));
+  const total = parts.reduce((n, p) => n + p.weight, 0);
+  if (total <= 0) return [];
+  const sign = cents < 0 ? -1 : 1;
+  const abs = Math.abs(cents);
+  const raw = parts.map((p) => (abs * p.weight) / total);
+  const out = raw.map((r) => Math.floor(r));
+  let left = abs - out.reduce((n, v) => n + v, 0);
+  const order = raw.map((r, i) => ({ i, rem: r - Math.floor(r) })).sort((a, b) => b.rem - a.rem);
+  for (const { i } of order) {
+    if (left <= 0) break;
+    out[i]! += 1;
+    left--;
+  }
+  return parts.map((p, i) => ({ treatment: p.treatment, cents: sign * out[i]! }));
+}
+
+// ---------------------------------------------------------------------------
 // Allocation
 
 export interface Position {
@@ -123,6 +175,9 @@ export interface InvestmentAccount {
   /** What the latest positions add up to, or null when the account reports none. */
   positions_cents: number | null;
   positions_as_of: string | null;
+  /** How the balance divides between Roth and pre-tax, when set. */
+  tax_split: TaxSplit | null;
+  hidden: boolean;
 }
 
 export interface Allocation {
@@ -186,8 +241,8 @@ export async function allocation(db: SqlDriver): Promise<Allocation> {
        AND h.as_of = (SELECT MAX(as_of) FROM holdings WHERE account_id = h.account_id)
      ORDER BY a.name, h.value_cents DESC`,
   );
-  const accounts = await db.all<InvestmentAccount>(
-    `SELECT a.id, a.name, a.mask, a.subtype, a.tax_treatment, a.tax_treatment_set_by, o.name AS owner_name,
+  const rawAccounts = await db.all<Omit<InvestmentAccount, "tax_split" | "hidden"> & { tax_split: string | null; hidden: number }>(
+    `SELECT a.id, a.name, a.mask, a.subtype, a.tax_treatment, a.tax_treatment_set_by, o.name AS owner_name, a.tax_split, a.hidden,
        COALESCE(b.current_cents, 0) AS balance_cents, b.as_of AS balance_as_of,
        (SELECT SUM(h.value_cents) FROM holdings h WHERE h.account_id = a.id
           AND h.as_of = (SELECT MAX(as_of) FROM holdings WHERE account_id = a.id)) AS positions_cents,
@@ -198,17 +253,24 @@ export async function allocation(db: SqlDriver): Promise<Allocation> {
      WHERE a.closed_at IS NULL AND a.include_in_net_worth = 1 AND a.type = 'investment'
      ORDER BY balance_cents DESC, a.name`,
   );
+  const accounts: InvestmentAccount[] = rawAccounts.map((a) => ({ ...a, tax_split: parseTaxSplit(a.tax_split), hidden: a.hidden === 1 }));
+  const splits = new Map(accounts.filter((a) => a.tax_split).map((a) => [a.id, a.tax_split!]));
   const byClass = new Map<string, number>();
   const byTreatment = new Map<string, number>();
   const add = (m: Map<string, number>, k: string, v: number) => m.set(k, (m.get(k) ?? 0) + v);
+  const addTreatment = (accountId: string, treatment: string, v: number) => {
+    const split = splits.get(accountId);
+    if (!split) return add(byTreatment, treatment, v);
+    for (const part of divideBySplit(v, split)) add(byTreatment, part.treatment, part.cents);
+  };
   for (const p of positions) {
     add(byClass, p.asset_class, p.value_cents);
-    add(byTreatment, p.tax_treatment, p.value_cents);
+    addTreatment(p.account_id, p.tax_treatment, p.value_cents);
   }
   for (const a of accounts) {
     if (a.positions_cents !== null || a.balance_cents <= 0) continue;
     add(byClass, "other", a.balance_cents);
-    add(byTreatment, a.tax_treatment, a.balance_cents);
+    addTreatment(a.id, a.tax_treatment, a.balance_cents);
   }
   const total = [...byClass.values()].reduce((n, v) => n + v, 0);
   return {
@@ -511,6 +573,10 @@ export interface NetWorthAccount {
   as_of: string | null;
   /** Manual accounts whose latest balance is more than a quarter old. */
   stale: boolean;
+  hidden: boolean;
+  tax_split: TaxSplit | null;
+  /** The balance by bucket when a tax split divides it; null otherwise. */
+  parts: { bucket: Bucket; cents: number }[] | null;
 }
 
 export interface NetWorthBreakdown {
@@ -529,25 +595,42 @@ export const MANUAL_STALE_DAYS = 92;
  * same sum `netWorth` gives; unvested equity is never in it.
  */
 export async function netWorthBreakdown(db: SqlDriver, today: string): Promise<NetWorthBreakdown> {
-  const rows = await db.all<Omit<NetWorthAccount, "bucket" | "stale">>(
-    `SELECT a.id, a.name, a.mask, a.type, a.subtype, a.tax_treatment, a.feed, b.current_cents, b.as_of
+  const rows = await db.all<Omit<NetWorthAccount, "bucket" | "stale" | "hidden" | "tax_split" | "parts"> & { hidden: number; tax_split: string | null }>(
+    `SELECT a.id, a.name, a.mask, a.type, a.subtype, a.tax_treatment, a.feed, a.hidden, a.tax_split, b.current_cents, b.as_of
      FROM accounts a
      JOIN balances b ON b.account_id = a.id AND b.as_of = (SELECT MAX(as_of) FROM balances WHERE account_id = a.id)
      WHERE a.include_in_net_worth = 1 AND a.closed_at IS NULL
      ORDER BY a.name`,
   );
   const staleBefore = addDays(today, -MANUAL_STALE_DAYS);
-  const accounts = rows.map((r) => ({ ...r, bucket: bucketOf(r), stale: r.feed === "manual" && (r.as_of ?? "") < staleBefore }));
+  const accounts: NetWorthAccount[] = rows.map((r) => {
+    const split = parseTaxSplit(r.tax_split);
+    return {
+      ...r,
+      bucket: bucketOf(r),
+      stale: r.feed === "manual" && (r.as_of ?? "") < staleBefore,
+      hidden: r.hidden === 1,
+      tax_split: split,
+      parts: bucketParts(r, split),
+    };
+  });
   const sums = new Map<string, number>();
   let assets = 0;
   let liabilities = 0;
   for (const a of accounts) {
-    sums.set(a.bucket, (sums.get(a.bucket) ?? 0) + a.current_cents);
+    for (const p of a.parts ?? [{ bucket: a.bucket, cents: a.current_cents }]) sums.set(p.bucket, (sums.get(p.bucket) ?? 0) + p.cents);
     if (a.current_cents >= 0) assets += a.current_cents;
     else liabilities += a.current_cents;
   }
   const buckets = BUCKETS.filter((b) => sums.has(b)).map((b) => ({ bucket: b, label: BUCKET_LABELS[b]!, cents: sums.get(b)! }));
   return { assets_cents: assets, liabilities_cents: liabilities, net_cents: assets + liabilities, buckets, accounts };
+}
+
+/** An investment account's balance by bucket under its tax split, or null when it has none. */
+function bucketParts(a: { type: string; current_cents: number }, split: TaxSplit | null): { bucket: Bucket; cents: number }[] | null {
+  if (!split || a.type !== "investment") return null;
+  const parts = divideBySplit(a.current_cents, split);
+  return parts.length ? parts.map((p) => ({ bucket: p.treatment, cents: p.cents })) : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -609,8 +692,8 @@ export async function closeQuarter(deps: Pick<CoreDeps, "db" | "now">, today: st
     "SELECT MIN(b.as_of) AS first FROM balances b JOIN accounts a ON a.id = b.account_id WHERE a.feed != 'manual'",
   );
   if (!live[0]?.first || live[0].first > date) return null;
-  const rows = await db.all<{ type: string; subtype: string | null; tax_treatment: string; current_cents: number }>(
-    `SELECT a.type, a.subtype, a.tax_treatment, b.current_cents
+  const rows = await db.all<{ type: string; subtype: string | null; tax_treatment: string; tax_split: string | null; current_cents: number }>(
+    `SELECT a.type, a.subtype, a.tax_treatment, a.tax_split, b.current_cents
      FROM accounts a
      JOIN balances b ON b.account_id = a.id AND b.as_of = (SELECT MAX(as_of) FROM balances WHERE account_id = a.id AND as_of <= ?)
      WHERE a.include_in_net_worth = 1 AND (a.closed_at IS NULL OR a.closed_at > ?)`,
@@ -618,7 +701,11 @@ export async function closeQuarter(deps: Pick<CoreDeps, "db" | "now">, today: st
   );
   if (rows.length === 0) return null;
   const sums = new Map<string, number>();
-  for (const r of rows) sums.set(bucketOf(r), (sums.get(bucketOf(r)) ?? 0) + r.current_cents);
+  for (const r of rows) {
+    for (const p of bucketParts(r, parseTaxSplit(r.tax_split)) ?? [{ bucket: bucketOf(r), cents: r.current_cents }]) {
+      sums.set(p.bucket, (sums.get(p.bucket) ?? 0) + p.cents);
+    }
+  }
   const at = deps.now().toISOString();
   for (const [bucket, cents] of sums) {
     await db.run("INSERT INTO net_worth_snapshots (date, bucket, cents, source, note, created_at) VALUES (?, ?, ?, 'close', NULL, ?)", [

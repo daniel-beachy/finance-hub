@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import type { AccountView, NetWorthAccount, NetWorthData, Snapshot } from "../api.ts";
+import type { AccountView, NetWorthAccount, NetWorthData, Snapshot, TaxSplit } from "../api.ts";
 import { LineChart } from "../components/charts.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { AmountForm, parseDollars, TAX_TREATMENT_OPTIONS } from "../components/wealth.tsx";
@@ -17,7 +17,7 @@ const RANGES = [
 
 const BUCKET_ORDER = ["cash", "taxable", "roth", "traditional", "hsa", "property", "vehicles", "other", "credit", "loans"];
 
-type Row = AccountView & Partial<Pick<NetWorthAccount, "bucket" | "stale">>;
+type Row = AccountView & Partial<Pick<NetWorthAccount, "bucket" | "stale" | "tax_split" | "parts">>;
 
 export function NetWorth() {
   const [months, setMonths] = useState(24);
@@ -34,7 +34,10 @@ export function NetWorth() {
     new Date(`${date}T12:00:00`).toLocaleDateString("en-US", date === today ? { month: "short", day: "numeric" } : { month: "short", year: "2-digit" });
 
   const meta = new Map(breakdown.accounts.map((a) => [a.id, a]));
-  const rows: Row[] = data.accounts.map((a) => ({ ...a, bucket: meta.get(a.id)?.bucket, stale: meta.get(a.id)?.stale }));
+  const rows: Row[] = data.accounts.map((a) => {
+    const m = meta.get(a.id);
+    return { ...a, bucket: m?.bucket, stale: m?.stale, tax_split: m?.tax_split, parts: m?.parts };
+  });
   const counted = rows.filter((r) => r.bucket);
   const left = rows.filter((r) => !r.bucket);
   const stale = counted.filter((r) => r.stale);
@@ -142,9 +145,22 @@ export function NetWorth() {
   );
 }
 
-function Accounts({ rows, today }: { rows: Row[]; today: string }) {
+/** "Roth 71% · pre-tax 29%" for an account whose balance is split. */
+function splitText(split: TaxSplit): string {
+  const roth = split.parts.roth ?? 0;
+  const pre = split.parts.traditional ?? 0;
+  const total = roth + pre;
+  if (total <= 0) return "";
+  const r = Math.round((roth / total) * 100);
+  return `Roth ${r}% · pre-tax ${100 - r}%`;
+}
+
+function Accounts({ rows: all, today }: { rows: Row[]; today: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
+  const [showHidden, setShowHidden] = useState(false);
+  const hiddenCount = all.filter((a) => a.hidden).length;
+  const rows = showHidden ? all : all.filter((a) => !a.hidden);
   const sorted = [...rows].sort(
     (a, b) => (a.bucket ? BUCKET_ORDER.indexOf(a.bucket) : 99) - (b.bucket ? BUCKET_ORDER.indexOf(b.bucket) : 99) || a.name.localeCompare(b.name),
   );
@@ -165,8 +181,10 @@ function Accounts({ rows, today }: { rows: Row[]; today: string }) {
                 <span className="ml-2 text-xs text-muted">
                   {a.owner_name}
                   {a.feed === "manual" && " · entered by hand"}
-                  {a.type === "investment" && ` · ${TAX_TREATMENT_OPTIONS.find(([k]) => k === a.tax_treatment)?.[1] ?? a.tax_treatment}`}
+                  {a.type === "investment" &&
+                    ` · ${a.tax_split ? splitText(a.tax_split) : (TAX_TREATMENT_OPTIONS.find(([k]) => k === a.tax_treatment)?.[1] ?? a.tax_treatment)}`}
                 </span>
+                {a.hidden === 1 && <span className="chip ml-2">Hidden</span>}
                 {a.stale && <span className="chip ml-2">Update</span>}
                 {!a.include_in_net_worth && <span className="chip ml-2">Not counted</span>}
               </span>
@@ -176,6 +194,13 @@ function Accounts({ rows, today }: { rows: Row[]; today: string }) {
           </li>
         ))}
       </ul>
+      {hiddenCount > 0 && (
+        <p className="border-t border-line-soft px-4 py-1.5 text-xs text-faint">
+          <button type="button" className="hover:text-ink" onClick={() => setShowHidden((v) => !v)}>
+            {showHidden ? "Hide hidden accounts" : `Show ${hiddenCount} hidden account${hiddenCount === 1 ? "" : "s"}`}
+          </button>
+        </p>
+      )}
       <div className="border-t border-line-soft px-4 py-2.5">
         {adding ? (
           <ManualAccountForm today={today} onDone={() => setAdding(false)} />
@@ -274,14 +299,100 @@ function AccountSettings({ account: a, today }: { account: Row; today: string })
           />
           Count in net worth
         </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={a.hidden === 1} onChange={(e) => patch({ hidden: e.target.checked }, e.target.checked ? `${a.name} hidden from lists` : `${a.name} shown in lists`)} />
+          Hide from lists
+        </label>
         {a.feed === "manual" && (
           <button type="button" className="btn" onClick={() => patch({ closed: true }, `${a.name} closed`)}>
             Close account
           </button>
         )}
       </div>
+      {a.type === "investment" && <TaxSplitEditor account={a} today={today} />}
       {edit.error && <ErrorNote error={edit.error} />}
     </div>
+  );
+}
+
+/** Roth and pre-tax money in one account (a 401(k)): amounts from the plan's balance-by-source page. */
+function TaxSplitEditor({ account: a, today }: { account: Row; today: string }) {
+  const edit = useEdit();
+  const [editing, setEditing] = useState(false);
+  const [roth, setRoth] = useState(a.tax_split?.parts.roth ? (a.tax_split.parts.roth / 100).toFixed(2) : "");
+  const [pre, setPre] = useState(a.tax_split?.parts.traditional ? (a.tax_split.parts.traditional / 100).toFixed(2) : "");
+  const [asOf, setAsOf] = useState(today);
+  const rothCents = roth.trim() === "" ? 0 : parseDollars(roth);
+  const preCents = pre.trim() === "" ? 0 : parseDollars(pre);
+  const valid = rothCents !== null && preCents !== null && rothCents >= 0 && preCents >= 0 && rothCents + preCents > 0;
+  if (!editing) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px]">
+        <span className="text-muted">Roth and pre-tax split</span>
+        {a.tax_split ? (
+          <span>
+            {splitText(a.tax_split)}
+            <span className="text-xs text-muted">
+              {" "}
+              (from {money(a.tax_split.parts.roth ?? 0, { whole: true })} Roth and {money(a.tax_split.parts.traditional ?? 0, { whole: true })} pre-tax on{" "}
+              {shortDate(a.tax_split.as_of, today)})
+            </span>
+          </span>
+        ) : (
+          <span className="text-xs text-muted">Not set; the whole balance counts as {TAX_TREATMENT_OPTIONS.find(([k]) => k === a.tax_treatment)?.[1] ?? a.tax_treatment}.</span>
+        )}
+        <button type="button" className="btn" onClick={() => setEditing(true)}>
+          {a.tax_split ? "Update split" : "Set split"}
+        </button>
+        {a.tax_split && (
+          <button
+            type="button"
+            className="btn"
+            disabled={edit.isPending}
+            onClick={() => edit.mutate({ path: `/api/accounts/${a.id}/tax-split`, body: { clear: true }, message: `${a.name} split cleared` })}
+          >
+            Clear
+          </button>
+        )}
+      </div>
+    );
+  }
+  return (
+    <form
+      className="flex flex-wrap items-center gap-2 text-[13px]"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!valid) return;
+        edit.mutate(
+          { path: `/api/accounts/${a.id}/tax-split`, body: { roth_cents: rothCents, traditional_cents: preCents, as_of: asOf }, message: `${a.name} split saved` },
+          { onSuccess: () => setEditing(false) },
+        );
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") setEditing(false);
+      }}
+    >
+      <span className="text-muted">From the plan's balance by source:</span>
+      <label className="flex items-center gap-1.5">
+        Roth
+        <input className="field num w-28" inputMode="decimal" value={roth} onChange={(e) => setRoth(e.target.value)} aria-invalid={rothCents === null} />
+      </label>
+      <label className="flex items-center gap-1.5">
+        Pre-tax
+        <input className="field num w-28" inputMode="decimal" value={pre} onChange={(e) => setPre(e.target.value)} aria-invalid={preCents === null} />
+      </label>
+      <input className="field num w-36" type="date" aria-label="As of" value={asOf} max={today} onChange={(e) => setAsOf(e.target.value)} />
+      <button type="submit" className="btn btn-primary" disabled={!valid || edit.isPending}>
+        Save
+      </button>
+      <button type="button" className="btn" onClick={() => setEditing(false)}>
+        Cancel
+      </button>
+      <p className="w-full text-xs text-muted">
+        Roth: Roth deferrals and after-tax money converted to Roth. Pre-tax: pre-tax deferrals and employer match. The live balance is divided in these proportions until you update them.
+      </p>
+      {edit.error && <ErrorNote error={edit.error} />}
+    </form>
   );
 }
 

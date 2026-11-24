@@ -126,7 +126,7 @@ export function Transactions() {
         </label>
         <select className="field md:w-44" aria-label="Account" value={params.get("account_id") ?? ""} onChange={(e) => set({ account_id: e.target.value || null })}>
           <option value="">All accounts</option>
-          {accounts.map((a) => (
+          {accounts.filter((a) => !a.hidden || a.id === params.get("account_id")).map((a) => (
             <option key={a.id} value={a.id}>
               {a.name}
               {a.mask ? ` ··${a.mask}` : ""}

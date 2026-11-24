@@ -12,6 +12,8 @@ export const LABEL = "com.finance-hub.sync";
 export const PLIST = join(homedir(), "Library", "LaunchAgents", `${LABEL}.plist`);
 export const SYNC_HOUR = 6;
 export const SYNC_MINUTE = 30;
+/** Every hour after that, a run that syncs only what hasn't synced today (see scheduledSync.ts). */
+export const CATCH_UP_SECONDS = 3600;
 
 const xml = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const sh = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`;
@@ -26,7 +28,9 @@ export interface PlistOptions {
 
 /**
  * The launchd job: `fh sync --trigger schedule` every day at 06:30, or at
- * wake if the Mac was asleep then. It runs through /bin/bash, and not
+ * wake if the Mac was asleep then, and hourly after that to catch up on a
+ * morning that found no network (those runs do nothing once today's sync
+ * worked). It runs through /bin/bash, and not
  * straight into node, so it inherits the Full Disk Access that lets bash
  * reach iCloud Drive for the backup copy. The trailing `exit` stops bash
  * from replacing itself with node.
@@ -47,6 +51,7 @@ export function plistFor(o: PlistOptions): string {
   <dict>${env.join("")}</dict>
   <key>StartCalendarInterval</key>
   <dict><key>Hour</key><integer>${SYNC_HOUR}</integer><key>Minute</key><integer>${SYNC_MINUTE}</integer></dict>
+  <key>StartInterval</key><integer>${CATCH_UP_SECONDS}</integer>
   <key>StandardOutPath</key><string>${xml(o.log)}</string>
   <key>StandardErrorPath</key><string>${xml(o.log)}</string>
 </dict>

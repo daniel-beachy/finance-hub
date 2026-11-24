@@ -47,6 +47,7 @@ import {
   saveEquityGrant,
   setHsaCoverage,
   setManualBalance,
+  setTaxSplit,
   setSecurityClass,
   updateAccount,
 } from "../mutations.ts";
@@ -58,6 +59,7 @@ import {
   listCategories,
   listConnections,
   listSyncRuns,
+  syncHistory,
   listTransactions,
   netWorth,
   type ReviewTab,
@@ -183,6 +185,9 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
   });
 
   app.get("/api/sync-runs", async (c) => c.json({ runs: await listSyncRuns(deps.db, Number(c.req.query("limit")) || 30) }));
+  app.get("/api/sync-history", async (c) =>
+    c.json({ connections: await syncHistory(deps.db, localDate(deps.now()), Number(c.req.query("days")) || 14) }),
+  );
 
   app.get("/api/accounts", async (c) => c.json({ accounts: await listAccounts(deps.db) }));
 
@@ -365,7 +370,21 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
     if (typeof body.owner_name === "string") patch.owner_name = body.owner_name;
     if (typeof body.name === "string") patch.name = body.name;
     if (typeof body.closed === "boolean") patch.closed = body.closed;
+    if (typeof body.hidden === "boolean") patch.hidden = body.hidden;
     return c.json(await updateAccount(deps, c.req.param("id"), patch));
+  });
+
+  app.post("/api/accounts/:id/tax-split", async (c) => {
+    const body = await readJson(c.req.raw);
+    if (body.clear === true) return c.json(await setTaxSplit(deps, c.req.param("id"), null));
+    const cents = (v: unknown) => (typeof v === "number" ? v : undefined);
+    return c.json(
+      await setTaxSplit(deps, c.req.param("id"), {
+        roth_cents: cents(body.roth_cents),
+        traditional_cents: cents(body.traditional_cents),
+        as_of: typeof body.as_of === "string" ? body.as_of : undefined,
+      }),
+    );
   });
 
   app.post("/api/accounts/manual", async (c) => {

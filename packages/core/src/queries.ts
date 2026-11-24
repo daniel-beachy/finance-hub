@@ -1,4 +1,6 @@
 import type { SqlDriver } from "./db/driver.ts";
+import { localDate } from "./deps.ts";
+import { addDays } from "./util/money.ts";
 
 export interface AccountView {
   id: string;
@@ -14,6 +16,8 @@ export interface AccountView {
   feed: string;
   owner_name: string;
   include_in_net_worth: number;
+  /** 1 when kept out of lists and pickers; it still counts toward net worth if included. */
+  hidden: number;
   current_cents: number | null;
   available_cents: number | null;
   balance_as_of: string | null;
@@ -36,7 +40,7 @@ export interface ConnectionView {
 export async function listAccounts(db: SqlDriver): Promise<AccountView[]> {
   return db.all<AccountView>(
     `SELECT a.id, a.connection_id, a.name, a.official_name, a.mask, a.type, a.subtype, a.tax_treatment, a.tax_treatment_set_by, a.feed,
-       o.name AS owner_name, a.include_in_net_worth,
+       o.name AS owner_name, a.include_in_net_worth, a.hidden,
        b.current_cents, b.available_cents, b.as_of AS balance_as_of,
        (SELECT COUNT(*) FROM transactions t WHERE t.account_id = a.id AND t.removed_at IS NULL) AS transaction_count
      FROM accounts a
@@ -253,6 +257,67 @@ export async function listSyncRuns(db: SqlDriver, limit = 30): Promise<SyncRunVi
      ORDER BY r.started_at DESC, r.id DESC LIMIT ?`,
     [Math.min(Math.max(limit, 1), 200)],
   );
+}
+
+export type SyncDayStatus = "ok" | "recovered" | "error" | "login_required" | "none";
+
+export interface SyncDay {
+  /** Local date. */
+  date: string;
+  /** ok: every run worked; recovered: a run failed, a later one worked; error / login_required: none worked; none: no run. */
+  status: SyncDayStatus;
+  runs: number;
+  failed: number;
+  added: number;
+  last_error: string | null;
+}
+
+export interface SyncHistoryRow {
+  connection_id: string;
+  institution_name: string;
+  days: SyncDay[];
+}
+
+/**
+ * Each Plaid connection's syncs over the last `days` local days, oldest
+ * first, for a glance at whether the daily job has been getting through.
+ */
+export async function syncHistory(db: SqlDriver, today: string, days = 14): Promise<SyncHistoryRow[]> {
+  const n = Math.min(Math.max(Math.trunc(days), 1), 90);
+  const dates = Array.from({ length: n }, (_, i) => addDays(today, i - n + 1));
+  const connections = await db.all<{ id: string; institution_name: string }>(
+    "SELECT id, institution_name FROM connections WHERE source = 'plaid' AND status != 'removed' ORDER BY created_at",
+  );
+  // A day early, so runs late on the first local day are counted whatever the time zone.
+  const runs = await db.all<{ connection_id: string; started_at: string; status: string; added: number; error_code: string | null; error_message: string | null }>(
+    "SELECT connection_id, started_at, status, added, error_code, error_message FROM sync_runs WHERE started_at >= ? AND connection_id IS NOT NULL ORDER BY started_at",
+    [addDays(dates[0]!, -1)],
+  );
+  const byKey = new Map<string, typeof runs>();
+  for (const r of runs) {
+    const key = `${r.connection_id}|${localDate(new Date(r.started_at))}`;
+    byKey.set(key, [...(byKey.get(key) ?? []), r]);
+  }
+  return connections.map((c) => ({
+    connection_id: c.id,
+    institution_name: c.institution_name,
+    days: dates.map((date) => {
+      const list = (byKey.get(`${c.id}|${date}`) ?? []).filter((r) => r.status !== "running");
+      const failed = list.filter((r) => r.status !== "ok");
+      const anyOk = list.some((r) => r.status === "ok");
+      const lastFail = failed[failed.length - 1];
+      const status: SyncDayStatus =
+        list.length === 0 ? "none" : failed.length === 0 ? "ok" : anyOk ? "recovered" : failed.some((r) => r.status === "login_required") ? "login_required" : "error";
+      return {
+        date,
+        status,
+        runs: list.length,
+        failed: failed.length,
+        added: list.reduce((sum, r) => sum + r.added, 0),
+        last_error: lastFail ? (lastFail.error_message ?? lastFail.error_code ?? lastFail.status) : null,
+      };
+    }),
+  }));
 }
 
 export interface CategoryView {

@@ -1100,6 +1100,8 @@ const ACCOUNT_COLUMNS = [
   "include_in_net_worth",
   "closed_at",
   "created_at",
+  "hidden",
+  "tax_split",
 ];
 const GRANT_COLUMNS = ["owner_id", "kind", "ticker", "grant_date", "label", "details", "created_at", "updated_at"];
 
@@ -1180,6 +1182,8 @@ function signed(type: string, cents: number): number {
 export interface AccountPatch {
   tax_treatment?: TaxTreatment;
   include_in_net_worth?: boolean;
+  /** Keep it out of lists and pickers (it still counts toward net worth if included). */
+  hidden?: boolean;
   /** Whose account it is; a new name adds an owner. */
   owner_name?: string;
   /** Manual accounts only. */
@@ -1207,6 +1211,7 @@ export async function updateAccount(deps: Deps, id: string, patch: AccountPatch,
       next.tax_treatment_set_by = actor;
     }
     if (patch.include_in_net_worth !== undefined) next.include_in_net_worth = patch.include_in_net_worth ? 1 : 0;
+    if (patch.hidden !== undefined) next.hidden = patch.hidden ? 1 : 0;
     if (patch.owner_name !== undefined) next.owner_id = await ownerFor(deps, batch, patch.owner_name);
     if (patch.name !== undefined) {
       if (!patch.name.trim()) throw new InvalidInput("name can't be empty");
@@ -1214,6 +1219,50 @@ export async function updateAccount(deps: Deps, id: string, patch: AccountPatch,
     }
     if (patch.closed !== undefined) next.closed_at = patch.closed ? localDate(deps.now()) : null;
     await changeRow(deps, batch, "accounts", { id }, ACCOUNT_COLUMNS, next);
+    return done(batch);
+  });
+}
+
+export interface TaxSplitInput {
+  /** Cents under each treatment, as the plan's "balance by source" page shows them. Omit a part that is zero. */
+  roth_cents?: number;
+  traditional_cents?: number;
+  /** When those amounts were read; today by default. */
+  as_of?: string;
+}
+
+/**
+ * Say how an investment account divides between Roth and pre-tax money
+ * (a 401(k) with both). Net worth and allocation then divide the live
+ * balance in those proportions until the next update. `null` clears it.
+ */
+export async function setTaxSplit(
+  deps: Deps,
+  accountId: string,
+  input: TaxSplitInput | null,
+  options: { actor?: Actor; tool?: string } = {},
+): Promise<EditResult> {
+  const current = await readRow(deps.db, "accounts", { id: accountId }, ACCOUNT_COLUMNS);
+  if (!current) throw new NotFound(`No account with id ${accountId}`);
+  if (current.type !== "investment") throw new InvalidInput("Only investment accounts take a tax split");
+  let text: string | null = null;
+  if (input) {
+    const roth = input.roth_cents ?? 0;
+    const traditional = input.traditional_cents ?? 0;
+    for (const v of [roth, traditional]) {
+      if (!Number.isInteger(v) || v < 0) throw new InvalidInput("Split amounts are whole cents, zero or more");
+    }
+    if (roth + traditional <= 0) throw new InvalidInput("Give at least one amount above zero");
+    const asOf = input.as_of ?? localDate(deps.now());
+    if (!DATE.test(asOf)) throw new InvalidInput("as_of must look like 2026-11-21");
+    if (asOf > localDate(deps.now())) throw new InvalidInput("as_of can't be in the future");
+    const parts: Record<string, number> = {};
+    if (roth > 0) parts.roth = roth;
+    if (traditional > 0) parts.traditional = traditional;
+    text = JSON.stringify({ as_of: asOf, parts });
+  }
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "set_tax_split", async (batch) => {
+    await changeRow(deps, batch, "accounts", { id: accountId }, ACCOUNT_COLUMNS, { ...current, tax_split: text });
     return done(batch);
   });
 }
@@ -1264,6 +1313,8 @@ export async function createManualAccount(
       include_in_net_worth: 1,
       closed_at: null,
       created_at: deps.now().toISOString(),
+      hidden: 0,
+      tax_split: null,
     });
     await changeRow(deps, batch, "balances", { account_id: id, as_of: asOf }, ["current_cents", "available_cents", "limit_cents", "source"], {
       current_cents: cents,
