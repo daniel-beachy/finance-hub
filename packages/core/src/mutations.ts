@@ -23,6 +23,7 @@ import { getTransaction, type TransactionView } from "./queries.ts";
 import { UNCATEGORIZED } from "./seed/categories.ts";
 import { DEFAULT_OWNER_ID } from "./db/seed.ts";
 import { addMonths } from "./recurring.ts";
+import { getPlanProfile, mergeProfile, PLAN_PROFILE_SETTING, type PlanProfile, PROJECTION_KINDS, type ProjectionKind, scenarioKindOf, validateProfile } from "./plan.ts";
 import { ASSET_CLASSES, type AssetClass, BUCKETS, classifySecurity, type GrantDetails, TAX_TREATMENTS, type TaxTreatment, type Vest } from "./wealth.ts";
 
 /**
@@ -1082,7 +1083,7 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
 type Row = Record<string, SqlValue>;
 
 /** Tables a row change may touch. */
-const ROW_TABLES = new Set(["accounts", "balances", "securities", "equity_grants", "net_worth_snapshots", "owners", "settings"]);
+const ROW_TABLES = new Set(["accounts", "balances", "securities", "equity_grants", "net_worth_snapshots", "owners", "settings", "scenarios"]);
 
 const ACCOUNT_COLUMNS = [
   "connection_id",
@@ -1512,6 +1513,58 @@ export async function setHsaCoverage(deps: Deps, coverage: "self" | "family", op
   if (coverage !== "self" && coverage !== "family") throw new InvalidInput("coverage must be self or family");
   return inBatch(deps, options.actor ?? "user", options.tool ?? "set_hsa_coverage", async (batch) => {
     await changeRow(deps, batch, "settings", { key: "hsa_coverage" }, ["value"], { value: JSON.stringify(coverage) });
+    return done(batch);
+  });
+}
+
+/** Change the Plan profile (birth year, state, pay details, assumptions). `returns` merges; other fields replace. */
+export async function setPlanProfile(deps: Deps, patch: Partial<PlanProfile>, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { profile: PlanProfile }> {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new InvalidInput("Give the profile fields to change");
+  const allowed = new Set(Object.keys(await getPlanProfile(deps.db)));
+  const unknown = Object.keys(patch).filter((k) => !allowed.has(k));
+  if (unknown.length) throw new InvalidInput(`Unknown profile field ${unknown.join(", ")}`);
+  const next = mergeProfile(await getPlanProfile(deps.db), patch);
+  if (next.state) next.state = next.state.toUpperCase();
+  validateProfile(next, Number(localDate(deps.now()).slice(0, 4)));
+  const r = await inBatch(deps, options.actor ?? "user", options.tool ?? "set_plan_profile", async (batch) => {
+    await changeRow(deps, batch, "settings", { key: PLAN_PROFILE_SETTING }, ["value"], { value: JSON.stringify(next) });
+    return done(batch);
+  });
+  return { ...r, profile: next };
+}
+
+/** Save a projection under a name: its kind, the overrides it ran with and the result. */
+export async function saveScenario(
+  deps: Deps,
+  input: { name: string; projection: ProjectionKind; overrides?: Record<string, unknown>; result: unknown; id?: string },
+  options: { actor?: Actor; tool?: string } = {},
+): Promise<EditResult & { id: string }> {
+  const name = input.name?.trim();
+  if (!name) throw new InvalidInput("A scenario needs a name");
+  if (!PROJECTION_KINDS.includes(input.projection)) throw new InvalidInput(`projection must be one of ${PROJECTION_KINDS.join(", ")}`);
+  const id = input.id ?? deps.newId();
+  const existing = await first<{ created_at: string }>(deps.db, "SELECT created_at FROM scenarios WHERE id = ?", [id]);
+  if (input.id && !existing) throw new NotFound(`No scenario ${input.id}`);
+  const now = deps.now().toISOString();
+  const r = await inBatch(deps, options.actor ?? "user", options.tool ?? "save_scenario", async (batch) => {
+    await changeRow(deps, batch, "scenarios", { id }, ["kind", "name", "params", "result", "created_at", "updated_at"], {
+      kind: scenarioKindOf(input.projection),
+      name,
+      params: JSON.stringify({ projection: input.projection, overrides: input.overrides ?? {} }),
+      result: JSON.stringify(input.result ?? null),
+      created_at: existing?.created_at ?? now,
+      updated_at: now,
+    });
+    return done(batch);
+  });
+  return { ...r, id };
+}
+
+export async function deleteScenario(deps: Deps, id: string, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
+  const row = await first<{ id: string }>(deps.db, "SELECT id FROM scenarios WHERE id = ?", [id]);
+  if (!row) throw new NotFound(`No scenario ${id}`);
+  return inBatch(deps, options.actor ?? "user", options.tool ?? "delete_scenario", async (batch) => {
+    await changeRow(deps, batch, "scenarios", { id }, ["kind", "name", "params", "result", "created_at", "updated_at"], null);
     return done(batch);
   });
 }

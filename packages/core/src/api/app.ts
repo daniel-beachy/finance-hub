@@ -50,7 +50,11 @@ import {
   setTaxSplit,
   setSecurityClass,
   updateAccount,
+  deleteScenario,
+  saveScenario,
+  setPlanProfile,
 } from "../mutations.ts";
+import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection } from "../plan.ts";
 import { getSetting } from "../db/seed.ts";
 import { allocation, type AssetClass, contributions, equityView, listSnapshots, netWorthBreakdown } from "../wealth.ts";
 import { PlaidError } from "../plaid/client.ts";
@@ -410,6 +414,33 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
   });
 
   app.delete("/api/equity-grants/:id", async (c) => c.json(await deleteEquityGrant(deps, c.req.param("id"))));
+
+  app.get("/api/plan", async (c) => c.json({ ...(await planInputs(deps.db, today())), kinds: PROJECTION_KINDS }));
+
+  app.patch("/api/plan/profile", async (c) => c.json(await setPlanProfile(deps, (await readJson(c.req.raw)) as never)));
+
+  app.post("/api/plan/run", async (c) => {
+    const body = await readJson(c.req.raw);
+    const kind = body.kind as ProjectionKind;
+    if (!PROJECTION_KINDS.includes(kind)) return c.json({ error: `kind must be one of ${PROJECTION_KINDS.join(", ")}` }, 400);
+    const overrides = body.overrides && typeof body.overrides === "object" ? (body.overrides as Record<string, unknown>) : {};
+    return c.json(await runProjection(deps.db, today(), kind, overrides, { seed: typeof body.seed === "number" ? body.seed : undefined }));
+  });
+
+  app.get("/api/scenarios", async (c) => c.json({ scenarios: await listScenarios(deps.db) }));
+
+  app.post("/api/scenarios", async (c) => {
+    const body = await readJson(c.req.raw);
+    const kind = body.kind as ProjectionKind;
+    if (typeof body.name !== "string" || !body.name.trim()) return c.json({ error: "name is required" }, 400);
+    if (!PROJECTION_KINDS.includes(kind)) return c.json({ error: `kind must be one of ${PROJECTION_KINDS.join(", ")}` }, 400);
+    const overrides = body.overrides && typeof body.overrides === "object" ? (body.overrides as Record<string, unknown>) : {};
+    const run = await runProjection(deps.db, today(), kind, overrides);
+    const id = typeof body.id === "string" ? body.id : undefined;
+    return c.json({ ...(await saveScenario(deps, { name: body.name.trim(), projection: kind, overrides, result: run.result, id })), run });
+  });
+
+  app.delete("/api/scenarios/:id", async (c) => c.json(await deleteScenario(deps, c.req.param("id"))));
 
   app.get("/api/review", async (c) => {
     const tab = (c.req.query("tab") || "all") as ReviewTab;

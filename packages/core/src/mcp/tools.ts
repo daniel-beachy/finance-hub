@@ -30,7 +30,11 @@ import {
   updateAccount,
   type GrantSchedule,
   type ManualAccountInput,
+  deleteScenario,
+  saveScenario,
+  setPlanProfile,
 } from "../mutations.ts";
+import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection } from "../plan.ts";
 import { getSetting } from "../db/seed.ts";
 import { allocation, ASSET_CLASSES, type AssetClass, type Vest, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS } from "../wealth.ts";
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
@@ -783,6 +787,87 @@ const WRITE: ToolDef[] = [
               { actor: "claude" },
             );
       return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
+    },
+  },
+  {
+    name: "plan_inputs",
+    description:
+      "What the projections run on: the Plan profile (birth year, filing status, state, retirement age, spending, Social Security, yearly savings, return assumptions, pay-stub tax inputs) and the defaults read from the data (balances by tax treatment, asset mix, recent spending, RSU vests left this year), with where each came from and what is still missing. Call this before run_projection, and ask the user for anything in missing rather than guessing.",
+    inputSchema: object({}, []),
+    readOnly: true,
+    async run(ctx) {
+      return planInputs(ctx.read, today(ctx));
+    },
+  },
+  {
+    name: "set_plan_profile",
+    description:
+      "Change the Plan profile. Fields: birth_year, filing_status (single, mfj, mfs, hoh), state (two letters), retirement_age, end_age, retirement_spending_cents (null = use recent spending), social_security {annual_benefit_cents, start_age}, annual_savings {taxableCents, traditionalCents, rothCents, hsaCents} (yearly, today's dollars), savings_growth, returns {stocks|bonds|cash: {realReturn, volatility}, inflation}, tax {earners: [{label, age?, regularPay: {toDateCents, restOfYearCents}, bonus?, rsuVests?, traditional401k?, roth401k?, afterTax401k?, employer401k?, hsaPayroll?, hsaEmployer?, otherPretax?, federalWithholdingToDateCents, restOfYearRegularWithholdingCents?}], interestCents?, ordinaryDividendsCents?, qualifiedDividendsCents?, shortTermGainsCents?, longTermGainsCents?, hsaCoverage?, itemized?, charitableCashCents?, estimatedPaymentsCents?}. Only the fields given change (returns merges; tax replaces whole). Values come from the user or their pay stubs, never guesses. Returns batch_id for undo.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: true },
+    readOnly: false,
+    async run(ctx, a) {
+      const r = await setPlanProfile(ctx.deps, a as never, { actor: "claude" });
+      return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids, profile: r.profile };
+    },
+  },
+  {
+    name: "run_projection",
+    description:
+      "Run a projection and return the engine's whole result, with the inputs used, the assumptions, and what's missing. kind: tax (this year's federal estimate: total, balance due, RSU withholding gap, 401(k) and HSA room), tax_whatif (overrides.whatif = {type: sell_lot, proceedsCents, basisCents, longTerm} | {type: change_401k, earner?, traditionalRestOfYearCents?, rothRestOfYearCents?} | {type: bonus, earner?, amountCents}), retirement (year-by-year projection plus a 1,000-run Monte Carlo with success probability and p10-p90 bands), retirement_earliest (earliest age reaching overrides.target success, default 0.9; slow, about a second), house_cost, house_affordability, rent_vs_buy, payoff_vs_invest, refinance. Tax and retirement start from plan_inputs; overrides replace any input (e.g. {retirementAge: 55} or {annualSavings: {rothCents: 3000000}}). House kinds take their inputs in overrides, in cents and yearly rate fractions: house_cost {priceCents, downPaymentCents, annualRate, propertyTaxRate, insuranceAnnualCents, hoaMonthlyCents?, pmiRate?, closingCostRate?, years?}; house_affordability adds {grossMonthlyIncomeCents? (default from the tax profile), monthlyDebtsCents?} without priceCents; rent_vs_buy adds {rentMonthlyCents, horizonYears, rentGrowth?, homeGrowth?, investReturn?, maintenanceRate?, sellingCostRate?}; payoff_vs_invest {balanceCents, annualRate, remainingMonths, extraMonthlyCents, investReturn?}; refinance {balanceCents, currentRate, remainingMonths, newRate, newYears?, closingCostsCents}. Results are estimates, not advice: say so, and name what's missing.",
+    inputSchema: object(
+      {
+        kind: { type: "string", enum: [...PROJECTION_KINDS] },
+        overrides: { type: "object", additionalProperties: true, description: "Inputs that replace the defaults" },
+        seed: S.int("Monte Carlo seed (default 1; the same seed gives the same result)"),
+      },
+      ["kind"],
+    ),
+    readOnly: true,
+    async run(ctx, a) {
+      const overrides = (a.overrides ?? {}) as Record<string, unknown>;
+      return runProjection(ctx.read, today(ctx), str(a, "kind", true) as ProjectionKind, overrides, { seed: int(a, "seed") });
+    },
+  },
+  {
+    name: "save_scenario",
+    description:
+      "Run a projection (same kind and overrides as run_projection) and save it under a name, so it shows on the Plan page and can be compared later. id updates a saved one. Returns the scenario id and batch_id for undo.",
+    inputSchema: object(
+      {
+        name: S.text("A short name, e.g. 'Retire at 55'"),
+        kind: { type: "string", enum: [...PROJECTION_KINDS] },
+        overrides: { type: "object", additionalProperties: true },
+        id: S.text("Saved scenario to replace"),
+      },
+      ["name", "kind"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const kind = str(a, "kind", true) as ProjectionKind;
+      const overrides = (a.overrides ?? {}) as Record<string, unknown>;
+      const run = await runProjection(ctx.deps.db, today(ctx), kind, overrides);
+      const r = await saveScenario(ctx.deps, { name: str(a, "name", true)!, projection: kind, overrides, result: run.result, id: str(a, "id") }, { actor: "claude" });
+      return { id: r.id, batch_id: r.batch_id, missing: run.missing, notice: run.notice };
+    },
+  },
+  {
+    name: "list_scenarios",
+    description: "Saved projection scenarios, newest first, with the overrides they ran with. include_results adds each saved result (can be large).",
+    inputSchema: object({ include_results: S.bool("Include each result") }, []),
+    readOnly: true,
+    async run(ctx, a) {
+      const all = await listScenarios(ctx.read);
+      return { scenarios: bool(a, "include_results") ? all : all.map(({ result: _r, ...rest }) => rest) };
+    },
+  },
+  {
+    name: "delete_scenario",
+    description: "Delete a saved scenario. Returns batch_id for undo.",
+    inputSchema: object({ id: S.text("Scenario id") }, ["id"]),
+    readOnly: false,
+    async run(ctx, a) {
+      const r = await deleteScenario(ctx.deps, str(a, "id", true)!, { actor: "claude" });
+      return { batch_id: r.batch_id };
     },
   },
   {

@@ -46,7 +46,7 @@ describe("MCP protocol", () => {
     expect(await rpc("ping")).toEqual({});
   });
 
-  it("lists the M4, M6 and M7 tools and leaves out what M8 will add", async () => {
+  it("lists the M4, M6, M7 and M8 tools", async () => {
     const { tools } = await rpc("tools/list");
     const names = tools.map((t: any) => t.name).sort();
     for (const name of [
@@ -89,10 +89,15 @@ describe("MCP protocol", () => {
       "save_equity_grant",
       "delete_equity_grant",
       "record_net_worth_snapshot",
+      "plan_inputs",
+      "set_plan_profile",
+      "run_projection",
+      "save_scenario",
+      "list_scenarios",
+      "delete_scenario",
     ]) {
       expect(names).toContain(name);
     }
-    for (const later of ["run_projection", "save_scenario"]) expect(names).not.toContain(later);
     const byName = Object.fromEntries(tools.map((t: any) => [t.name, t]));
     expect(byName.run_sql.annotations.readOnlyHint).toBe(true);
     expect(byName.categorize_transactions.annotations.readOnlyHint).toBe(false);
@@ -100,6 +105,9 @@ describe("MCP protocol", () => {
     expect(byName.create_rule.description).toMatch(/more than 20/);
     expect(byName.investments.annotations.readOnlyHint).toBe(true);
     expect(byName.set_manual_balance.annotations.readOnlyHint).toBe(false);
+    expect(byName.run_projection.annotations.readOnlyHint).toBe(true);
+    expect(byName.run_projection.description).toMatch(/estimates, not advice/);
+    expect(byName.set_plan_profile.annotations.readOnlyHint).toBe(false);
     for (const t of tools) expect(t.inputSchema.type).toBe("object");
   });
 
