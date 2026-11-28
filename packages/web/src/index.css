@@ -66,6 +66,18 @@ html {
   background: var(--page);
 }
 
+/*
+ * Inside Finance Hub.app the window scrolls without a page scroll bar, as a
+ * native app does; the app sets data-shell before the page loads. Inner
+ * scroll areas (wide tables) keep theirs. A browser tab is left alone.
+ */
+html[data-shell="mac"] {
+  scrollbar-width: none;
+}
+html[data-shell="mac"]::-webkit-scrollbar {
+  display: none;
+}
+
 body {
   background: var(--page);
   color: var(--ink);

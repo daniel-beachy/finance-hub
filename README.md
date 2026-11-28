@@ -36,7 +36,7 @@ npm run serve
 
 Then open http://127.0.0.1:5202.
 
-On a Mac, `npm run fh -- app` (also part of `install`) builds **Finance Hub.app** into `~/Applications`: double-click it and the dashboard opens in its own window. The app starts the local server and stops it when you quit. It's compiled on your Mac from `packages/server/macos/FinanceHub.swift` with the Xcode command line tools, so nothing is downloaded. Run it again after pulling changes to rebuild the dashboard.
+On a Mac, `npm run fh -- app` (also part of `install`) builds **Finance Hub.app** into `~/Applications`: double-click it and the dashboard opens in its own window. The app starts the local server and stops it when you quit. It's compiled on your Mac from `packages/server/macos/FinanceHub.swift` with the Xcode command line tools, so nothing is downloaded. Run it again after pulling changes to rebuild the dashboard. [docs/APP.md](docs/APP.md) explains how the same code runs as the static demo, the local dashboard and the app.
 
 ## Commands
 

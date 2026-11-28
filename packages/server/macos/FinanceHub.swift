@@ -65,6 +65,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     buildMenu()
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
+    // Tell the page it is inside the app, so it can drop the page scroll bar.
+    configuration.userContentController.addUserScript(
+      WKUserScript(
+        source: "document.documentElement.dataset.shell = 'mac';",
+        injectionTime: .atDocumentStart, forMainFrameOnly: true))
     webView = WKWebView(frame: .zero, configuration: configuration)
     webView.navigationDelegate = self
     webView.uiDelegate = self
