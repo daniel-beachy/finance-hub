@@ -19,10 +19,14 @@ const TODAY = "2026-06-30";
 let deps: CoreDeps;
 let server: McpServer;
 let seq = 0;
+let demoProfile: Awaited<ReturnType<typeof getPlanProfile>>;
 
 beforeEach(async () => {
   ({ deps } = await makeDeps(undefined));
   await generateDemoData(deps.db, { months: 4, asOf: TODAY });
+  // Start from an empty profile; the demo's own is checked on its own below.
+  demoProfile = await getPlanProfile(deps.db);
+  await deps.db.run("DELETE FROM settings WHERE key = 'plan_profile'");
   server = createMcpServer({ read: deps.db, deps });
 });
 
@@ -90,6 +94,9 @@ describe("projections on real inputs", () => {
     expect(r.state).toMatchObject({ code: "TX", taxCents: 0 });
     expect(run.notice).toMatch(/estimate/i);
     expect((run.inputs as any).state).toBe("TX");
+    // Withholding still to come wasn't entered: paced at 15,000 / 90,000 of the 90,000 still to be paid.
+    expect((run.inputs as any).earners[0].restOfYearRegularWithholdingCents).toBe(1_500_000);
+    expect(run.sources.restOfYearRegularWithholdingCents).toMatch(/same share/);
     const bonus = (await runProjection(deps.db, TODAY, "tax_whatif", { whatif: { type: "bonus", amountCents: 1_000_000 } })).result as any;
     expect(bonus.change.agiCents).toBe(1_000_000);
     expect(bonus.change.federalTaxCents).toBeGreaterThan(0);
@@ -118,6 +125,21 @@ describe("projections on real inputs", () => {
     const afford = await runProjection(deps.db, TODAY, "house_affordability", { downPaymentCents: 8_000_000, annualRate: 0.065, propertyTaxRate: 0.012, insuranceAnnualCents: 180_000 });
     expect((afford.inputs as any).grossMonthlyIncomeCents).toBe(1_500_000);
     expect((afford.result as any).maxPriceCents).toBeGreaterThan(0);
+  });
+});
+
+describe("the demo's profile", () => {
+  it("is complete, so every card has numbers", async () => {
+    await setPlanProfile(deps, demoProfile);
+    const p = await planInputs(deps.db, TODAY);
+    expect(p.retirement.missing).toEqual([]);
+    expect(p.tax.missing).toEqual([]);
+    const tax = (await runProjection(deps.db, TODAY, "tax")).result as any;
+    expect(tax.tax.totalCents).toBeGreaterThan(1_000_000);
+    expect(tax.rsu).not.toBeNull();
+    expect(tax.state.notes.join(" ")).toMatch(/isn't modeled/);
+    const ret = (await runProjection(deps.db, TODAY, "retirement", {}, { runs: 200 })).result as any;
+    expect(ret.monteCarlo.successProbability).toBeGreaterThan(0.3);
   });
 });
 

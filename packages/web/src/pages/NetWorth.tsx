@@ -47,6 +47,15 @@ export function NetWorth() {
   return (
     <>
       <PageHeader title="Net worth" sub={`As of ${shortDate(today)}`}>
+        {/* The tab bar has no room for these on a phone. */}
+        <span className="flex gap-3 text-[13px] md:hidden">
+          <Link to="/investments" className="underline decoration-line underline-offset-2">
+            Investments
+          </Link>
+          <Link to="/plan" className="underline decoration-line underline-offset-2">
+            Plan
+          </Link>
+        </span>
         <div className="flex rounded-[7px] border border-line bg-panel p-0.5 text-[13px]">
           {RANGES.map((r) => (
             <button

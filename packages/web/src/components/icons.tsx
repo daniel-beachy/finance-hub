@@ -118,3 +118,10 @@ export const CloseIcon = () => (
     <path d="m5.5 5.5 9 9M14.5 5.5l-9 9" />
   </Icon>
 );
+
+export const CompassIcon = () => (
+  <Icon>
+    <circle cx="10" cy="10" r="6.5" />
+    <path d="m12.6 7.4-1.6 3.6-3.6 1.6 1.6-3.6z" />
+  </Icon>
+);

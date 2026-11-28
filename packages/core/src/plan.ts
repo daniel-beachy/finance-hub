@@ -271,6 +271,16 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
       sources.rsuVests = `Vests left in ${year} from the RSU grants at the latest price, for ${earners[0].label}. Vests so far this year aren't counted unless entered.`;
     }
   }
+  // Withholding from the paychecks still to come, at the pace so far, where it wasn't entered.
+  const paced: string[] = [];
+  for (const e of earners) {
+    if (e.restOfYearRegularWithholdingCents !== undefined || e.regularPay.restOfYearCents <= 0) continue;
+    const paidSoFar = e.regularPay.toDateCents + (e.bonus?.toDateCents ?? 0) + (e.rsuVests?.toDateCents ?? 0);
+    if (paidSoFar <= 0 || e.federalWithholdingToDateCents <= 0) continue;
+    e.restOfYearRegularWithholdingCents = Math.round((e.federalWithholdingToDateCents / paidSoFar) * e.regularPay.restOfYearCents);
+    paced.push(e.label);
+  }
+  if (paced.length) sources.restOfYearRegularWithholdingCents = `Withholding from the remaining paychecks for ${paced.join(" and ")} assumed at the same share of pay as so far this year.`;
   sources.earners = "Entered in the profile from pay stubs.";
   sources.state = p.state ? `State setting (${p.state.toUpperCase()}).` : "No state set.";
   return {

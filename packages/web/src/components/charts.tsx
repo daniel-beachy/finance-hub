@@ -10,7 +10,7 @@ import { money, moneyCompact } from "../lib/format.ts";
  */
 
 /** Round axis maximum and evenly spaced ticks for a positive range. */
-function niceScale(min: number, max: number, count = 3): number[] {
+export function niceScale(min: number, max: number, count = 3): number[] {
   if (max <= min) return [min, min + 1];
   const rough = (max - min) / count;
   const power = 10 ** Math.floor(Math.log10(rough));
@@ -24,7 +24,7 @@ function niceScale(min: number, max: number, count = 3): number[] {
   return [...new Set(ticks)];
 }
 
-function Tooltip({ x, width, children }: { x: number; width: number; children: ReactNode }) {
+export function Tooltip({ x, width, children }: { x: number; width: number; children: ReactNode }) {
   // Keep the box inside the chart: flip to the left of the pointer past halfway.
   const left = x > width / 2;
   return (

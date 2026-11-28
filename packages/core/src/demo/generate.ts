@@ -1,5 +1,6 @@
 import type { SqlDriver } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, setSetting } from "../db/seed.ts";
+import { DEFAULT_PLAN_PROFILE, PLAN_PROFILE_SETTING, type PlanProfile } from "../plan.ts";
 import { normalizeMerchant } from "../categorize/normalize.ts";
 import type { RuleMatch } from "../categorize/rules.ts";
 import { settle } from "../categorize/settle.ts";
@@ -281,6 +282,27 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
     ]);
   }
 
+  // A made-up Plan profile, so the Plan page has something to work on. Pay is
+  // split at asOf as a pay stub would show it.
+  const done = Number(asOf.slice(5, 7)) / 12;
+  const split = (yearly: number) => ({ toDateCents: Math.round(yearly * done), restOfYearCents: Math.round(yearly * (1 - done)) });
+  await setSetting(db, PLAN_PROFILE_SETTING, {
+    ...DEFAULT_PLAN_PROFILE,
+    birth_year: 1991,
+    filing_status: "mfj",
+    state: "CO",
+    retirement_age: 58,
+    social_security: { annual_benefit_cents: 3_600_000, start_age: 67 },
+    annual_savings: { taxableCents: 1_200_000, traditionalCents: 2_100_000, rothCents: 1_400_000, hsaCents: 600_000 },
+    tax: {
+      earners: [
+        { label: "Me", regularPay: split(18_000_000), traditional401k: split(1_500_000), hsaPayroll: split(400_000), federalWithholdingToDateCents: Math.round(2_400_000 * done) },
+        { label: "Jordan", regularPay: split(9_500_000), traditional401k: split(600_000), federalWithholdingToDateCents: Math.round(950_000 * done) },
+      ],
+      interestCents: 60_000,
+      qualifiedDividendsCents: 90_000,
+    },
+  } satisfies PlanProfile);
   await setSetting(db, "demo_as_of", asOf);
   // Size and familiarity are judged over the last 45 days of the data.
   await setSetting(db, "review_since", addDays(asOf, -45));
