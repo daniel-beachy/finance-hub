@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   completeLink,
   disconnect,
+  ESPP_ACCOUNTS_SETTING,
+  inEsppPurchaseWindow,
   type PlaidTransaction,
   setSetting,
   SlotConfirmationRequired,
@@ -332,52 +334,56 @@ describe("protecting Plaid's lifetime connection limit", () => {
   });
 });
 
-describe("a balance-only investment account that blinks to $0", () => {
-  it("keeps the last real balance for up to ten days, then believes $0", async () => {
+describe("an ESPP account that blinks to $0", () => {
+  const esppAccount = (current: number) => ({
+    account_id: "espp-1",
+    name: "ESPP",
+    official_name: null,
+    mask: "0001",
+    type: "investment",
+    subtype: "stock plan",
+    balances: { available: null, current, limit: null, iso_currency_code: "USD", unofficial_currency_code: null },
+  });
+
+  async function setup(listed: boolean) {
     let espp = 2580;
-    const espAccount = {
-      account_id: "espp-1",
-      name: "ESPP",
-      official_name: null,
-      mask: "0001",
-      type: "investment",
-      subtype: "stock plan",
-      balances: { available: null, current: 0, limit: null, iso_currency_code: "USD", unofficial_currency_code: null },
-    };
-    const { deps, connectionId } = await linked({
+    const ctx = await linked({
       ...healthy((body) => (body.cursor ? page({ next_cursor: body.cursor }) : recorded.transactions_sync)),
-      "/accounts/get": () => ({
-        ...recorded.accounts,
-        accounts: [...recorded.accounts.accounts, { ...espAccount, balances: { ...espAccount.balances, current: espp } }],
-      }),
+      "/accounts/get": () => ({ ...recorded.accounts, accounts: [...recorded.accounts.accounts, esppAccount(espp)] }),
     });
+    const { deps } = ctx;
+    const id = (await deps.db.all<{ id: string }>("SELECT id FROM accounts WHERE plaid_account_id = 'espp-1'"))[0]!.id;
+    if (listed) await setSetting(deps.db, ESPP_ACCOUNTS_SETTING, [id]);
     const latest = async () =>
-      (
-        await deps.db.all<{ as_of: string; current_cents: number }>(
-          "SELECT b.as_of, b.current_cents FROM balances b JOIN accounts a ON a.id = b.account_id WHERE a.plaid_account_id = 'espp-1' ORDER BY b.as_of DESC LIMIT 1",
-        )
-      )[0]!;
-    const start = deps.now();
-    const day = (n: number) => {
-      const d = new Date(start);
-      d.setDate(d.getDate() + n);
-      deps.now = () => d;
+      (await deps.db.all<{ current_cents: number }>("SELECT current_cents FROM balances WHERE account_id = ? ORDER BY as_of DESC LIMIT 1", [id]))[0]!.current_cents;
+    const syncOn = async (date: string, balance: number) => {
+      espp = balance;
+      deps.now = () => new Date(`${date}T12:00:00`);
+      await syncConnection(deps, ctx.connectionId);
     };
-    expect((await latest()).current_cents).toBe(258_000);
+    return { latest, syncOn };
+  }
 
-    espp = 0;
-    day(3);
-    await syncConnection(deps, connectionId);
-    expect((await latest()).current_cents).toBe(258_000);
+  it("skips a mid-quarter $0 for a listed ESPP and believes the $0 at the purchase", async () => {
+    const { latest, syncOn } = await setup(true);
+    await syncOn("2026-11-17", 2580);
+    await syncOn("2026-11-18", 0);
+    expect(await latest()).toBe(258_000);
+    await syncOn("2026-11-27", 3440);
+    expect(await latest()).toBe(344_000);
+    await syncOn("2026-12-31", 0);
+    expect(await latest()).toBe(0);
+  });
 
-    espp = 3440;
-    day(4);
-    await syncConnection(deps, connectionId);
-    expect((await latest()).current_cents).toBe(344_000);
+  it("stores $0 as reported for any account not listed", async () => {
+    const { latest, syncOn } = await setup(false);
+    await syncOn("2026-11-17", 2580);
+    await syncOn("2026-11-18", 0);
+    expect(await latest()).toBe(0);
+  });
 
-    espp = 0;
-    day(15);
-    await syncConnection(deps, connectionId);
-    expect((await latest()).current_cents).toBe(0);
+  it("knows the purchase window", () => {
+    expect(["2026-12-25", "2026-12-31", "2027-01-02", "2027-01-15", "2026-03-31", "2026-07-10"].every(inEsppPurchaseWindow)).toBe(true);
+    expect(["2026-11-18", "2026-12-24", "2027-01-16", "2027-02-28"].some(inEsppPurchaseWindow)).toBe(false);
   });
 });

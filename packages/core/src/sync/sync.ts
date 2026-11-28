@@ -14,7 +14,7 @@ import {
 import { type PlaidEnv, SECRET_CLIENT_ID, secretNameForEnv, tokenNameForConnection } from "../secrets.ts";
 import { addDays, toCents, toCentsOrNull } from "../util/money.ts";
 import { settleQuietly } from "../categorize/settle.ts";
-import { DEFAULT_OWNER_ID } from "../db/seed.ts";
+import { DEFAULT_OWNER_ID, getSetting } from "../db/seed.ts";
 import { classifySecurity } from "../wealth.ts";
 
 export type SyncTrigger = "schedule" | "manual" | "mcp";
@@ -388,7 +388,7 @@ async function applyAccounts(
       );
     }
     ids.set(a.account_id, id);
-    if (a.balances.current !== null && !(await isPassingZero(deps, id, type, a.balances.current, today))) {
+    if (a.balances.current !== null && !(await isPassingZero(deps, id, a.balances.current, today))) {
       // Plaid reports what is owed on credit and loan accounts as a positive
       // number. Balances here are signed by worth to the owner.
       const sign = type === "credit" || type === "loan" ? -1 : 1;
@@ -410,24 +410,33 @@ async function applyAccounts(
   return ids;
 }
 
-/** How long a balance-only investment account may read $0 before $0 is believed. */
-export const ZERO_GRACE_DAYS = 10;
+/** Settings key: ids of ESPP accounts, whose cash builds up all quarter and empties at the purchase. */
+export const ESPP_ACCOUNTS_SETTING = "espp_accounts";
+
+/** True on the days around a quarter's end when an ESPP purchase empties the account. */
+export function inEsppPurchaseWindow(date: string): boolean {
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
+  const lastMonth = month % 3 === 0;
+  const firstMonth = month % 3 === 1;
+  return (lastMonth && day >= 25) || (firstMonth && day <= 15);
+}
 
 /**
- * Fidelity sometimes reports a balance-only account (an ESPP holding payroll
- * cash) as $0 for a day or a few, then the real balance again. A $0 for an
- * investment account with no positions is skipped while it had a real balance
- * in the last ZERO_GRACE_DAYS; after that, $0 is taken as true (the account
- * was emptied, or the quarterly purchase moved the cash out). The raw
- * response is archived either way.
+ * Fidelity sometimes reports an ESPP account as $0 for a day or a few in
+ * mid-quarter, then its real balance again. An ESPP's cash only empties at the
+ * quarterly purchase, so for the accounts listed in the espp_accounts setting
+ * a $0 outside the purchase window is skipped while the account had a real
+ * balance in the last 45 days. Every other account is stored as reported, and
+ * the raw response is archived either way. To revisit after a full ESPP cycle.
  */
-async function isPassingZero(deps: CoreDeps, accountId: string, type: string, current: number, today: string): Promise<boolean> {
-  if (type !== "investment" || current !== 0) return false;
+async function isPassingZero(deps: CoreDeps, accountId: string, current: number, today: string): Promise<boolean> {
+  if (current !== 0 || inEsppPurchaseWindow(today)) return false;
+  const espp = await getSetting<string[]>(deps.db, ESPP_ACCOUNTS_SETTING, []);
+  if (!espp.includes(accountId)) return false;
   const rows = await deps.db.all<{ n: number }>(
-    `SELECT COUNT(*) AS n FROM balances
-     WHERE account_id = ? AND as_of >= ? AND as_of <= ? AND current_cents != 0
-       AND NOT EXISTS (SELECT 1 FROM holdings WHERE account_id = ?)`,
-    [accountId, addDays(today, -ZERO_GRACE_DAYS), today, accountId],
+    "SELECT COUNT(*) AS n FROM balances WHERE account_id = ? AND as_of >= ? AND as_of <= ? AND current_cents != 0",
+    [accountId, addDays(today, -45), today],
   );
   return (rows[0]?.n ?? 0) > 0;
 }
