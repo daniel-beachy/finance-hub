@@ -388,7 +388,7 @@ async function applyAccounts(
       );
     }
     ids.set(a.account_id, id);
-    if (a.balances.current !== null) {
+    if (a.balances.current !== null && !(await isPassingZero(deps, id, type, a.balances.current, today))) {
       // Plaid reports what is owed on credit and loan accounts as a positive
       // number. Balances here are signed by worth to the owner.
       const sign = type === "credit" || type === "loan" ? -1 : 1;
@@ -408,6 +408,28 @@ async function applyAccounts(
     }
   }
   return ids;
+}
+
+/** How long a balance-only investment account may read $0 before $0 is believed. */
+export const ZERO_GRACE_DAYS = 10;
+
+/**
+ * Fidelity sometimes reports a balance-only account (an ESPP holding payroll
+ * cash) as $0 for a day or a few, then the real balance again. A $0 for an
+ * investment account with no positions is skipped while it had a real balance
+ * in the last ZERO_GRACE_DAYS; after that, $0 is taken as true (the account
+ * was emptied, or the quarterly purchase moved the cash out). The raw
+ * response is archived either way.
+ */
+async function isPassingZero(deps: CoreDeps, accountId: string, type: string, current: number, today: string): Promise<boolean> {
+  if (type !== "investment" || current !== 0) return false;
+  const rows = await deps.db.all<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM balances
+     WHERE account_id = ? AND as_of >= ? AND as_of <= ? AND current_cents != 0
+       AND NOT EXISTS (SELECT 1 FROM holdings WHERE account_id = ?)`,
+    [accountId, addDays(today, -ZERO_GRACE_DAYS), today, accountId],
+  );
+  return (rows[0]?.n ?? 0) > 0;
 }
 
 async function upsertTransaction(

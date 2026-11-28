@@ -331,3 +331,53 @@ describe("protecting Plaid's lifetime connection limit", () => {
     expect(new Set(plaid.calls.map((c) => c.body.secret))).toEqual(new Set(["test-sandbox-secret"]));
   });
 });
+
+describe("a balance-only investment account that blinks to $0", () => {
+  it("keeps the last real balance for up to ten days, then believes $0", async () => {
+    let espp = 2580;
+    const espAccount = {
+      account_id: "espp-1",
+      name: "ESPP",
+      official_name: null,
+      mask: "0001",
+      type: "investment",
+      subtype: "stock plan",
+      balances: { available: null, current: 0, limit: null, iso_currency_code: "USD", unofficial_currency_code: null },
+    };
+    const { deps, connectionId } = await linked({
+      ...healthy((body) => (body.cursor ? page({ next_cursor: body.cursor }) : recorded.transactions_sync)),
+      "/accounts/get": () => ({
+        ...recorded.accounts,
+        accounts: [...recorded.accounts.accounts, { ...espAccount, balances: { ...espAccount.balances, current: espp } }],
+      }),
+    });
+    const latest = async () =>
+      (
+        await deps.db.all<{ as_of: string; current_cents: number }>(
+          "SELECT b.as_of, b.current_cents FROM balances b JOIN accounts a ON a.id = b.account_id WHERE a.plaid_account_id = 'espp-1' ORDER BY b.as_of DESC LIMIT 1",
+        )
+      )[0]!;
+    const start = deps.now();
+    const day = (n: number) => {
+      const d = new Date(start);
+      d.setDate(d.getDate() + n);
+      deps.now = () => d;
+    };
+    expect((await latest()).current_cents).toBe(258_000);
+
+    espp = 0;
+    day(3);
+    await syncConnection(deps, connectionId);
+    expect((await latest()).current_cents).toBe(258_000);
+
+    espp = 3440;
+    day(4);
+    await syncConnection(deps, connectionId);
+    expect((await latest()).current_cents).toBe(344_000);
+
+    espp = 0;
+    day(15);
+    await syncConnection(deps, connectionId);
+    expect((await latest()).current_cents).toBe(0);
+  });
+});
