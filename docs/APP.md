@@ -75,7 +75,7 @@ The app is only a window.
 
 - **Electron:** bundles Chromium and Node. It's 100 MB+ for what is, here, a window around a page the system browser engine can already render.
 - **Tauri:** also uses the system WebView and would be the next step if the app ever needed auto-update, notarized distribution or Windows. For one person's Mac, one Swift file is less to maintain.
-- **A Claude artifact installed as an app:** good for pages whose data lives in Claude (an artifact's own storage, or connectors). It can't run a local server, hold Plaid secrets in the Keychain, run launchd jobs or keep a SQLite file in a private folder, and Finance Hub's data must never leave the Mac. It does suit small tools whose data is fine on claude.ai.
+- **A Claude artifact installed as an app:** good for pages whose data lives in Claude (an artifact's own storage, or connectors). An installed artifact can add a menu bar item, hotkeys and local file access, but its code is served from claude.ai. It can't run a local server, keep Plaid's secret in the Keychain, or sync on a schedule while it's closed, and Finance Hub's data must never leave the Mac. It does suit small tools whose data is fine on claude.ai.
 
 ## Copying this to another project
 
