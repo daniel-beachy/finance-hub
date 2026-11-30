@@ -10,6 +10,7 @@ import {
   generateDemoData,
   getPlaidEnv,
   type ImportOutcome,
+  listDocuments,
   listConnections,
   listSyncRuns,
   migrate,
@@ -34,6 +35,7 @@ import {
 import initSqlJs from "sql.js";
 import { type BackupResult, runBackup } from "./backup.ts";
 import { type AppContext, openContext } from "./context.ts";
+import { describeDocumentOutcome, importDocumentPaths, scanDocumentSources, type ScanResult } from "./documents.ts";
 import { appBuildBlocker, buildDashboard, buildMacApp } from "./macApp.ts";
 import { runMcpServer } from "./mcp.ts";
 import { replayToFile, restoreDatabase } from "./recovery.ts";
@@ -64,7 +66,10 @@ const HELP = `fh: Finance Hub
   fh status                     Connections, slots used and recent sync runs
   fh sync [connection-id]       Sync all connections (or one); a full sync also imports
                                 the inbox and runs the backup
-  fh import                     Import files waiting in the inbox
+  fh import [path ...]          Import files waiting in the inbox and new documents in
+                                Downloads; or import the given files and folders (PDFs and
+                                zips of PDFs: pay stubs, tax forms, statements)
+  fh documents [kind] [--year N]  List kept documents and pay stubs
   fh categorize                 Re-run the categorizer over everything not set by hand
   fh review backfill --since YYYY-MM-DD
                                 Also queue large and first-time charges from that date
@@ -103,7 +108,9 @@ export async function main(argv: string[]): Promise<number> {
     case "sync":
       return sync(flags.positional[0], flags.named.trigger);
     case "import":
-      return importCommand();
+      return importCommand(flags.positional);
+    case "documents":
+      return documentsCommand(flags.positional[0], Number(flags.named.year) || undefined);
     case "categorize":
       return categorizeCommand();
     case "backup":
@@ -291,7 +298,10 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
     if (scheduled && !connectionId) {
       // Hourly catch-up: only what hasn't synced since this morning.
       const due = await dueConnections(ctx.deps);
-      if (due.length === 0) return 0;
+      if (due.length === 0) {
+        await reportDocuments(await scanDocumentSources(ctx.deps, ctx.paths.documentScan), true);
+        return 0;
+      }
       console.log(`\n=== Scheduled sync ${new Date().toString()}`);
       const env = await getPlaidEnv(ctx.deps);
       if (!(await waitForNetwork(`${env}.plaid.com`))) {
@@ -316,6 +326,7 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
     // The plan runs the inbox, then the backup, as part of every full sync.
     const imported = connectionId ? [] : await processInbox(ctx.deps);
     printOutcomes(imported, false);
+    if (!connectionId) await reportDocuments(await scanDocumentSources(ctx.deps, ctx.paths.documentScan), scheduled);
     const backup = connectionId ? null : await backupAndReport(ctx);
     if (scheduled) {
       for (const r of results) {
@@ -332,7 +343,7 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
         if (r.status === "login_required") await notify(`${r.institution} needs you to sign in again. Open Finance Hub, Accounts.`);
         else await notify(`${r.institution} hasn't synced since ${last ? new Date(last).toLocaleDateString() : "it was linked"} (${r.errorCode ?? "error"}). It keeps trying every hour.`);
       }
-      const waiting = imported.filter((o) => o.status !== "imported" && o.status !== "duplicate").length;
+      const waiting = imported.filter((o) => o.status !== "imported" && o.status !== "duplicate" && o.status !== "document").length;
       if (waiting) await notify(`${waiting} file${waiting === 1 ? "" : "s"} in the inbox need${waiting === 1 ? "s" : ""} you. Open Finance Hub, Accounts.`);
       if (backup?.icloudError) await notify(`The iCloud backup copy failed: ${backup.icloudError}`);
       for (const c of await expiringConsents(ctx)) {
@@ -585,18 +596,66 @@ async function uninstallCommand(): Promise<number> {
   return 0;
 }
 
-async function importCommand(): Promise<number> {
+async function importCommand(paths: string[]): Promise<number> {
   const ctx = await openContext();
   try {
+    if (paths.length) {
+      // Files Dan names are kept even when nothing recognizes them.
+      const result = await importDocumentPaths(ctx.deps, paths.map((p) => resolve(p)), { onlyFinancial: false, depth: 6 });
+      await reportDocuments(result, false, true);
+      return result.outcomes.some((o) => o.status === "error") || result.unreadable.length ? 1 : 0;
+    }
     const outcomes = await processInbox(ctx.deps);
     printOutcomes(outcomes, true);
+    const scan = await scanDocumentSources(ctx.deps, ctx.paths.documentScan);
+    await reportDocuments(scan, false);
     return outcomes.some(importFailed) ? 1 : 0;
   } finally {
     ctx.close();
   }
 }
 
-const importFailed = (o: ImportOutcome) => o.status === "error" || o.status === "unknown";
+/** Print what a document import did; on scheduled runs, tell Dan about new pay stubs and failures. */
+async function reportDocuments(result: ScanResult, scheduled: boolean, verbose = false): Promise<void> {
+  const counts = { imported: 0, duplicate: 0, skipped: 0, error: 0 };
+  let stubs = 0;
+  for (const o of result.outcomes) {
+    counts[o.status]++;
+    if (o.status === "imported") stubs += o.paychecks_added;
+    const line = describeDocumentOutcome(o);
+    if (line) console.log(line);
+    else if (verbose) console.log(`${o.file}: ${o.status === "duplicate" ? `already kept (${o.title})` : o.status === "skipped" ? o.message : ""}`);
+  }
+  for (const dir of result.unreadable) console.log(`Couldn't read ${dir}. If it's Downloads, allow Files and Folders access for node in System Settings, Privacy & Security.`);
+  if (verbose || counts.imported || counts.error) {
+    console.log(`Documents: ${counts.imported} new, ${counts.duplicate} already kept, ${counts.skipped} not financial, ${counts.error} couldn't be read.`);
+  }
+  if (!scheduled) return;
+  if (counts.imported) {
+    await notify(`Kept ${counts.imported} new document${counts.imported === 1 ? "" : "s"}${stubs ? ` with ${stubs} pay stub${stubs === 1 ? "" : "s"}` : ""}. Open Finance Hub, Documents.`);
+  }
+  if (counts.error) await notify(`${counts.error} document${counts.error === 1 ? "" : "s"} couldn't be read. Open Finance Hub, Documents.`);
+}
+
+async function documentsCommand(kind: string | undefined, year: number | undefined): Promise<number> {
+  const ctx = await openContext();
+  try {
+    const docs = await listDocuments(ctx.deps, { kind, year, limit: 1000 });
+    if (docs.length === 0) console.log("No documents kept yet. Drop PDFs in Downloads or run: fh import <file or folder>");
+    for (const d of docs) {
+      console.log(`${(d.doc_date ?? String(d.year ?? "")).padEnd(10)}  ${d.kind.padEnd(19)} ${d.title}${d.paychecks ? `  (${d.paychecks} stubs)` : ""}${d.status === "error" ? `  [${d.message}]` : ""}`);
+    }
+    const stubs = await ctx.deps.db.all<{ person: string; employer: string; n: number; first: string; last: string }>(
+      "SELECT person, employer, count(*) AS n, min(pay_date) AS first, max(pay_date) AS last FROM paychecks GROUP BY person, employer ORDER BY last DESC",
+    );
+    for (const s of stubs) console.log(`Pay stubs: ${s.employer}, ${s.n} from ${s.first} to ${s.last}`);
+    return 0;
+  } finally {
+    ctx.close();
+  }
+}
+
+const importFailed = (o: ImportOutcome) => o.status === "error" || o.status === "unknown" || (o.status === "document" && o.document.status === "error");
 
 function printOutcomes(outcomes: ImportOutcome[], sayWhenEmpty: boolean): void {
   if (outcomes.length === 0 && sayWhenEmpty) console.log(`The inbox is empty.`);
@@ -617,6 +676,9 @@ function printOutcomes(outcomes: ImportOutcome[], sayWhenEmpty: boolean): void {
           `${o.file}: pick the account in the dashboard (Accounts page) for ` +
             o.accounts.map((a) => `${a.institution} ${a.name ?? ""}${a.mask ? ` ending ${a.mask}` : ""}`.trim()).join(", "),
         );
+        break;
+      case "document":
+        console.log(describeDocumentOutcome(o.document) ?? `${o.file}: ${o.document.status === "duplicate" ? "already kept" : o.document.status}`);
         break;
       default:
         console.log(`${o.file}: ${o.message} (left in the inbox)`);

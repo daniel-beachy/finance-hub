@@ -18,7 +18,7 @@ const DB_NAME = /^finance-(\d{4}-\d{2}-\d{2})\.db$/;
 
 export interface BackupResult {
   local: string;
-  icloud: { dir: string; db: string; rawCopied: number; importedCopied: number } | null;
+  icloud: { dir: string; db: string; rawCopied: number; importedCopied: number; documentsCopied: number } | null;
   icloudError: string | null;
 }
 
@@ -26,7 +26,7 @@ export interface BackupResult {
  * The backup step that follows every full sync, and `fh backup`:
  * 1. `VACUUM INTO` a dated copy in `<data>/backups/`, checked before it
  *    replaces anything, keeping the newest 14.
- * 2. Copy that file, and any new raw-archive and imported files, to the iCloud
+ * 2. Copy that file, and any new raw-archive, imported and document files, to the iCloud
  *    backup folder. Only closed, finished files go to iCloud, never the live
  *    database. A failure here raises an alert but never fails the sync.
  */
@@ -53,7 +53,8 @@ export async function runBackup(deps: CoreDeps, paths: DataPaths, opts: { backup
     await pruneIcloud(dir, day, ICLOUD_DAILY_DAYS);
     const rawCopied = await mirror(paths.raw, join(dir, "raw"));
     const importedCopied = await mirror(paths.imported, join(dir, "imported"));
-    result.icloud = { dir, db, rawCopied, importedCopied };
+    const documentsCopied = await mirror(paths.documents, join(dir, "documents"));
+    result.icloud = { dir, db, rawCopied, importedCopied, documentsCopied };
     await deps.db.run(
       "UPDATE alerts SET dismissed_at = ? WHERE kind = 'connection' AND data = '\"backup\"' AND dismissed_at IS NULL",
       [deps.now().toISOString()],

@@ -1,5 +1,5 @@
-import type { SqlDriver } from "./db/driver.ts";
-import { getSetting } from "./db/seed.ts";
+import type { SqlDriver, SqlValue } from "./db/driver.ts";
+import { DEFAULT_OWNER_ID, getSetting } from "./db/seed.ts";
 import { InvalidInput } from "./errors.ts";
 import { cashFlowByMonth, shiftMonth } from "./insights.ts";
 import {
@@ -15,6 +15,8 @@ import {
   type RentVsBuyInput,
 } from "./projections/house.ts";
 import { ESTIMATE_NOTICE } from "./projections/notice.ts";
+import { earnerFromPayroll, payrollYears, savingsFromPayroll, type PayrollYear } from "./payroll.ts";
+import { estimateSocialSecurity, fullRetirementAgeMonths, spousalFactor } from "./projections/socialSecurity.ts";
 import {
   type Balances,
   DEFAULT_RETIREMENT_ASSUMPTIONS,
@@ -33,8 +35,9 @@ import { allocation, equityView, netWorthBreakdown } from "./wealth.ts";
 /**
  * The Plan page and Claude's projection tools: what the engines need, read
  * from the database where the data has it and from a profile (settings key
- * `plan_profile`) where it doesn't. Pay-stub figures, a birth year and a
- * state are never in a feed, so they're entered once and kept out of the repo.
+ * `plan_profile`) where it doesn't. Pay stubs and the Social Security
+ * Statement fill pay, withholding, savings, birth year, state and the benefit;
+ * anything set in the profile wins over what the data says.
  */
 
 export const PLAN_PROFILE_SETTING = "plan_profile";
@@ -52,6 +55,10 @@ export interface PlanProfile {
   /** Yearly spending in retirement in today's dollars; null uses recent spending. */
   retirement_spending_cents: number | null;
   social_security: { annual_benefit_cents: number; start_age: number } | null;
+  /** Age to claim Social Security when the benefit is estimated from the earnings record. */
+  social_security_claim_age: number;
+  /** Scale estimated benefits to what the trust fund can pay once it runs short (about 83% from 2034). */
+  social_security_trust_fund_cut: boolean;
   /** Saved each year until retirement, by where it goes; null until entered. */
   annual_savings: Balances | null;
   savings_growth: number;
@@ -74,6 +81,8 @@ export const DEFAULT_PLAN_PROFILE: PlanProfile = {
   end_age: A.endAge,
   retirement_spending_cents: null,
   social_security: null,
+  social_security_claim_age: 67,
+  social_security_trust_fund_cut: true,
   annual_savings: null,
   savings_growth: 0,
   returns: {
@@ -144,12 +153,151 @@ export function validateProfile(p: PlanProfile, thisYear: number): void {
     cents(p.social_security.annual_benefit_cents, "social_security.annual_benefit_cents");
     if (!Number.isInteger(p.social_security.start_age) || p.social_security.start_age < 62 || p.social_security.start_age > 70) throw new InvalidInput("social_security.start_age must be 62 to 70");
   }
+  if (!Number.isInteger(p.social_security_claim_age) || p.social_security_claim_age < 62 || p.social_security_claim_age > 70) throw new InvalidInput("social_security_claim_age must be 62 to 70");
+  if (typeof p.social_security_trust_fund_cut !== "boolean") throw new InvalidInput("social_security_trust_fund_cut must be true or false");
   if (p.annual_savings) for (const k of ["taxableCents", "traditionalCents", "rothCents", "hsaCents"] as const) cents(p.annual_savings[k], `annual_savings.${k}`);
   for (const k of ["stocks", "bonds", "cash"] as const) {
     const r = p.returns[k];
     if (!(r.realReturn > -0.5 && r.realReturn < 0.5) || !(r.volatility >= 0 && r.volatility < 1)) throw new InvalidInput(`returns.${k} looks wrong: realReturn and volatility are fractions, like 0.05 and 0.17`);
   }
   if (p.tax && !Array.isArray(p.tax.earners)) throw new InvalidInput("tax.earners must be a list of earners");
+}
+
+/** What the data says, for every profile fact it can fill. */
+export interface DerivedFacts {
+  birth_year: number | null;
+  state: string | null;
+  payroll: PayrollYear[];
+  sources: Record<string, string>;
+}
+
+export async function derivedFacts(db: SqlDriver, today: string): Promise<DerivedFacts> {
+  const sources: Record<string, string> = {};
+  const people = await db.all<{ birth_date: string | null }>("SELECT birth_date FROM people WHERE id = ?", [DEFAULT_OWNER_ID]);
+  const birth = people[0]?.birth_date ?? null;
+  if (birth) sources.birth_year = `Birth date on the Social Security Statement (${birth.slice(0, 4)}).`;
+  const work = await db.all<{ work_state: string | null; pay_date: string }>(
+    "SELECT work_state, pay_date FROM paychecks WHERE work_state IS NOT NULL AND person = ? ORDER BY pay_date DESC LIMIT 1",
+    [DEFAULT_OWNER_ID],
+  );
+  const state = work[0]?.work_state ?? null;
+  if (state) sources.state = `Home address on the pay stub of ${work[0]!.pay_date} (${state}).`;
+  return { birth_year: birth ? Number(birth.slice(0, 4)) : null, state, payroll: await payrollYears(db, today), sources };
+}
+
+/** Taxable interest and dividends over the last year, scaled up where history is shorter than a year. */
+export async function investmentIncome(db: SqlDriver, today: string): Promise<{ interestCents: number; ordinaryDividendsCents: number; qualifiedDividendsCents: number; source: string } | null> {
+  const from = shiftMonth(today.slice(0, 7), -12) + today.slice(7);
+  // History shorter than a year is scaled up to one (from at least a month of it).
+  const scale = async (firstSql: string, amountSql: string, args: SqlValue[]) => {
+    const [row] = await db.all<{ cents: number | null; first: string | null }>(`SELECT (${amountSql}) AS cents, (SELECT MIN(d) FROM (${firstSql})) AS first`, args);
+    if (!row?.cents || !row.first) return { cents: 0, days: 0 };
+    const start = row.first > from ? row.first : from;
+    const days = Math.max(30, Math.round((Date.parse(today) - Date.parse(start)) / 86_400_000));
+    return { cents: Math.round(days < 360 ? (row.cents * 365) / days : row.cents), days };
+  };
+  // Bank interest: transactions categorized Interest on bank and taxable accounts.
+  const interest = await scale(
+    "SELECT MIN(t.posted_date) AS d FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE a.tax_treatment IN ('none', 'taxable') AND a.type = 'depository'",
+    `SELECT SUM(t.amount_cents) FROM transactions t JOIN accounts a ON a.id = t.account_id
+     WHERE t.removed_at IS NULL AND t.category_id = 'income.interest' AND a.tax_treatment IN ('none', 'taxable') AND t.posted_date > ?`,
+    [from],
+  );
+  const invInterest = await scale(
+    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE a.tax_treatment = 'taxable'",
+    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.subtype = 'interest' AND a.tax_treatment = 'taxable' AND i.date > ?`,
+    [from],
+  );
+  const dividends = await scale(
+    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE a.tax_treatment = 'taxable'",
+    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ?`,
+    [from],
+  );
+  const qualified = await scale(
+    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE a.tax_treatment = 'taxable'",
+    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id LEFT JOIN securities s ON s.id = i.security_id
+     WHERE i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ? AND COALESCE(s.asset_class, 'us_stock') NOT IN ('bond', 'cash')`,
+    [from],
+  );
+  if (!interest.cents && !invInterest.cents && !dividends.cents) return null;
+  const covered = Math.max(interest.days, dividends.days);
+  return {
+    interestCents: Math.max(0, interest.cents + invInterest.cents),
+    ordinaryDividendsCents: Math.max(0, dividends.cents),
+    qualifiedDividendsCents: Math.max(0, qualified.cents),
+    source: `Interest on bank accounts and dividends in taxable accounts over the last ${covered >= 365 ? "12 months" : `${covered} days, scaled to a year`}; dividends from stock funds count as qualified.`,
+  };
+}
+
+/** Social Security for the household, from the earnings record, or null when there isn't one. */
+export async function socialSecurityDefault(
+  db: SqlDriver,
+  today: string,
+  p: PlanProfile,
+  facts: DerivedFacts,
+): Promise<{ benefit: { annualBenefitCents: number; startAge: number }; source: string; estimate: ReturnType<typeof estimateSocialSecurity> } | null> {
+  const birthYear = p.birth_year ?? facts.birth_year;
+  if (!birthYear) return null;
+  const rows = await db.all<{ year: number; ss_cents: number }>("SELECT year, ss_cents FROM ss_earnings WHERE person = ? ORDER BY year", [DEFAULT_OWNER_ID]);
+  const year = Number(today.slice(0, 4));
+  const earnings = rows.map((r) => ({ year: r.year, cents: r.ss_cents }));
+  // This year from the stubs: Social Security tax withheld, at 6.2%, through December.
+  const pay = facts.payroll.find((x) => x.person === DEFAULT_OWNER_ID);
+  let thisYearNote = "";
+  if (pay && !earnings.some((e) => e.year === year)) {
+    const tax = (pay.ytd.ss_tax ?? 0) + (pay.per_period.ss_tax ?? 0) * pay.remaining_pay_dates.length;
+    if (tax > 0) {
+      earnings.push({ year, cents: Math.round(tax / 0.062) });
+      thisYearNote = ` ${year} from the pay stubs' Social Security tax ($${Math.round(tax / 0.062 / 100).toLocaleString("en-US")} of wages).`;
+    }
+  }
+  if (earnings.length === 0) return null;
+  const est = estimateSocialSecurity({ birthYear, earnings, stopWorkingAge: p.retirement_age, claimAge: p.social_security_claim_age, thisYear: year });
+  if (!est.eligible) return null;
+  let annual = est.annualCents;
+  const parts = [`Your benefit at ${est.claimAge}: $${Math.round(est.monthlyCents / 100).toLocaleString("en-US")}/month from ${rows.length} years on the Social Security Statement.${thisYearNote} ${est.notes.join(" ")}`.trim()];
+  // A spouse with no record of their own here gets the spousal benefit: up to half of the worker's at full retirement age.
+  const spouse = p.filing_status === "mfj" ? await db.all<{ id: string; name: string }>("SELECT id, name FROM owners WHERE id != ? LIMIT 1", [DEFAULT_OWNER_ID]) : [];
+  if (spouse[0]) {
+    const own = await db.all<{ n: number }>("SELECT count(*) AS n FROM ss_earnings WHERE person = ?", [spouse[0].id]);
+    if (!own[0]?.n) {
+      const fra = fullRetirementAgeMonths(birthYear);
+      const spousal = Math.floor((est.piaMonthlyCents / 100) * spousalFactor(Math.min(est.claimAge * 12, fra), fra)) * 1200;
+      annual += spousal;
+      parts.push(`${spouse[0].name}: a spousal benefit of $${Math.round(spousal / 1200).toLocaleString("en-US")}/month (half of yours at full retirement age) until their own Social Security Statement is imported; assumed to start the same year.`);
+    }
+  }
+  if (p.social_security_trust_fund_cut && year + (est.claimAge - (year - birthYear)) >= 2034) {
+    annual = Math.round(annual * 0.83);
+    parts.push("Cut to 83%: what the trust fund can pay from 2034 unless Congress acts (turn this off in the profile).");
+  }
+  return { benefit: { annualBenefitCents: annual, startAge: est.claimAge }, source: `${parts.join(" ")} Today's dollars.`, estimate: est };
+}
+
+/** The Social Security picture for the Claude tool and the Plan page: claiming ages side by side, plus the statement's other benefits. */
+export async function socialSecurityView(db: SqlDriver, today: string, options: { stopWorkingAge?: number } = {}) {
+  const p = await getPlanProfile(db);
+  const facts = await derivedFacts(db, today);
+  const profile = { ...p, retirement_age: options.stopWorkingAge ?? p.retirement_age };
+  const byAge: { claim_age: number; household_annual_cents: number; yours_monthly_cents: number }[] = [];
+  let detail: Awaited<ReturnType<typeof socialSecurityDefault>> = null;
+  for (const age of [62, 63, 64, 65, 66, 67, 68, 69, 70]) {
+    const r = await socialSecurityDefault(db, today, { ...profile, social_security_claim_age: age }, facts);
+    if (!r) continue;
+    byAge.push({ claim_age: age, household_annual_cents: r.benefit.annualBenefitCents, yours_monthly_cents: r.estimate.monthlyCents });
+    if (age === p.social_security_claim_age) detail = r;
+  }
+  const people = await db.all<{ data: string | null }>("SELECT data FROM people WHERE id = ?", [DEFAULT_OWNER_ID]);
+  const statement = people[0]?.data ? ((JSON.parse(people[0].data) as { ss_statement?: unknown }).ss_statement ?? null) : null;
+  const earnings = await db.all<{ year: number; ss_cents: number; medicare_cents: number | null }>("SELECT year, ss_cents, medicare_cents FROM ss_earnings WHERE person = ? ORDER BY year", [DEFAULT_OWNER_ID]);
+  return {
+    used_in_plan: p.social_security ? { entered: p.social_security } : detail ? { estimated: detail.benefit, source: detail.source, estimate: detail.estimate } : null,
+    by_claim_age: byAge,
+    trust_fund_cut_applied: p.social_security_trust_fund_cut,
+    statement,
+    earnings,
+    notice: ESTIMATE_NOTICE,
+  };
 }
 
 export interface RetirementDefaults {
@@ -175,8 +323,9 @@ export async function recentSpending(db: SqlDriver, today: string): Promise<{ an
   return { annual_cents: Math.round((total / months.length) * 12), months: months.map((m) => m.month) };
 }
 
-export async function retirementDefaults(db: SqlDriver, today: string, profile?: PlanProfile): Promise<RetirementDefaults> {
+export async function retirementDefaults(db: SqlDriver, today: string, profile?: PlanProfile, derived?: DerivedFacts): Promise<RetirementDefaults> {
   const p = profile ?? (await getPlanProfile(db));
+  const facts = derived ?? (await derivedFacts(db, today));
   const missing: string[] = [];
   const sources: Record<string, string> = {};
   const nw = await netWorthBreakdown(db, today);
@@ -218,9 +367,26 @@ export async function retirementDefaults(db: SqlDriver, today: string, profile?:
 
   const year = Number(today.slice(0, 4));
   let currentAge = 40;
-  if (p.birth_year) currentAge = year - p.birth_year;
+  const birthYear = p.birth_year ?? facts.birth_year;
+  if (birthYear) currentAge = year - birthYear;
   else missing.push("birth_year");
-  if (!p.annual_savings) missing.push("annual_savings");
+  sources.birthYear = p.birth_year ? "Entered in the profile." : (facts.sources.birth_year ?? "Not known yet.");
+  let annualSavings = p.annual_savings;
+  if (annualSavings) sources.annualSavings = "Entered in the profile.";
+  else if (facts.payroll.length) {
+    const s = savingsFromPayroll(facts.payroll);
+    annualSavings = s.savings;
+    sources.annualSavings = s.source;
+  } else missing.push("annual_savings");
+  let socialSecurity = p.social_security ? { annualBenefitCents: p.social_security.annual_benefit_cents, startAge: p.social_security.start_age } : undefined;
+  if (socialSecurity) sources.socialSecurity = "Entered in the profile.";
+  else {
+    const ss = await socialSecurityDefault(db, today, p, facts);
+    if (ss) {
+      socialSecurity = ss.benefit;
+      sources.socialSecurity = ss.source;
+    } else sources.socialSecurity = "No Social Security Statement imported yet, so no benefit is counted. Download it from ssa.gov/myaccount into Downloads.";
+  }
   const taxYear = TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS);
 
   return {
@@ -232,10 +398,10 @@ export async function retirementDefaults(db: SqlDriver, today: string, profile?:
       taxYear,
       balances,
       taxableBasisCents,
-      annualSavings: p.annual_savings ?? { taxableCents: 0, traditionalCents: 0, rothCents: 0, hsaCents: 0 },
+      annualSavings: annualSavings ?? { taxableCents: 0, traditionalCents: 0, rothCents: 0, hsaCents: 0 },
       savingsGrowth: p.savings_growth,
       retirementSpendingCents: spending,
-      socialSecurity: p.social_security ? { annualBenefitCents: p.social_security.annual_benefit_cents, startAge: p.social_security.start_age } : undefined,
+      socialSecurity,
       assetClasses,
       inflation: p.returns.inflation,
     },
@@ -250,20 +416,39 @@ export interface TaxDefaults {
   sources: Record<string, string>;
 }
 
-export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanProfile): Promise<TaxDefaults> {
+export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanProfile, derived?: DerivedFacts): Promise<TaxDefaults> {
   const p = profile ?? (await getPlanProfile(db));
+  const facts = derived ?? (await derivedFacts(db, today));
   const year = Number(today.slice(0, 4));
   const sources: Record<string, string> = {};
   const missing: string[] = [];
   if (!TAX_YEARS.includes(year)) missing.push(`tax parameters for ${year}`);
-  if (!p.tax || p.tax.earners.length === 0) {
-    missing.push("tax.earners (pay so far and for the rest of the year, from a pay stub)");
+  let tax: TaxProfile | null = p.tax && p.tax.earners.length ? p.tax : null;
+  if (tax) sources.earners = "Entered in the profile from pay stubs.";
+  else if (facts.payroll.length) {
+    const birthYear = p.birth_year ?? facts.birth_year;
+    const built = facts.payroll.map((x) => ({ x, ...earnerFromPayroll(x, x.person === DEFAULT_OWNER_ID ? birthYear : null) }));
+    const espp = built.reduce((n, b) => n + b.esppIncomeCents, 0);
+    tax = { earners: built.map((b) => b.earner), ...(espp ? { otherOrdinaryIncomeCents: espp } : {}) };
+    sources.earners = built
+      .map((b) => `${b.earner.label}: ${b.x.stubs} pay stubs through ${b.x.latest_pay_date}; the rest of the year is ${b.x.remaining_pay_dates.length} more ${b.x.frequency} paychecks like ${b.x.per_period_from ?? "the latest"}${b.x.rsu_rest_of_year_cents ? ", plus RSU vests left this year" : ""}. ${b.check}`)
+      .join(" ");
+    if (espp) sources.otherOrdinaryIncomeCents = "ESPP shares sold early (disqualifying dispositions), from the pay stubs.";
+    const income = await investmentIncome(db, today);
+    if (income) {
+      tax = { ...tax, interestCents: income.interestCents, ordinaryDividendsCents: income.ordinaryDividendsCents, qualifiedDividendsCents: income.qualifiedDividendsCents };
+      sources.interestCents = income.source;
+    }
+  }
+  if (!tax) {
+    missing.push("pay stubs for this year (or tax.earners in the profile)");
     return { input: null, missing, sources };
   }
-  if (!p.state) missing.push("state");
-  const earners: EarnerInput[] = p.tax.earners.map((e) => ({ ...e }));
+  const state = p.state ?? facts.state;
+  if (!state) missing.push("state");
+  const earners: EarnerInput[] = tax.earners.map((e) => ({ ...e }));
   // RSU vests still to come this year, at the latest price, for the first earner if none were entered.
-  if (earners[0] && !earners[0].rsuVests) {
+  if (earners[0] && !earners[0].rsuVests && !facts.payroll.length) {
     const equity = await equityView(db, today);
     const rest = equity.upcoming.filter((v) => v.date.startsWith(String(year)) && v.date > today).reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
     if (rest > 0) {
@@ -281,10 +466,9 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
     paced.push(e.label);
   }
   if (paced.length) sources.restOfYearRegularWithholdingCents = `Withholding from the remaining paychecks for ${paced.join(" and ")} assumed at the same share of pay as so far this year.`;
-  sources.earners = "Entered in the profile from pay stubs.";
-  sources.state = p.state ? `State setting (${p.state.toUpperCase()}).` : "No state set.";
+  sources.state = p.state ? `Entered in the profile (${p.state.toUpperCase()}).` : (facts.sources.state ?? "No state set.");
   return {
-    input: { ...p.tax, earners, year: TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS), filingStatus: p.filing_status, state: stateTaxFor(p.state) },
+    input: { ...tax, earners, year: TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS), filingStatus: p.filing_status, state: stateTaxFor(state) },
     missing,
     sources,
   };
@@ -428,8 +612,9 @@ export async function listScenarios(db: SqlDriver): Promise<ScenarioView[]> {
 /** Everything the Plan page and Claude's plan_inputs start from. */
 export async function planInputs(db: SqlDriver, today: string) {
   const profile = await getPlanProfile(db);
-  const retirement = await retirementDefaults(db, today, profile);
-  const tax = await taxDefaults(db, today, profile);
+  const derived = await derivedFacts(db, today);
+  const retirement = await retirementDefaults(db, today, profile, derived);
+  const tax = await taxDefaults(db, today, profile, derived);
   return {
     profile,
     retirement,

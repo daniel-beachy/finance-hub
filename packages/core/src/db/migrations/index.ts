@@ -6,6 +6,7 @@ import { reviewRuns } from "./0005_review_runs.ts";
 import { recurringAlerts } from "./0006_recurring_alerts.ts";
 import { wealth } from "./0007_wealth.ts";
 import { accountSplit } from "./0008_account_split.ts";
+import { documents } from "./0009_documents.ts";
 
 export interface Migration {
   id: number;
@@ -27,4 +28,5 @@ export const migrations: Migration[] = [
   { id: 6, name: "0006_recurring_alerts", sql: recurringAlerts },
   { id: 7, name: "0007_wealth", sql: wealth },
   { id: 8, name: "0008_account_split", sql: accountSplit },
+  { id: 9, name: "0009_documents", sql: documents },
 ];

@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { NavLink } from "react-router";
 import { DEMO, type ReviewCounts } from "../api.ts";
 import { useGet } from "../lib/hooks.ts";
-import { BankIcon, ChartPieIcon, CompassIcon, HomeIcon, InboxIcon, ListIcon, MoonIcon, PieIcon, RepeatIcon, RuleIcon, SunIcon, TrendIcon, WalletIcon } from "./icons.tsx";
+import { BankIcon, ChartPieIcon, CompassIcon, DocumentIcon, HomeIcon, InboxIcon, ListIcon, MoonIcon, PieIcon, RepeatIcon, RuleIcon, SunIcon, TrendIcon, WalletIcon } from "./icons.tsx";
 import { UndoToast } from "./rules.tsx";
 
 const NAV = [
@@ -18,6 +18,8 @@ const NAV = [
   { to: "/investments", label: "Investments", short: "Invest", icon: ChartPieIcon, rail: true },
   // On a phone, Plan is reached from Net worth.
   { to: "/plan", label: "Plan", short: "Plan", icon: CompassIcon, rail: true },
+  // On a phone, Documents is reached from Plan.
+  { to: "/documents", label: "Documents", short: "Docs", icon: DocumentIcon, rail: true },
   { to: "/accounts", label: "Accounts", short: "Accounts", icon: BankIcon },
   // On a phone, Rules is reached from the Transactions page; the tab bar has no room.
   { to: "/rules", label: "Rules", short: "Rules", icon: RuleIcon, rail: true },

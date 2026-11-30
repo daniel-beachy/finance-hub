@@ -1,3 +1,4 @@
+import { importDocument, isPdf, type DocumentOutcome } from "../documents/importer.ts";
 import { settleQuietly } from "../categorize/settle.ts";
 import { first } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, getSetting, setSetting } from "../db/seed.ts";
@@ -51,7 +52,9 @@ export type ImportOutcome =
   | { file: string; status: "duplicate"; imported_at: string }
   | { file: string; status: "unknown"; message: string }
   | { file: string; status: "error"; parser: string | null; message: string }
-  | { file: string; status: "needs_account"; parser: string; accounts: UnmatchedAccount[] };
+  | { file: string; status: "needs_account"; parser: string; accounts: UnmatchedAccount[] }
+  /** A PDF: kept in the documents store and read there (pay stubs, tax forms, statements). */
+  | { file: string; status: "document"; document: DocumentOutcome };
 
 interface AccountRow {
   id: string;
@@ -357,6 +360,15 @@ export async function processInbox(deps: CoreDeps): Promise<ImportOutcome[]> {
   const inbox = requireInbox(deps);
   const outcomes: ImportOutcome[] = [];
   for (const file of await inbox.list()) {
+    if (deps.documents && isPdf(file.bytes)) {
+      // The documents store keeps the original, so the inbox copy can go.
+      const document = await importDocument(deps, { name: file.name, bytes: file.bytes, source: "inbox" });
+      if (document.status === "error") await raiseImportAlert(deps, file.name, await sha256Hex(file.bytes), document.message);
+      else await dismissImportAlerts(deps, file.name);
+      await inbox.discard(file.name);
+      outcomes.push({ file: file.name, status: "document", document });
+      continue;
+    }
     const outcome = await importFile(deps, file);
     if (outcome.status === "imported" || outcome.status === "duplicate") {
       await inbox.archive(file.name);

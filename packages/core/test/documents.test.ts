@@ -1,0 +1,256 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  type CoreDeps,
+  claimFactor,
+  classifyDocument,
+  type DocumentStore,
+  estimateSocialSecurity,
+  earnerFromPayroll,
+  importDocument,
+  lineKind,
+  listDocuments,
+  parseSsStatement,
+  parseStubPage,
+  payFrequency,
+  payrollYears,
+  planInputs,
+  processInbox,
+  remainingPayDates,
+  savingsFromPayroll,
+} from "../src/index.ts";
+import { makeDeps } from "./helpers.ts";
+
+/** One line of a two-column stub: left half padded to the split column, right half after it. */
+const row = (left: string, right = "") => `${left.padEnd(80)}${right}`.trimEnd();
+
+/** A synthetic ADP-style stub, laid out the way `pdftotext -layout` prints one. Every name and number is made up. */
+function stub(o: { date: string; regular: string; regularYtd: string; fed: string; fedYtd: string; net: string; bonus?: [string, string]; adv: string; taxableYtd: string }): string {
+  return [
+    row("", "Earnings Statement"),
+    row("Contoso Widgets Inc", `Period Beg/End: ${o.date.replace(/\d\d\/(\d{4})$/, "01/$1")} - ${o.date}`),
+    row("1 Example Way", `Advice Date: ${o.date}`),
+    row("Springfield, ZZ 00000", `Advice Number: ${o.adv}`),
+    row("", "Batch Number: 0000001"),
+    row("", "ALEX Q SAMPLE"),
+    row("", "12 Main St"),
+    row("", "Springfield, WA 98000"),
+    row("Earnings            Rate      Hours     this period    year-to-date", "______________________________"),
+    row("Base Salary                              " + `${o.regular.padStart(10)}     ${o.regularYtd.padStart(10)}`, "Retirement"),
+    row(o.bonus ? `Spot Bonus                               ${o.bonus[0].padStart(10)}     ${o.bonus[1].padStart(10)}` : "", "401K Pre Tax          200.00-     2,000.00-"),
+    row(`Total Earnings                           ${o.regular.padStart(10)}     ${o.regularYtd.padStart(10)}`, "401K Roth             100.00-     1,000.00-"),
+    row("Taxes", "Net Pay Distribution"),
+    row(`Federal Income Tax                       ${o.fed.padStart(10)}     ${o.fedYtd.padStart(10)}`, "Account XXXXXX1234          " + o.net),
+    row("Social Security Tax                      248.00-      2,480.00-", "Net Pay               " + o.net + "     30,000.00"),
+    row("Medicare Tax                              58.00-        580.00-", "Other Benefits and Information"),
+    row("Benefits", "401K Employer Match                      1,500.00"),
+    row("HSA EE Contribution                       50.00-        500.00-", "Federal taxable wages for the year:"),
+    row("ESPP                                     100.00-      1,000.00-", `${o.taxableYtd}`),
+  ].join("\n");
+}
+
+const STUB_OCT = stub({ date: "10/31/2026", regular: "4,000.00", regularYtd: "40,000.00", fed: "400.00-", fedYtd: "4,000.00-", net: "2,844.00", adv: "000000101", taxableYtd: "37,500.00" });
+
+const SSA = `November 30, 2026
+Your Social Security Statement
+ALEX Q SAMPLE                                                     Prepared especially for you
+
+Your date of birth: June 1, 1995
+Your full retirement age is 67. You have 40 credits.
+If you became disabled
+  Your payment would be about $2,100 a month.
+Minor child:                                  $1,500
+Spouse, if benefits start at full retirement age:   $1,900
+Total family benefits cannot be more than:     $3,600
+
+Earnings Record
+ Work Year     Taxed Social Security Earnings    Taxed Medicare Earnings
+   2017              $12,000                        $12,000
+   2018              $20,000                        $20,000
+   2019              $30,000                        $30,000
+   2020              $40,000                        $40,000
+   2021              $50,000                        $50,000
+   2022              $60,000                        $60,000
+   2023              $70,000                        $70,000
+   2024              $80,000                        $80,000
+   2025              $90,000                        $90,000
+   2026        Not yet recorded               Not yet recorded
+In 2034, Social Security would still be able to pay about $830 for
+every $1,000 of benefits scheduled.
+`;
+
+/** Documents kept in memory; each PDF's "text" is the bytes after the %PDF header. */
+function memoryStore(): DocumentStore & { files: Map<string, Uint8Array> } {
+  const files = new Map<string, Uint8Array>();
+  return {
+    files,
+    async pages(bytes) {
+      return new TextDecoder().decode(bytes).replace(/^%PDF-1\.4\n/, "").split("\f");
+    },
+    async save(rel, bytes) {
+      files.set(rel, bytes);
+      return rel;
+    },
+    async read(rel) {
+      return files.get(rel)!;
+    },
+  };
+}
+const pdf = (text: string) => new TextEncoder().encode(`%PDF-1.4\n${text}`);
+
+describe("pay stub parser", () => {
+  it("reads both columns, the deposit and the taxable wages", () => {
+    const p = parseStubPage(STUB_OCT)!;
+    expect(p.employer).toBe("Contoso Widgets Inc");
+    expect(p.employee_name).toBe("ALEX Q SAMPLE");
+    expect(p.home_state).toBe("WA");
+    expect(p.pay_date).toBe("2026-10-31");
+    expect(p.period_start).toBe("2026-10-01");
+    expect(p.advice_number).toBe("000000101");
+    expect(p.gross_cents).toBe(400_000);
+    expect(p.net_cents).toBe(284_400);
+    expect(p.deposit_mask).toBe("1234");
+    expect(p.federal_taxable_ytd_cents).toBe(3_750_000);
+    const by = (kind: string) => p.lines.filter((l) => l.kind === kind);
+    expect(by("federal_tax")[0]).toMatchObject({ current_cents: -40_000, ytd_cents: -400_000 });
+    expect(by("401k_pretax")[0]).toMatchObject({ current_cents: -20_000, ytd_cents: -200_000 });
+    expect(by("401k_roth")[0]!.ytd_cents).toBe(-100_000);
+    expect(by("401k_match")[0]).toMatchObject({ current_cents: null, ytd_cents: 150_000 });
+    expect(by("hsa")[0]!.current_cents).toBe(-5_000);
+    expect(by("espp")[0]!.current_cents).toBe(-10_000);
+  });
+
+  it("classifies common labels", () => {
+    expect(lineKind("*401K Pre Tax", "Retirement")).toBe("401k_pretax");
+    expect(lineKind("401K After Tax", "Retirement")).toBe("401k_aftertax");
+    expect(lineKind("HSA ER Lump Sum", "Other Benefits and Information")).toBe("hsa_employer");
+    expect(lineKind("ESPP Disq Disp", "Other Benefits and Information")).toBe("espp_income");
+    expect(lineKind("WA Cares Fund LTC", "Taxes")).toBe("state_payroll_tax");
+    expect(lineKind("Stock Award Income", "Earnings")).toBe("stock");
+    expect(lineKind("Stock Award Taxes Offset", "Other")).toBe("offset");
+    expect(lineKind("Imputed Life Ins", "Other Benefits and Information")).toBe("imputed");
+  });
+});
+
+describe("pay schedule", () => {
+  it("tells semi-monthly from biweekly and moves weekend pay dates earlier", () => {
+    expect(payFrequency([{ pay_date: "2026-10-15", period_start: null, period_end: null }, { pay_date: "2026-10-30", period_start: null, period_end: null }, { pay_date: "2026-11-13", period_start: null, period_end: null }])).toBe("semimonthly");
+    expect(payFrequency([{ pay_date: "2026-10-02", period_start: null, period_end: null }, { pay_date: "2026-10-16", period_start: null, period_end: null }, { pay_date: "2026-10-30", period_start: null, period_end: null }])).toBe("biweekly");
+    // Nov 15, 2026 is a Sunday, so it was paid Friday the 13th; next are Nov 30, Dec 15 and Dec 31.
+    expect(remainingPayDates("2026-11-13", "semimonthly")).toEqual(["2026-11-30", "2026-12-15", "2026-12-31"]);
+    expect(remainingPayDates("2026-12-04", "biweekly")).toEqual(["2026-12-18"]);
+  });
+});
+
+describe("Social Security", () => {
+  it("reads the statement", () => {
+    const s = parseSsStatement(SSA);
+    expect(s.birth_date).toBe("1995-06-01");
+    expect(s.full_retirement_age).toBe(67);
+    expect(s.credits).toBe(40);
+    expect(s.disability_monthly_cents).toBe(210_000);
+    expect(s.survivors_monthly_cents).toMatchObject({ minor_child: 150_000, spouse_at_full_retirement_age: 190_000 });
+    expect(s.family_max_monthly_cents).toBe(360_000);
+    expect(s.earnings).toHaveLength(9);
+    expect(s.earnings[0]).toEqual({ year: 2017, ss_cents: 1_200_000, medicare_cents: 1_200_000 });
+    expect(s.trust_fund).toEqual({ year: 2034, share: 0.83 });
+  });
+
+  it("follows SSA's formula", () => {
+    // 35 years at the latest wage index: AIME is that wage over 12, PIA from the 2027 bend points.
+    const earnings = Array.from({ length: 35 }, (_, i) => ({ year: 1991 + i, cents: 0 }));
+    const est = estimateSocialSecurity({ birthYear: 1965, earnings: earnings.map((e) => ({ ...e, cents: e.year === 2025 ? 7_280_033 : 0 })), stopWorkingAge: 60, claimAge: 67, thisYear: 2025 });
+    // One year counted: AIME = 72,800.33 / 420 = 173.
+    expect(est.aimeCents).toBe(17_300);
+    expect(est.piaMonthlyCents).toBe(Math.round(Math.floor(0.9 * 173 * 10) / 10 * 100));
+    expect(claimFactor(62 * 12, 67 * 12)).toBeCloseTo(0.7, 6);
+    expect(claimFactor(70 * 12, 67 * 12)).toBeCloseTo(1.24, 6);
+  });
+
+  it("needs 40 credits", () => {
+    const est = estimateSocialSecurity({ birthYear: 2000, earnings: [{ year: 2024, cents: 5_000_000 }], stopWorkingAge: 26, claimAge: 67, thisYear: 2026 });
+    expect(est.eligible).toBe(false);
+    expect(est.annualCents).toBe(0);
+  });
+});
+
+describe("classifier", () => {
+  it("files tax forms and employment papers", () => {
+    expect(classifyDocument("Form W-2 Wage and Tax Statement 2025", "w2.pdf")?.kind).toBe("w2");
+    expect(classifyDocument("Form 3922 Transfer of Stock Acquired Through an Employee Stock Purchase Plan 2025", "x.pdf")?.kind).toBe("3922");
+    expect(classifyDocument("We are pleased to offer you the position of Engineer", "offer.pdf")?.kind).toBe("employment");
+    expect(classifyDocument("Residential Lease Agreement. Monthly rent is due", "lease.pdf")?.kind).toBe("housing");
+    expect(classifyDocument("Hello there, here are my vacation photos", "photos.pdf")).toBeNull();
+  });
+});
+
+describe("documents store", () => {
+  let deps: CoreDeps;
+  let store: ReturnType<typeof memoryStore>;
+  beforeEach(async () => {
+    ({ deps } = await makeDeps(undefined));
+    store = memoryStore();
+    deps.documents = store;
+  });
+
+  it("keeps a stub once, files it, and reads its paycheck", async () => {
+    const first = await importDocument(deps, { name: "stub.pdf", bytes: pdf(STUB_OCT) });
+    expect(first).toMatchObject({ status: "imported", kind: "paystub", paychecks_added: 1 });
+    expect(store.files.has("paystubs/2026/2026-10-31 Contoso Widgets Inc pay stub " + (first as { stored_path: string }).stored_path.slice(-10))).toBe(true);
+    const again = await importDocument(deps, { name: "copy.pdf", bytes: pdf(STUB_OCT) });
+    expect(again.status).toBe("duplicate");
+    const docs = await listDocuments(deps);
+    expect(docs).toHaveLength(1);
+    expect(docs[0]).toMatchObject({ kind: "paystub", paychecks: 1, person: "owner-1" });
+  });
+
+  it("leaves non-financial files alone when scanning", async () => {
+    const out = await importDocument(deps, { name: "photos.pdf", bytes: pdf("Trip photos from the lake") }, { onlyFinancial: true });
+    expect(out.status).toBe("skipped");
+    expect(store.files.size).toBe(0);
+  });
+
+  it("takes PDFs out of the inbox into the documents store", async () => {
+    const inbox = new Map<string, Uint8Array>([["ssa.pdf", pdf(SSA)]]);
+    deps.inbox = {
+      list: async () => [...inbox].map(([name, bytes]) => ({ name, bytes })),
+      put: async (name, bytes) => (inbox.set(name, bytes), name),
+      archive: async (name) => void inbox.delete(name),
+      discard: async (name) => void inbox.delete(name),
+    };
+    const outcomes = await processInbox(deps);
+    expect(outcomes[0]).toMatchObject({ status: "document", document: { status: "imported", kind: "ss_statement" } });
+    expect(inbox.size).toBe(0);
+    const earnings = await deps.db.all<{ n: number }>("SELECT count(*) AS n FROM ss_earnings");
+    expect(earnings[0]!.n).toBe(9);
+  });
+
+  it("fills the Plan from stubs and the statement", async () => {
+    await importDocument(deps, { name: "ssa.pdf", bytes: pdf(SSA) });
+    const sep = stub({ date: "09/30/2026", regular: "4,000.00", regularYtd: "36,000.00", fed: "400.00-", fedYtd: "3,600.00-", net: "2,844.00", adv: "000000100", taxableYtd: "33,750.00" });
+    await importDocument(deps, { name: "sep.pdf", bytes: pdf(sep) });
+    await importDocument(deps, { name: "oct.pdf", bytes: pdf(STUB_OCT) });
+    const today = "2026-11-05";
+    const years = await payrollYears(deps.db, today);
+    expect(years).toHaveLength(1);
+    const y = years[0]!;
+    expect(y.frequency).toBe("monthly");
+    expect(y.remaining_pay_dates).toEqual(["2026-11-30", "2026-12-31"]);
+    const { earner, check } = earnerFromPayroll(y, 1995);
+    expect(earner.regularPay).toEqual({ toDateCents: 4_000_000, restOfYearCents: 800_000 });
+    expect(earner.traditional401k).toEqual({ toDateCents: 200_000, restOfYearCents: 40_000 });
+    expect(earner.federalWithholdingToDateCents).toBe(400_000);
+    expect(earner.restOfYearRegularWithholdingCents).toBe(80_000);
+    // 40,000 - 2,000 pre-tax 401(k) - 500 HSA = 37,500, as printed.
+    expect(check).toMatch(/to the cent/);
+    expect(savingsFromPayroll(years).savings).toMatchObject({ traditionalCents: 240_000 + 150_000, rothCents: 120_000, hsaCents: 60_000, taxableCents: 120_000 });
+
+    const plan = await planInputs(deps.db, today);
+    expect(plan.retirement.input.currentAge).toBe(31);
+    expect(plan.retirement.sources.birthYear).toMatch(/Social Security Statement/);
+    expect(plan.retirement.input.socialSecurity?.startAge).toBe(67);
+    expect(plan.retirement.input.socialSecurity!.annualBenefitCents).toBeGreaterThan(0);
+    expect(plan.tax.input?.earners[0]?.label).toBe("Alex");
+    expect(plan.tax.input?.state).toBe("WA");
+    expect(plan.tax.missing).toEqual([]);
+  });
+});

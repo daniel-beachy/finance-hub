@@ -6,13 +6,14 @@ The code is public. The data is not: nothing financial ever lives in this repo.
 
 **Demo:** <https://daniel-beachy.github.io/finance-hub/> runs the real dashboard in your browser on made-up data. Edits you make there last until you reload.
 
-**Status:** the foundation (M0), Plaid in Sandbox (M1), real accounts with backups and the daily sync (M2), file import (M3), categorizing and the Claude connection (M4), the dashboard (M5) and budgets, recurring charges and alerts (M6), and net worth and investments (M7) are built. The dashboard has Home, Transactions, Review, Spending, Budget, Recurring, Net worth, Investments, Accounts and Rules pages; every edit can be undone. Claude reads and edits the ledger through a local MCP server, including a weekly digest to review and a quarterly update for manual balances, grants and contribution room, and a weekly Sonnet run clears what it confidently can from Review. The tax and retirement engines for M8 are built and tested but not yet on a page. Next are projections (M8). The full plan is in [docs/PLAN.md](docs/PLAN.md).
+**Status:** the foundation (M0), Plaid in Sandbox (M1), real accounts with backups and the daily sync (M2), file import (M3), categorizing and the Claude connection (M4), the dashboard (M5) and budgets, recurring charges and alerts (M6), and net worth and investments (M7) are built. The dashboard has Home, Transactions, Review, Spending, Budget, Recurring, Net worth, Investments, Accounts and Rules pages; every edit can be undone. Claude reads and edits the ledger through a local MCP server, including a weekly digest to review and a quarterly update for manual balances, grants and contribution room, and a weekly Sonnet run clears what it confidently can from Review. Projections (M8) are on the Plan page: retirement, taxes, Social Security and house decisions, with inputs filled from the data. A documents store keeps pay stubs, tax forms and statements, reads pay stubs and the Social Security Statement, and finds new ones in Downloads on its own. The full plan is in [docs/PLAN.md](docs/PLAN.md).
 
 ## What you need
 
 - macOS (secrets are kept in the Keychain)
 - Node 26 or newer
 - A free Plaid account on the Trial plan, with its client ID and Sandbox secret
+- poppler, for reading PDFs (`brew install poppler`)
 
 ## Setup
 
@@ -46,7 +47,8 @@ On a Mac, `npm run fh -- app` (also part of `install`) builds **Finance Hub.app*
 | `npm run fh -- setup` | Check or store Plaid keys in the Keychain |
 | `npm run fh -- status` | Connections, slots used, recent syncs |
 | `npm run fh -- sync` | Pull new data for every connection, import the inbox, then back up |
-| `npm run fh -- import` | Import files waiting in the inbox |
+| `npm run fh -- import [path ...]` | Import files waiting in the inbox and scan Downloads for documents; with paths, import those files or folders (zips too) |
+| `npm run fh -- documents [kind] [--year N]` | List kept documents |
 | `npm run fh -- categorize` | Re-run the categorizer over everything not set by hand |
 | `npm run fh -- review backfill --since <date>` | Also queue large and first-time charges from that date (normally only those after each account's first sync) |
 | `npm run fh -- review runs` | What the weekly categorizing runs did |
@@ -70,6 +72,7 @@ On a Mac, `npm run fh -- app` (also part of `install`) builds **Finance Hub.app*
 | --- | --- |
 | Database, raw Plaid responses, logs | `~/Library/Application Support/finance-hub/` |
 | Files waiting to import / imported | `inbox/` and `imported/` in the same folder |
+| Pay stubs, tax forms, statements | `documents/` in the same folder, by kind and year |
 | Plaid keys and access tokens | macOS Keychain, service `finance-hub` |
 | Code | `packages/core` (logic), `packages/server` (CLI and local server), `packages/web` (dashboard) |
 
@@ -116,6 +119,10 @@ Drop files on the Accounts page, or put them in `inbox/` and run `npm run fh -- 
 - **Fidelity** account history (`History_for_Account_*.csv`), positions (`Portfolio_Positions_*.csv`) and NetBenefits activity
 
 The first time a file's account can't be matched by its last four digits, the Accounts page asks which account it is and remembers the answer. Importing the same file twice adds nothing, and a later download that overlaps an earlier one adds only the new rows. An account fed by Plaid takes file rows only from before Plaid's first date, so nothing is counted twice. A file nothing can read stays in the inbox with an alert.
+
+### Documents
+
+PDFs go to the documents store: drop them on the Accounts page, put them in the inbox, or run `npm run fh -- import <file or folder>`. Each hourly sync also looks through `~/Downloads` (two levels down, inside zips too) and keeps the financial documents it finds; other PDFs are left alone. Pay stubs are read line by line and fill the Plan's pay, withholding and savings; the Social Security Statement fills the earnings record behind the Social Security estimate. Tax returns, W-2s, 1099s and other forms are kept and searchable. The **Docs** page shows them all. The watched folders are the `document_sources` setting. For the scheduled scan to read Downloads, macOS may ask to allow `node` (or `/bin/bash`) access to the Downloads folder (System Settings › Privacy & Security › Files and Folders).
 
 ## Not verified yet
 

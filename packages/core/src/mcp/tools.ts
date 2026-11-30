@@ -34,7 +34,9 @@ import {
   saveScenario,
   setPlanProfile,
 } from "../mutations.ts";
-import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection } from "../plan.ts";
+import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection, socialSecurityView } from "../plan.ts";
+import { documentText, listDocuments } from "../documents/importer.ts";
+import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
 import { getSetting } from "../db/seed.ts";
 import { allocation, ASSET_CLASSES, type AssetClass, type Vest, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS } from "../wealth.ts";
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
@@ -59,6 +61,8 @@ export interface McpContext {
   runSql?: (sql: string, maxRows: number) => Promise<{ rows: Record<string, unknown>[]; truncated: boolean }>;
   /** Run a full sync now. Absent where there's nothing to sync (tests). */
   syncNow?: () => Promise<unknown>;
+  /** Import documents from files or folders on this Mac, or scan the watched folders. Absent outside the Node host. */
+  importDocuments?: (paths: string[]) => Promise<unknown>;
 }
 
 type Args = Record<string, unknown>;
@@ -792,7 +796,7 @@ const WRITE: ToolDef[] = [
   {
     name: "plan_inputs",
     description:
-      "What the projections run on: the Plan profile (birth year, filing status, state, retirement age, spending, Social Security, yearly savings, return assumptions, pay-stub tax inputs) and the defaults read from the data (balances by tax treatment, asset mix, recent spending, RSU vests left this year), with where each came from and what is still missing. Call this before run_projection, and ask the user for anything in missing rather than guessing.",
+      "What the projections run on: the Plan profile (birth year, filing status, state, retirement age, spending, Social Security, yearly savings, return assumptions, pay-stub tax inputs) and the values read from the data where the profile leaves them blank (pay, withholding and contributions from pay stubs, savings, birth year and state, Social Security from the earnings record, interest and dividends, balances by tax treatment, asset mix, recent spending, RSU vests left this year), with where each came from and what is still missing. Call this before run_projection, and ask the user for anything in missing rather than guessing.",
     inputSchema: object({}, []),
     readOnly: true,
     async run(ctx) {
@@ -800,9 +804,69 @@ const WRITE: ToolDef[] = [
     },
   },
   {
+    name: "documents",
+    description:
+      "Documents kept in the hub: pay stubs, Social Security Statements, W-2s, 1099s, 3922s, 5498s, 1095s, 1098s, tax returns, offer letters, benefits papers, leases, statements. Each has a kind, title, person, date, year and the file it was filed under. kind filters (paystub, pay_summary, ss_statement, w2, 1099, 1098, 5498, 1095, 3922, tax_form, tax_return, brokerage_statement, bank_statement, benefits, employment, housing, other); q searches titles and the full text. Read one with document_text.",
+    inputSchema: object({ kind: { type: "string" }, year: { type: "integer" }, q: { type: "string" }, limit: { type: "integer" } }, []),
+    readOnly: true,
+    async run(ctx, a) {
+      return listDocuments({ db: ctx.read }, { kind: str(a, "kind"), year: int(a, "year"), q: str(a, "q"), limit: int(a, "limit") ?? 100 });
+    },
+  },
+  {
+    name: "document_text",
+    description: "The text of a kept document (from documents), page breaks as form feeds, up to max_chars (default 30000). Use it to answer from a tax return, W-2, offer letter or statement directly.",
+    inputSchema: object({ id: { type: "string" }, max_chars: { type: "integer" } }, ["id"]),
+    readOnly: true,
+    async run(ctx, a) {
+      const doc = await documentText({ db: ctx.read }, str(a, "id", true)!, Math.min(int(a, "max_chars") ?? 30_000, 200_000));
+      if (!doc) throw new InvalidInput("No document with that id");
+      return doc;
+    },
+  },
+  {
+    name: "paychecks",
+    description:
+      "Pay stubs read into numbers. With no id: this year's payroll summary per person (year to date by kind, one regular paycheck, pay dates left, a full-year projection) and the list of paychecks (gross, net, federal taxable, linked deposit). With id: every line of that stub (earnings, taxes, 401(k), HSA, ESPP, offsets) with current and year-to-date amounts. Cents; deductions are positive in the summary and signed as printed in lines.",
+    inputSchema: object({ id: { type: "string" }, year: { type: "integer" }, person: { type: "string" } }, []),
+    readOnly: true,
+    async run(ctx, a) {
+      const id = str(a, "id");
+      if (id) return { lines: await paycheckLines(ctx.read, id) };
+      const t = today(ctx);
+      const year = int(a, "year");
+      return {
+        this_year: year && year !== Number(t.slice(0, 4)) ? null : await payrollYears(ctx.read, t),
+        paychecks: await listPaychecks(ctx.read, { year: year ?? Number(t.slice(0, 4)), person: str(a, "person") }),
+      };
+    },
+  },
+  {
+    name: "social_security",
+    description:
+      "Social Security from the imported statement's earnings record plus this year's pay stubs, figured the way SSA does (wage-indexed top 35 years, bend points) in today's dollars: the benefit the Plan uses with its source, the household benefit at each claiming age 62 to 70 (with a spousal benefit for a spouse with no record here, and the 2034 trust-fund cut when the profile has it on), the statement's disability and survivor amounts, and the earnings by year. stop_working_age overrides the profile's retirement age. An estimate, not advice.",
+    inputSchema: object({ stop_working_age: { type: "integer" } }, []),
+    readOnly: true,
+    async run(ctx, a) {
+      return socialSecurityView(ctx.read, today(ctx), { stopWorkingAge: int(a, "stop_working_age") });
+    },
+  },
+  {
+    name: "import_documents",
+    description:
+      "Keep and read documents now. paths: files or folders on this Mac (PDFs and zips of PDFs); everything given is kept, recognized or not. With no paths, processes the inbox and scans the watched folders (Downloads by default) for new financial PDFs, as the hourly sync does. Pay stubs become paychecks, a Social Security Statement fills the earnings record, and everything else is filed by kind and year.",
+    inputSchema: object({ paths: { type: "array", items: { type: "string" } } }, []),
+    readOnly: false,
+    async run(ctx, a) {
+      if (!ctx.importDocuments) throw new InvalidInput("Documents can only be imported on the Mac running Finance Hub.");
+      const paths = Array.isArray(a.paths) ? a.paths.filter((x): x is string => typeof x === "string") : [];
+      return ctx.importDocuments(paths);
+    },
+  },
+  {
     name: "set_plan_profile",
     description:
-      "Change the Plan profile. Fields: birth_year, filing_status (single, mfj, mfs, hoh), state (two letters), retirement_age, end_age, retirement_spending_cents (null = use recent spending), social_security {annual_benefit_cents, start_age}, annual_savings {taxableCents, traditionalCents, rothCents, hsaCents} (yearly, today's dollars), savings_growth, returns {stocks|bonds|cash: {realReturn, volatility}, inflation}, tax {earners: [{label, age?, regularPay: {toDateCents, restOfYearCents}, bonus?, rsuVests?, traditional401k?, roth401k?, afterTax401k?, employer401k?, hsaPayroll?, hsaEmployer?, otherPretax?, federalWithholdingToDateCents, restOfYearRegularWithholdingCents?}], interestCents?, ordinaryDividendsCents?, qualifiedDividendsCents?, shortTermGainsCents?, longTermGainsCents?, hsaCoverage?, itemized?, charitableCashCents?, estimatedPaymentsCents?}. Only the fields given change (returns merges; tax replaces whole). Values come from the user or their pay stubs, never guesses. Returns batch_id for undo.",
+      "Change the Plan profile. Fields: birth_year, filing_status (single, mfj, mfs, hoh), state (two letters), retirement_age, end_age, retirement_spending_cents (null = use recent spending), social_security {annual_benefit_cents, start_age} (null = estimate from the earnings record), social_security_claim_age (62-70, for the estimate), social_security_trust_fund_cut (true/false), annual_savings {taxableCents, traditionalCents, rothCents, hsaCents} (yearly, today's dollars; null = from pay stubs), savings_growth, returns {stocks|bonds|cash: {realReturn, volatility}, inflation}, tax {earners: [{label, age?, regularPay: {toDateCents, restOfYearCents}, bonus?, rsuVests?, traditional401k?, roth401k?, afterTax401k?, employer401k?, hsaPayroll?, hsaEmployer?, otherPretax?, federalWithholdingToDateCents, restOfYearRegularWithholdingCents?}], interestCents?, ordinaryDividendsCents?, qualifiedDividendsCents?, shortTermGainsCents?, longTermGainsCents?, hsaCoverage?, itemized?, charitableCashCents?, estimatedPaymentsCents?}. Only the fields given change (returns merges; tax replaces whole; tax null = from pay stubs). Anything null is filled from the data (pay stubs, Social Security Statement, accounts), so set a field only to override what the data says. Returns batch_id for undo.",
     inputSchema: { type: "object", properties: {}, additionalProperties: true },
     readOnly: false,
     async run(ctx, a) {

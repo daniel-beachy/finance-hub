@@ -54,7 +54,9 @@ import {
   saveScenario,
   setPlanProfile,
 } from "../mutations.ts";
-import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection } from "../plan.ts";
+import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection, socialSecurityView } from "../plan.ts";
+import { listDocuments } from "../documents/importer.ts";
+import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
 import { getSetting } from "../db/seed.ts";
 import { allocation, type AssetClass, contributions, equityView, listSnapshots, netWorthBreakdown } from "../wealth.ts";
 import { PlaidError } from "../plaid/client.ts";
@@ -414,6 +416,36 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
   });
 
   app.delete("/api/equity-grants/:id", async (c) => c.json(await deleteEquityGrant(deps, c.req.param("id"))));
+
+  app.get("/api/documents", async (c) => {
+    const year = Number(c.req.query("year")) || undefined;
+    return c.json({ available: !!deps.documents, documents: await listDocuments(deps, { kind: c.req.query("kind") || undefined, year, q: c.req.query("q") || undefined, limit: 1000 }) });
+  });
+
+  app.get("/api/documents/:id/file", async (c) => {
+    const rows = await deps.db.all<{ stored_path: string; original_name: string }>("SELECT stored_path, original_name FROM documents WHERE id = ?", [c.req.param("id")]);
+    const row = rows[0];
+    if (!row || !deps.documents) throw new NotFound("No such document");
+    const bytes = await deps.documents.read(row.stored_path);
+    const pdf = row.stored_path.toLowerCase().endsWith(".pdf");
+    return new Response(bytes as Uint8Array<ArrayBuffer>, {
+      headers: {
+        "Content-Type": pdf ? "application/pdf" : "application/octet-stream",
+        "Content-Disposition": `${pdf ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(row.stored_path.split("/").pop() ?? "document")}`,
+        "Cache-Control": "no-store",
+      },
+    });
+  });
+
+  app.get("/api/paychecks", async (c) => {
+    const t = today();
+    const year = Number(c.req.query("year")) || Number(t.slice(0, 4));
+    return c.json({ today: t, year, this_year: await payrollYears(deps.db, t), paychecks: await listPaychecks(deps.db, { year }) });
+  });
+
+  app.get("/api/paychecks/:id", async (c) => c.json({ lines: await paycheckLines(deps.db, c.req.param("id")) }));
+
+  app.get("/api/social-security", async (c) => c.json(await socialSecurityView(deps.db, today())));
 
   app.get("/api/plan", async (c) => c.json({ ...(await planInputs(deps.db, today())), kinds: PROJECTION_KINDS }));
 

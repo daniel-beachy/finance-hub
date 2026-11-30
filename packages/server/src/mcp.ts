@@ -1,3 +1,5 @@
+import { resolve } from "node:path";
+import { importDocumentPaths, scanDocumentSources } from "./documents.ts";
 import { createInterface } from "node:readline";
 import { Worker } from "node:worker_threads";
 import {
@@ -91,13 +93,24 @@ export async function runMcpServer(): Promise<number> {
     syncNow: async () => {
       const results = await syncAll(ctx.deps, "mcp");
       const imported = await processInbox(ctx.deps);
+      const documents = await scanDocumentSources(ctx.deps, ctx.paths.documentScan);
       const backup = await runBackup(ctx.deps, ctx.paths).catch((err) => ({ icloudError: String(err) }));
       return {
         connections: results.map((r) => ({ institution: r.institution, status: r.status, added: r.added, modified: r.modified, removed: r.removed, error: r.errorCode ?? null })),
         files_imported: imported.filter((o) => o.status === "imported").length,
+        documents_kept: documents.outcomes.filter((o) => o.status === "imported").length,
         backup_ok: !("icloudError" in backup && backup.icloudError),
       };
     },
+  };
+  mcpContext.importDocuments = async (paths) => {
+    if (paths.length === 0) {
+      const inbox = await processInbox(ctx.deps);
+      const scan = await scanDocumentSources(ctx.deps, ctx.paths.documentScan);
+      return { inbox, documents: scan.outcomes.filter((o) => o.status !== "skipped" && o.status !== "duplicate"), unreadable: scan.unreadable };
+    }
+    const result = await importDocumentPaths(ctx.deps, paths.map((p) => resolve(p)), { onlyFinancial: false, depth: 6 });
+    return result;
   };
   const server = createMcpServer(mcpContext, { log: (line) => console.error(line) });
 

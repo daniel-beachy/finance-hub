@@ -1,0 +1,335 @@
+import { useState } from "react";
+import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
+import { money, shortDate } from "../lib/format.ts";
+import { useGet } from "../lib/hooks.ts";
+
+type Amounts = Record<string, number | undefined>;
+
+interface PayrollYear {
+  person: string;
+  person_name: string | null;
+  year: number;
+  employers: string[];
+  stubs: number;
+  latest_pay_date: string;
+  frequency: string;
+  remaining_pay_dates: string[];
+  ytd: Amounts;
+  per_period: Amounts;
+  full_year: Amounts;
+  rsu_rest_of_year_cents: number;
+}
+
+interface Paycheck {
+  id: string;
+  person_name: string | null;
+  employer: string;
+  pay_date: string;
+  gross_cents: number;
+  net_cents: number;
+  federal_taxable_cents: number | null;
+  deposit_mask: string | null;
+  transaction_id: string | null;
+  document_id: string | null;
+}
+
+interface PayLine {
+  n: number;
+  section: string;
+  label: string;
+  kind: string;
+  current_cents: number | null;
+  ytd_cents: number | null;
+}
+
+interface DocumentView {
+  id: string;
+  kind: string;
+  title: string;
+  person_name: string | null;
+  issuer: string | null;
+  doc_date: string | null;
+  year: number | null;
+  original_name: string;
+  status: string;
+  message: string | null;
+  paychecks: number;
+}
+
+interface SocialSecurity {
+  used_in_plan: { entered?: { annual_benefit_cents: number; start_age: number }; estimated?: { annualBenefitCents: number; startAge: number }; source?: string } | null;
+  by_claim_age: { claim_age: number; household_annual_cents: number; yours_monthly_cents: number }[];
+  trust_fund_cut_applied: boolean;
+  statement: {
+    statement_date: string | null;
+    credits: number | null;
+    full_retirement_age: number | null;
+    disability_monthly_cents: number | null;
+    survivors_monthly_cents: Record<string, number>;
+    family_max_monthly_cents: number | null;
+  } | null;
+  earnings: { year: number; ss_cents: number }[];
+  notice: string;
+}
+
+const KINDS: Record<string, string> = {
+  paystub: "Pay stubs",
+  pay_summary: "Pay summaries",
+  ss_statement: "Social Security",
+  w2: "W-2s",
+  "1099": "1099s",
+  "1098": "1098s",
+  "5498": "5498s",
+  "1095": "1095s",
+  "3922": "ESPP (3922)",
+  tax_form: "Other tax forms",
+  tax_return: "Tax returns",
+  brokerage_statement: "Investment statements",
+  bank_statement: "Bank statements",
+  benefits: "Benefits",
+  employment: "Employment",
+  housing: "Housing",
+  other: "Other",
+};
+
+const SURVIVORS: Record<string, string> = {
+  minor_child: "A child under 18",
+  spouse_caring_for_child: "Spouse caring for that child",
+  spouse_at_full_retirement_age: "Spouse at full retirement age",
+};
+
+const sum = (a: Amounts, ...k: string[]) => k.reduce((n, x) => n + (a[x] ?? 0), 0);
+
+export function Documents() {
+  const docs = useGet<{ available: boolean; documents: DocumentView[] }>("/api/documents");
+  const pay = useGet<{ today: string; year: number; this_year: PayrollYear[]; paychecks: Paycheck[] }>("/api/paychecks");
+  const ss = useGet<SocialSecurity>("/api/social-security");
+  if (docs.error) return <ErrorNote error={docs.error} />;
+  if (!docs.data || !pay.data) return null;
+  const all = docs.data.documents;
+  const latest = pay.data.this_year[0]?.latest_pay_date;
+
+  return (
+    <>
+      <PageHeader
+        title="Documents"
+        sub={`${all.length} kept${latest ? ` · pay stubs through ${shortDate(latest, pay.data.today)}` : ""} · new PDFs in Downloads are picked up every hour`}
+      />
+      <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
+        <div className="grid content-start gap-4">
+          {pay.data.this_year.map((p) => (
+            <PayYear key={p.person} p={p} today={pay.data!.today} />
+          ))}
+          <Paychecks rows={pay.data.paychecks} today={pay.data.today} year={pay.data.year} />
+        </div>
+        <div className="grid content-start gap-4">
+          {ss.data && <SocialSecurityCard s={ss.data} />}
+          <DocumentList docs={all} available={docs.data.available} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+function PayYear({ p, today }: { p: PayrollYear; today: string }) {
+  const rows: [string, number, number][] = [
+    ["Gross pay", sum(p.ytd, "regular", "other_earnings", "bonus", "stock", "imputed"), sum(p.full_year, "regular", "other_earnings", "bonus", "stock", "imputed") + p.rsu_rest_of_year_cents],
+    ["  of it RSU vests", sum(p.ytd, "stock"), sum(p.full_year, "stock") + p.rsu_rest_of_year_cents],
+    ["  of it bonus", sum(p.ytd, "bonus"), sum(p.full_year, "bonus")],
+    ["Federal income tax withheld", sum(p.ytd, "federal_tax"), sum(p.full_year, "federal_tax")],
+    ["Social Security and Medicare", sum(p.ytd, "ss_tax", "medicare_tax"), sum(p.full_year, "ss_tax", "medicare_tax")],
+    ["State payroll taxes", sum(p.ytd, "state_tax", "state_payroll_tax", "local_tax"), sum(p.full_year, "state_tax", "state_payroll_tax", "local_tax")],
+    ["401(k) pre-tax", sum(p.ytd, "401k_pretax"), sum(p.full_year, "401k_pretax")],
+    ["401(k) Roth", sum(p.ytd, "401k_roth"), sum(p.full_year, "401k_roth")],
+    ["401(k) after-tax", sum(p.ytd, "401k_aftertax"), sum(p.full_year, "401k_aftertax")],
+    ["Employer match", sum(p.ytd, "401k_match"), sum(p.full_year, "401k_match")],
+    ["HSA (yours and employer's)", sum(p.ytd, "hsa", "hsa_employer"), sum(p.full_year, "hsa", "hsa_employer")],
+    ["ESPP", sum(p.ytd, "espp"), sum(p.full_year, "espp")],
+  ];
+  const left = p.remaining_pay_dates;
+  return (
+    <Card title={`${p.person_name?.split(" ")[0] ?? "Pay"} · ${p.employers.join(", ")} ${p.year}`} action={<span className="text-xs text-faint">{p.stubs} stubs</span>}>
+      <table className="w-full text-[13px]">
+        <thead>
+          <tr className="text-xs text-faint">
+            <th className="px-4 py-1.5 text-left font-normal" />
+            <th className="px-2 py-1.5 text-right font-normal">So far</th>
+            <th className="px-4 py-1.5 text-right font-normal">Full year</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows
+            .filter(([, a, b]) => a || b)
+            .map(([label, a, b]) => (
+              <tr key={label} className={label.startsWith("  ") ? "text-muted" : ""}>
+                <td className={`py-1 ${label.startsWith("  ") ? "pl-8" : "pl-4"}`}>{label.trim()}</td>
+                <td className="num px-2 py-1 text-right">{money(a, { whole: true })}</td>
+                <td className="num px-4 py-1 text-right">{money(b, { whole: true })}</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
+      <p className="px-4 pt-1 pb-3 text-xs text-faint">
+        {left.length
+          ? `Full year adds ${left.length} more ${p.frequency} paycheck${left.length === 1 ? "" : "s"} (${left.map((d) => shortDate(d, today)).join(", ")}) like the latest regular one${p.rsu_rest_of_year_cents ? ", plus RSU vests left this year" : ""}. The Plan's tax estimate and savings use these.`
+          : "No paychecks left this year."}
+      </p>
+    </Card>
+  );
+}
+
+function Paychecks({ rows, today, year }: { rows: Paycheck[]; today: string; year: number }) {
+  const [open, setOpen] = useState<string | null>(null);
+  return (
+    <Card title={`Paychecks ${year}`}>
+      {rows.length === 0 ? (
+        <Empty>No pay stubs yet. Save them as PDFs in Downloads, or drop them on the Accounts page.</Empty>
+      ) : (
+        <ul className="pb-1.5">
+          {rows.map((r) => (
+            <li key={r.id}>
+              <button type="button" className="flex w-full items-center gap-3 px-4 py-1.5 text-left text-[13px] hover:bg-raised" onClick={() => setOpen(open === r.id ? null : r.id)}>
+                <span className="num w-16 shrink-0 text-xs text-faint">{shortDate(r.pay_date, today)}</span>
+                <span className="min-w-0 flex-1 truncate">{r.employer}</span>
+                <span className="num w-24 text-right text-muted">{money(r.gross_cents)}</span>
+                <span className="num w-24 text-right">{money(r.net_cents)}</span>
+                <span className="w-24 text-right text-xs text-faint">{r.transaction_id ? "deposit found" : r.deposit_mask ? `to ••${r.deposit_mask}` : ""}</span>
+              </button>
+              {open === r.id && <StubLines id={r.id} documentId={r.document_id} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function StubLines({ id, documentId }: { id: string; documentId: string | null }) {
+  const { data } = useGet<{ lines: PayLine[] }>(`/api/paychecks/${id}`);
+  if (!data) return null;
+  return (
+    <div className="mx-4 mb-2 rounded-md bg-raised px-3 py-2 text-xs">
+      <table className="w-full">
+        <tbody>
+          {data.lines
+            .filter((l) => l.kind !== "total")
+            .map((l) => (
+              <tr key={l.n}>
+                <td className="py-0.5 text-faint">{l.section}</td>
+                <td className="py-0.5">{l.label}</td>
+                <td className="num py-0.5 text-right">{l.current_cents === null ? "" : money(l.current_cents)}</td>
+                <td className="num py-0.5 text-right text-muted">{l.ytd_cents === null ? "" : money(l.ytd_cents)}</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
+      {documentId && (
+        <a className="mt-1 inline-block text-accent hover:underline" href={`/api/documents/${documentId}/file`} target="_blank" rel="noreferrer">
+          Open the stub
+        </a>
+      )}
+    </div>
+  );
+}
+
+function SocialSecurityCard({ s }: { s: SocialSecurity }) {
+  const used = s.used_in_plan;
+  const st = s.statement;
+  if (!used && !st) {
+    return (
+      <Card title="Social Security">
+        <Empty>Download your Social Security Statement from ssa.gov/myaccount and save it in Downloads. The hub reads your earnings record from it and estimates the benefit.</Empty>
+      </Card>
+    );
+  }
+  const pick = s.by_claim_age.filter((r) => [62, 67, 70].includes(r.claim_age));
+  return (
+    <Card title="Social Security" action={st?.statement_date ? <span className="text-xs text-faint">statement of {st.statement_date}</span> : undefined}>
+      {pick.length > 0 && (
+        <div className="grid grid-cols-3 gap-2 px-4 pt-2">
+          {pick.map((r) => (
+            <div key={r.claim_age} className="rounded-md bg-raised px-3 py-2">
+              <div className="text-xs text-faint">Starting at {r.claim_age}</div>
+              <div className="num text-[15px]">{money(r.household_annual_cents, { whole: true })}</div>
+              <div className="text-xs text-faint">a year, household</div>
+            </div>
+          ))}
+        </div>
+      )}
+      {used?.source && <p className="px-4 pt-2 text-xs text-faint">{used.source}</p>}
+      {used?.entered && <p className="px-4 pt-2 text-xs text-faint">The Plan uses the {money(used.entered.annual_benefit_cents, { whole: true })} a year entered in the profile.</p>}
+      {st && (
+        <div className="grid gap-0.5 px-4 pt-3 pb-1 text-[13px]">
+          {st.disability_monthly_cents !== null && (
+            <div className="flex justify-between">
+              <span className="text-muted">If you became disabled</span>
+              <span className="num">{money(st.disability_monthly_cents, { whole: true })}/mo</span>
+            </div>
+          )}
+          {Object.entries(st.survivors_monthly_cents).map(([k, v]) => (
+            <div key={k} className="flex justify-between">
+              <span className="text-muted">Survivors: {SURVIVORS[k] ?? k}</span>
+              <span className="num">{money(v, { whole: true })}/mo</span>
+            </div>
+          ))}
+          {st.family_max_monthly_cents !== null && (
+            <div className="flex justify-between">
+              <span className="text-muted">Family maximum</span>
+              <span className="num">{money(st.family_max_monthly_cents, { whole: true })}/mo</span>
+            </div>
+          )}
+        </div>
+      )}
+      {s.earnings.length > 0 && (
+        <details className="px-4 pb-3 text-[13px]">
+          <summary className="cursor-pointer pt-2 text-xs text-muted hover:text-ink">Earnings record ({s.earnings.length} years)</summary>
+          <div className="grid grid-cols-2 gap-x-6 pt-1">
+            {s.earnings.map((e) => (
+              <div key={e.year} className="flex justify-between">
+                <span className="text-faint">{e.year}</span>
+                <span className="num">{money(e.ss_cents, { whole: true })}</span>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      <p className="px-4 pb-3 text-xs text-faint">{s.notice}</p>
+    </Card>
+  );
+}
+
+function DocumentList({ docs, available }: { docs: DocumentView[]; available: boolean }) {
+  const [q, setQ] = useState("");
+  const shown = q ? docs.filter((d) => `${d.title} ${d.original_name} ${d.issuer ?? ""}`.toLowerCase().includes(q.toLowerCase())) : docs;
+  const groups = new Map<string, DocumentView[]>();
+  for (const d of shown) groups.set(d.kind, [...(groups.get(d.kind) ?? []), d]);
+  const order = Object.keys(KINDS).filter((k) => groups.has(k));
+  return (
+    <Card title="Kept documents" action={<input className="field w-36 text-xs" placeholder="Search" value={q} onChange={(e) => setQ(e.target.value)} />}>
+      {docs.length === 0 ? (
+        <Empty>{available ? "Nothing kept yet. PDFs saved to Downloads (pay stubs, tax forms, statements) are picked up on their own." : "The demo has no documents."}</Empty>
+      ) : (
+        <div className="pb-2">
+          {order.map((k) => (
+            <details key={k} open={k !== "paystub"} className="px-4">
+              <summary className="cursor-pointer py-1.5 text-xs font-medium text-muted hover:text-ink">
+                {KINDS[k]} <span className="text-faint">({groups.get(k)!.length})</span>
+              </summary>
+              <ul className="pb-1">
+                {groups.get(k)!.map((d) => (
+                  <li key={d.id} className="flex items-center gap-3 py-1 text-[13px]">
+                    <span className="num w-20 shrink-0 text-xs text-faint">{d.doc_date ?? d.year ?? ""}</span>
+                    <a className="min-w-0 flex-1 truncate hover:underline" href={`/api/documents/${d.id}/file`} target="_blank" rel="noreferrer" title={d.original_name}>
+                      {d.title}
+                    </a>
+                    {d.status === "error" && <span className="text-xs text-alert" title={d.message ?? ""}>couldn't read</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}

@@ -125,3 +125,10 @@ export const CompassIcon = () => (
     <path d="m12.6 7.4-1.6 3.6-3.6 1.6 1.6-3.6z" />
   </Icon>
 );
+
+export const DocumentIcon = () => (
+  <Icon>
+    <path d="M5.5 3.5h6l3 3v9.5a.5.5 0 0 1-.5.5h-8.5a.5.5 0 0 1-.5-.5V4a.5.5 0 0 1 .5-.5z" />
+    <path d="M11.5 3.5v3h3M7.5 10h5M7.5 13h3.5" />
+  </Icon>
+);

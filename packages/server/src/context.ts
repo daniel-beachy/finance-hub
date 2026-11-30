@@ -1,5 +1,6 @@
 import { type CoreDeps, createIdFactory, migrate } from "@finance-hub/core";
 import { createFileArchive } from "./archive.ts";
+import { createDocumentStore } from "./documents.ts";
 import { createDiskInbox } from "./inbox.ts";
 import { createKeychainStore } from "./keychain.ts";
 import { openNodeDatabase } from "./nodeDriver.ts";
@@ -24,6 +25,7 @@ export async function openContext(): Promise<AppContext> {
     now: () => new Date(),
     newId: createIdFactory(),
     inbox: createDiskInbox(paths.inbox, paths.imported),
+    documents: createDocumentStore(paths.documents),
   };
   return { deps, paths, close: db.close };
 }

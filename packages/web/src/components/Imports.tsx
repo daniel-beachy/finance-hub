@@ -26,6 +26,12 @@ export function describeOutcome(o: ImportOutcome): string {
       return `Already imported on ${new Date(o.imported_at).toLocaleDateString()}. Nothing added.`;
     case "needs_account":
       return "Pick the account below.";
+    case "document": {
+      const d = o.document;
+      if (d.status === "imported") return `Kept as ${d.title}${d.paychecks_in_file ? ` (${d.paychecks_added} new pay stubs)` : ""}. See Documents.`;
+      if (d.status === "duplicate") return `Already kept as ${d.title}.`;
+      return d.message;
+    }
     default:
       return o.message;
   }
@@ -50,8 +56,8 @@ export function Imports({ accounts }: { accounts: AccountView[] }) {
       // Files that stay in the inbox are explained in the inbox list below.
       setResults(
         outcomes
-          .filter((o) => o.status === "imported" || o.status === "duplicate")
-          .map((o) => ({ file: o.file, text: describeOutcome(o), ok: true })),
+          .filter((o) => o.status === "imported" || o.status === "duplicate" || o.status === "document")
+          .map((o) => ({ file: o.file, text: describeOutcome(o), ok: o.status !== "document" || o.document.status !== "error" })),
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong");
@@ -99,7 +105,7 @@ export function Imports({ accounts }: { accounts: AccountView[] }) {
             ref={input}
             type="file"
             multiple
-            accept=".csv,.ofx,.qfx,text/csv"
+            accept=".csv,.ofx,.qfx,.pdf,text/csv,application/pdf"
             className="hidden"
             onChange={(e) => {
               void upload([...(e.target.files ?? [])]);

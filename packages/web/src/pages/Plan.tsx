@@ -35,6 +35,8 @@ interface Profile {
   end_age: number;
   retirement_spending_cents: number | null;
   social_security: { annual_benefit_cents: number; start_age: number } | null;
+  social_security_claim_age: number;
+  social_security_trust_fund_cut: boolean;
   annual_savings: Balances | null;
   savings_growth: number;
   returns: { stocks: Rate; bonds: Rate; cash: Rate; inflation: number };
@@ -42,8 +44,21 @@ interface Profile {
 }
 interface PlanData {
   profile: Profile;
-  retirement: { input: { currentAge: number; retirementAge: number; endAge: number; balances: Balances; retirementSpendingCents: number; assetClasses: { name: string; weight: number }[] }; missing: string[]; sources: Record<string, string> };
-  tax: { input: unknown | null; missing: string[]; sources: Record<string, string> };
+  retirement: {
+    input: {
+      currentAge: number;
+      retirementAge: number;
+      endAge: number;
+      balances: Balances;
+      annualSavings: Balances;
+      retirementSpendingCents: number;
+      socialSecurity?: { annualBenefitCents: number; startAge: number };
+      assetClasses: { name: string; weight: number }[];
+    };
+    missing: string[];
+    sources: Record<string, string>;
+  };
+  tax: { input: { state?: string | null; [k: string]: unknown } | null; missing: string[]; sources: Record<string, string> };
   states_without_wage_tax: Record<string, { name: string; note?: string }>;
 }
 interface Run<R> {
@@ -804,7 +819,8 @@ function ProfileCard({ data }: { data: PlanData }) {
     end_age: String(p.end_age),
     spending: dollars(p.retirement_spending_cents),
     ss_benefit: dollars(p.social_security?.annual_benefit_cents),
-    ss_age: p.social_security ? String(p.social_security.start_age) : "67",
+    ss_age: String(p.social_security ? p.social_security.start_age : p.social_security_claim_age),
+    ss_cut: p.social_security_trust_fund_cut,
     traditional: dollars(p.annual_savings?.traditionalCents),
     roth: dollars(p.annual_savings?.rothCents),
     hsa: dollars(p.annual_savings?.hsaCents),
@@ -816,6 +832,18 @@ function ProfileCard({ data }: { data: PlanData }) {
   const [f, setF] = useState(initial);
   const edit = useEdit();
   const set = (k: keyof ReturnType<typeof initial>) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  // What the data fills in when a field is left blank.
+  const derived = data.retirement.input;
+  const thisYear = Number((data.retirement.input as { taxYear?: number }).taxYear ?? new Date().getFullYear());
+  const fromData = {
+    birth_year: p.birth_year ? undefined : String(thisYear - derived.currentAge),
+    state: p.state ? undefined : (data.tax.input?.state ?? undefined),
+    ss_benefit: p.social_security || !derived.socialSecurity ? undefined : dollars(derived.socialSecurity.annualBenefitCents),
+    traditional: p.annual_savings ? undefined : dollars(derived.annualSavings.traditionalCents),
+    roth: p.annual_savings ? undefined : dollars(derived.annualSavings.rothCents),
+    hsa: p.annual_savings ? undefined : dollars(derived.annualSavings.hsaCents),
+    taxable: p.annual_savings ? undefined : dollars(derived.annualSavings.taxableCents),
+  } as Partial<Record<keyof ReturnType<typeof initial>, string>>;
   const cents = (s: string) => (s.trim() === "" ? 0 : parseDollars(s));
   const num = (s: string) => (s.trim() === "" ? null : Number(s));
 
@@ -823,6 +851,7 @@ function ProfileCard({ data }: { data: PlanData }) {
     const savings = { traditionalCents: cents(f.traditional), rothCents: cents(f.roth), hsaCents: cents(f.hsa), taxableCents: cents(f.taxable) };
     const spending = f.spending.trim() === "" ? null : parseDollars(f.spending);
     const ss = f.ss_benefit.trim() === "" ? null : { annual_benefit_cents: parseDollars(f.ss_benefit), start_age: num(f.ss_age) };
+    const claimAge = num(f.ss_age) ?? p.social_security_claim_age;
     const pct = (s: string) => (num(s) ?? 0) / 100;
     const values = [...Object.values(savings), spending === null ? 0 : spending, ss ? ss.annual_benefit_cents : 0];
     if (values.some((v) => v === null)) return null;
@@ -835,6 +864,8 @@ function ProfileCard({ data }: { data: PlanData }) {
       end_age: num(f.end_age),
       retirement_spending_cents: spending,
       social_security: ss,
+      social_security_claim_age: claimAge,
+      social_security_trust_fund_cut: f.ss_cut,
       annual_savings: anySavings ? savings : null,
       returns: { stocks: { ...p.returns.stocks, realReturn: pct(f.stocks) }, bonds: { ...p.returns.bonds, realReturn: pct(f.bonds) }, inflation: pct(f.inflation) },
     };
@@ -845,7 +876,7 @@ function ProfileCard({ data }: { data: PlanData }) {
   const field = (k: keyof ReturnType<typeof initial>, label: string, w = "w-24", hint?: string) => (
     <label className="flex items-center justify-between gap-2">
       <span className="text-muted">{label}</span>
-      <input className={`field num ${w}`} value={f[k]} onChange={set(k)} placeholder={hint} />
+      <input className={`field num ${w}`} value={String(f[k])} onChange={set(k)} placeholder={fromData[k] ?? hint} />
     </label>
   );
 
@@ -876,11 +907,16 @@ function ProfileCard({ data }: { data: PlanData }) {
           <p className="text-xs text-faint">Blank uses your recent spending, {money(data.retirement.input.retirementSpendingCents, { whole: true })} a year.</p>
           {field("ss_benefit", "Social Security a year", "w-24", "none")}
           {field("ss_age", "Starting at", "w-14")}
+          <label className="flex items-center justify-between gap-2">
+            <span className="text-muted">Only what the trust fund can pay after 2034 (about 83%)</span>
+            <input type="checkbox" checked={f.ss_cut} onChange={(e) => setF({ ...f, ss_cut: e.target.checked })} />
+          </label>
           <div className="mt-1.5 text-xs font-medium text-muted">Saved each year, today's dollars</div>
           {field("traditional", "Pre-tax 401(k) and IRA")}
           {field("roth", "Roth")}
           {field("hsa", "HSA")}
           {field("taxable", "Brokerage")}
+          <p className="text-xs text-faint">Grey numbers come from your pay stubs, Social Security Statement and accounts. Type over one to set it yourself; clear it to go back.</p>
           <div className="mt-1.5 text-xs font-medium text-muted">Returns after inflation, % a year</div>
           {field("stocks", "Stocks", "w-14")}
           {field("bonds", "Bonds", "w-14")}

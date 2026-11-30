@@ -16,3 +16,12 @@ A local personal finance system: Plaid and file imports into SQLite, a dashboard
 - Never type bank or Plaid credentials. Dan enters them himself.
 - Free only: no paid services or metered API keys.
 - Money is integer cents; negative is money out.
+
+## Standing direction from Dan (2026-11-30)
+
+Make everything as automated, hands-off and proactive as possible. Finance Hub is meant to be a financial manager that already holds all of Dan's financial data, so it can answer anything about scenarios, big decisions, taxes, retirement and intentional spending.
+
+- **Collect everything.** Import every document and number you can get: pay stubs, tax forms, Social Security statements, benefits documents. Keep the originals in the private data folder.
+- **Derive, don't ask.** Fill every input from data and show where it came from. Ask Dan only for choices no document holds, like a retirement age, and let him override anything.
+- **Run on its own.** Pick up new files without being told, and flag gaps (a missing pay stub, a stale statement) before Dan notices them.
+- **Don't be conservative about collecting data.** Dan doesn't want to keep pointing this out. The hard rules above still apply.
