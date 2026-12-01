@@ -92,7 +92,7 @@ export function Review() {
     <>
       <PageHeader title="Review" sub="Large, unfamiliar and uncategorized charges wait here until you've had a look." />
 
-      <div className="mb-3 flex gap-1 overflow-x-auto" role="tablist">
+      <div className="mb-3 flex flex-wrap gap-1" role="tablist">
         {TABS.map((t) => (
           <button
             key={t.key}

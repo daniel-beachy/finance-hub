@@ -23,6 +23,13 @@ export function buildServerApp(ctx: AppContext, port: number) {
   });
   const dist = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
   if (existsSync(dist)) {
+    // Assets are named by their hash and can be kept; the page itself must be
+    // checked every time, or a window keeps showing the build before the last one.
+    app.use("*", async (c, next) => {
+      await next();
+      if (!c.req.path.startsWith("/api/") && !c.req.path.startsWith("/assets/")) c.header("Cache-Control", "no-cache");
+      else if (c.req.path.startsWith("/assets/")) c.header("Cache-Control", "public, max-age=31536000, immutable");
+    });
     app.use("*", serveStatic({ root: dist }));
     app.get("*", serveStatic({ path: join(dist, "index.html") }));
   } else {

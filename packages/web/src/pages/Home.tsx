@@ -210,7 +210,7 @@ export function Home() {
         <Link to="/review" className="card mt-4 flex items-center justify-between gap-3 px-4 py-3 hover:border-faint">
           <span>
             <span className="num font-medium">{data.review.all}</span> {data.review.all === 1 ? "charge is" : "charges are"} waiting for a look
-            <span className="ml-2 text-[13px] text-muted">
+            <span className="block text-[13px] text-muted sm:ml-2 sm:inline">
               {[
                 data.review.large && `${data.review.large} large`,
                 data.review.unfamiliar && `${data.review.unfamiliar} unfamiliar`,
@@ -218,7 +218,12 @@ export function Home() {
                 data.review.flagged && `${data.review.flagged} flagged`,
               ]
                 .filter(Boolean)
-                .join(" · ")}
+                .map((part, i) => (
+                  <span key={String(part)} className="whitespace-nowrap">
+                    {i > 0 && " · "}
+                    {part}
+                  </span>
+                ))}
             </span>
           </span>
           <span className="btn btn-primary shrink-0">Review</span>

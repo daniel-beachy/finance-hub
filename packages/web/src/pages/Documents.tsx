@@ -287,10 +287,10 @@ function StubLines({ id, documentId }: { id: string; documentId: string | null }
             .filter((l) => l.kind !== "total")
             .map((l) => (
               <tr key={l.n}>
-                <td className="py-0.5 text-faint">{l.section}</td>
-                <td className="py-0.5">{l.label}</td>
-                <td className="num py-0.5 text-right">{l.current_cents === null ? "" : money(l.current_cents)}</td>
-                <td className="num py-0.5 text-right text-muted">{l.ytd_cents === null ? "" : money(l.ytd_cents)}</td>
+                <td className="hidden py-0.5 pr-2 text-faint sm:table-cell">{l.section}</td>
+                <td className="py-0.5 pr-2">{l.label}</td>
+                <td className="num whitespace-nowrap py-0.5 pl-2 text-right">{l.current_cents === null ? "" : money(l.current_cents)}</td>
+                <td className="num whitespace-nowrap py-0.5 pl-3 text-right text-muted">{l.ytd_cents === null ? "" : money(l.ytd_cents)}</td>
               </tr>
             ))}
         </tbody>

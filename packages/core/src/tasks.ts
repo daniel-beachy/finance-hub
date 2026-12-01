@@ -212,7 +212,7 @@ async function splitTask(db: SqlDriver, today: string): Promise<ManualTask | nul
   return {
     id: "401k_split",
     title: "Read the 401(k) balance by source",
-    how: "NetBenefits → the 401(k) → balance by source (Roth and pre-tax). Part of the quarterly update.",
+    how: "NetBenefits → the 401(k) → Statements: download the quarterly statement PDF (it lists the balance and this year's contributions by source: pre-tax, Roth, after-tax, employer). Save it to Downloads; it's kept with your documents. Or give Claude the two totals from the balance-by-source page. Part of the quarterly update.",
     status: isDue ? "due" : "ok",
     due_since: isDue ? (due ?? null) : null,
     next_due: isDue ? null : due,

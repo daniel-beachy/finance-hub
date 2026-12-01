@@ -102,6 +102,13 @@ body {
   background: var(--accent-wash);
 }
 
+/* A grid column never grows to fit one long unbroken line (a truncated row, a long ticker): it shrinks and the line truncates. */
+@layer base {
+  .grid > * {
+    min-width: 0;
+  }
+}
+
 @layer components {
   .card {
     background: var(--panel);

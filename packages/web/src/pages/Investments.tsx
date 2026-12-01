@@ -86,7 +86,9 @@ function Positions({ data }: { data: InvestmentsData }) {
                   <ul className="mt-1 text-[13px]">
                     {positions.map((p) => (
                       <li key={p.security_id} className="flex items-baseline gap-2 px-4 py-0.5">
-                        <span className="w-14 shrink-0 font-mono text-[12px]">{p.ticker ?? "—"}</span>
+                        <span className="w-14 shrink-0 truncate font-mono text-[12px]" title={p.ticker ?? undefined}>
+                          {p.ticker ?? "—"}
+                        </span>
                         <span className="min-w-0 flex-1 truncate text-xs text-muted" title={p.security_name ?? undefined}>
                           {p.security_name}
                         </span>
@@ -353,7 +355,8 @@ function shiftDays(d: string, n: number): string {
 /** Each vest that happened, from the employer's export: price, income added to wages, taxes withheld, shares kept. */
 function VestHistory({ grant: g, today }: { grant: GrantView; today: string }) {
   return (
-    <table className="mt-1.5 w-full text-xs">
+    <div className="mt-1.5 overflow-x-auto">
+    <table className="w-full whitespace-nowrap text-xs [&_td+td]:pl-3 [&_th+th]:pl-3">
       <thead className="text-muted">
         <tr>
           <th className="py-0.5 text-left font-normal">Vested</th>
@@ -377,6 +380,7 @@ function VestHistory({ grant: g, today }: { grant: GrantView; today: string }) {
         ))}
       </tbody>
     </table>
+    </div>
   );
 }
 

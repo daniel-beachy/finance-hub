@@ -90,7 +90,7 @@ export function Rules() {
                     → {r.category_name ?? r.actions.category_id}
                     <span className="md:hidden">
                       {" "}
-                      · <span className="num">{r.hit_count}</span> hits · {ORIGIN[r.origin]}
+                      · <span className="num">{r.hit_count}</span> {r.hit_count === 1 ? "hit" : "hits"} · {ORIGIN[r.origin]}
                     </span>
                   </span>
                   <Link

@@ -16,7 +16,7 @@ const RULES: { kind: DocumentKind; title: string; test: RegExp }[] = [
   { kind: "5498", title: "5498", test: /Form 5498|IRA Contribution Information|HSA, Archer MSA/i },
   { kind: "1095", title: "1095", test: /Form 1095|Health Coverage|Health Insurance Marketplace Statement/i },
   { kind: "pay_summary", title: "Pay summary", test: /Historical Summary|Payroll Summary|Year[- ]End Summary|Pay Statement Summary/i },
-  { kind: "brokerage_statement", title: "Investment statement", test: /Investment Report|Brokerage Statement|Account Statement[\s\S]{0,400}(?:Holdings|Positions)|NetBenefits|Statement of Account/i },
+  { kind: "brokerage_statement", title: "Investment statement", test: /Investment Report|Brokerage Statement|Retirement Savings Statement|Account Statement[\s\S]{0,400}(?:Holdings|Positions)|NetBenefits|Statement of Account/i },
   { kind: "bank_statement", title: "Bank statement", test: /Beginning Balance[\s\S]{0,2000}Ending Balance|Statement Period[\s\S]{0,400}(?:Checking|Savings)/i },
   { kind: "employment", title: "Offer letter", test: /offer letter|pleased to offer|offer of employment|we are excited to offer|Total Rewards Statement|compensation (?:summary|statement)/i },
   { kind: "employment", title: "Relocation", test: /relocation (?:benefit|repayment|policy|expense|package|agreement|services)|gross-?up/i },
