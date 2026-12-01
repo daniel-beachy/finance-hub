@@ -145,6 +145,7 @@ function grantFacts(a: StockAward): Partial<GrantDetails> {
 // The routine after a vest
 
 export type LotStage = "waiting" | "to_sell" | "to_move" | "done";
+const STAGE_ORDER: LotStage[] = ["waiting", "to_sell", "to_move", "done"];
 
 export interface StockLot {
   /** The day the shares vested or were bought. */
@@ -230,7 +231,7 @@ export async function stockRoutine(db: SqlDriver, today: string): Promise<StockR
       const vestTransfer = t.type === "transfer" || /deposit/i.test(t.description ?? "");
       if (!espp && !vestTransfer) continue;
       const near = [...vestDays.entries()].filter(([d]) => d >= addDays(t.date, -5) && d <= t.date).flatMap(([, v]) => v);
-      const match = espp ? [] : near;
+      const match = espp ? [] : matchVests(near, t.quantity);
       const price = t.price && t.price > 0 ? t.price : match[0] ? match[0].fmv_cents / 100 : null;
       lots.push(
         follow(own, t, {
@@ -245,7 +246,11 @@ export async function stockRoutine(db: SqlDriver, today: string): Promise<StockR
           labels: espp ? ["ESPP purchase"] : match.map((v) => v.label ?? "Stock award"),
         }, accountName),
       );
-      for (const v of match) vestDays.delete(v.date);
+      for (const v of match) {
+        const left = (vestDays.get(v.date) ?? []).filter((x) => x !== v);
+        if (left.length) vestDays.set(v.date, left);
+        else vestDays.delete(v.date);
+      }
     }
   }
   // Vests the export says happened that haven't shown up in an account yet: expected where the last vest landed.
@@ -288,6 +293,16 @@ export async function stockRoutine(db: SqlDriver, today: string): Promise<StockR
   const dest = usual((l) => (l.moved_to && l.moved_to !== "bank" ? l.moved_to : null));
   const steps = `sell${ticker ? ` the ${ticker}` : ""}${fund ? `, buy ${fund}` : ""}${dest ? `, then move it to ${dest}` : ", then move the money out"}`;
   return { ticker, usual_fund: fund, usual_destination: dest, lots, open: lots.filter((l) => l.stage !== "done"), steps };
+}
+
+/**
+ * The vests one deposit holds. Awards vesting the same day can arrive as one
+ * deposit or one each: take a single vest whose shares kept equal the deposit,
+ * else every vest nearby.
+ */
+function matchVests<V extends { net_shares: number }>(near: V[], quantity: number): V[] {
+  const one = near.find((v) => Math.abs(v.net_shares - quantity) < EPS);
+  return one ? [one] : near;
 }
 
 /** Follow one lot: sold (first in, first out from its arrival), then the money reinvested and moved out. */
@@ -346,10 +361,20 @@ const short = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-U
 /** One alert per open lot from the last 45 days, worded for the step it's on. */
 export async function equityAlerts(db: SqlDriver, today: string): Promise<{ key: string; message: string; data: Record<string, unknown> }[]> {
   const r = await stockRoutine(db, today);
-  const out: { key: string; message: string; data: Record<string, unknown> }[] = [];
+  // Awards vesting the same day are one event, even when they arrive as a deposit each.
+  const days = new Map<string, StockLot[]>();
   for (const l of r.open) {
     if (l.date < addDays(today, -45)) continue;
-    const what = `${l.source === "espp" ? "ESPP purchase" : "Vest"} on ${short(l.date)}: ${l.shares.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${r.ticker ?? ""} shares${l.value_cents ? ` (about ${usd(l.value_cents)})` : ""}`.replace("  ", " ");
+    const key = `equity:${l.source}:${l.date}`;
+    days.set(key, [...(days.get(key) ?? []), l]);
+  }
+  const out: { key: string; message: string; data: Record<string, unknown> }[] = [];
+  for (const [key, lots] of days) {
+    // The group is as far along as its least finished lot.
+    const l = lots.reduce((a, b) => (STAGE_ORDER.indexOf(b.stage) < STAGE_ORDER.indexOf(a.stage) ? b : a));
+    const shares = Math.round(lots.reduce((n, x) => n + x.shares, 0) * 10_000) / 10_000;
+    const value = lots.every((x) => x.value_cents !== null) ? lots.reduce((n, x) => n + x.value_cents!, 0) : null;
+    const what = `${l.source === "espp" ? "ESPP purchase" : "Vest"} on ${short(l.date)}: ${shares.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${r.ticker ?? ""} shares${value ? ` (about ${usd(value)})` : ""}`.replace("  ", " ");
     const where = l.account_name ?? "the stock plan account";
     const message =
       l.stage === "waiting"
@@ -357,7 +382,7 @@ export async function equityAlerts(db: SqlDriver, today: string): Promise<{ key:
         : l.stage === "to_sell"
           ? `${what} are in ${where}. Your usual routine: ${r.steps}.`
           : `${what} were sold on ${short(l.sold_on!)}${l.reinvested_in ? ` and put into ${l.reinvested_in}` : ""}. Left: move it${r.usual_destination ? ` to ${r.usual_destination}` : " out"}.`;
-    out.push({ key: `equity:${l.source}:${l.date}`, message, data: { stage: l.stage, date: l.date, shares: l.shares, value_cents: l.value_cents, account_id: l.account_id } });
+    out.push({ key, message, data: { stage: l.stage, date: l.date, shares, value_cents: value, account_id: l.account_id } });
   }
   return out;
 }

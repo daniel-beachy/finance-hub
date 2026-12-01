@@ -193,6 +193,22 @@ describe("stock awards in the hub", () => {
     expect(after.lots[0]).toMatchObject({ date: "2026-11-30", stage: "to_sell", arrived_on: "2026-12-02" });
   });
 
+  it("matches a deposit per award when same-day vests arrive separately, and alerts once for the day", async () => {
+    await importExport([SUMMARY, SCHEDULE, TRANSACTIONS]);
+    await deps.db.run(
+      "INSERT INTO investment_transactions (id, account_id, external_id, date, security_id, type, quantity, amount_cents, description) VALUES ('t7', 'plan', 't7', '2026-12-01', 's1', 'transfer', 1.4, 0, 'CONVERSION SHARES DEPOSITED'), ('t8', 'plan', 't8', '2026-12-01', 's1', 'transfer', 7, 0, 'CONVERSION SHARES DEPOSITED')",
+    );
+    const r = await stockRoutine(deps.db, TODAY);
+    const open = r.lots.filter((l) => l.date === "2026-11-30");
+    expect(open.map((l) => [l.shares, l.stage, l.labels.join()]).sort()).toEqual([
+      [1.4, "to_sell", "FY26 annual stock award"],
+      [7, "to_sell", "On-hire award"],
+    ]);
+    const alerts = await equityAlerts(deps.db, TODAY);
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]!.message).toMatch(/^Vest on Nov 30: 8\.4 CNTS shares \(about \$4,200\) are in Stock plan\./);
+  });
+
   it("asks for the export only after award season or when shares arrive that no award explains", async () => {
     // Shares landed but no export yet.
     let task = (await manualTasks(deps.db, TODAY)).find((t) => t.id === "stock_export")!;
