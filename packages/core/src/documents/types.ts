@@ -1,3 +1,5 @@
+import type { ParsedStockAwards } from "./stockAwards.ts";
+
 /** What document parsers read and return. Amounts are cents. */
 
 /** One line of a pay stub, signed as the stub prints it (deductions negative). */
@@ -86,6 +88,7 @@ export interface ParsedDocument {
   year: number | null;
   paychecks?: ParsedPaycheck[];
   ss_statement?: ParsedSsStatement;
+  stock_awards?: ParsedStockAwards;
   data?: Record<string, unknown>;
 }
 
@@ -109,11 +112,12 @@ export type DocumentKind =
   | "insurance"
   | "loan"
   | "receipt"
+  | "stock_awards"
   | "other";
 
 export const DOCUMENT_KINDS: DocumentKind[] = [
   "paystub", "pay_summary", "ss_statement", "w2", "1099", "1098", "5498", "1095", "3922", "tax_form", "tax_return",
-  "brokerage_statement", "bank_statement", "benefits", "employment", "housing", "insurance", "loan", "receipt", "other",
+  "brokerage_statement", "bank_statement", "benefits", "employment", "housing", "insurance", "loan", "receipt", "stock_awards", "other",
 ];
 
 export interface DocumentParser {

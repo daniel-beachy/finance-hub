@@ -72,7 +72,7 @@ const PROMPTS: Prompt[] = [
 
 1. Call sync_status and overview. If a connection needs me to sign in, tell me first; balances and holdings are only as fresh as the last sync.
 2. Call net_worth. For every manual account (stale or not), ask me for today's value: home, vehicles, loans. Record each with set_manual_balance. Don't guess a value.
-3. Call equity_grants. Ask whether there's a new grant or a changed schedule; save it with save_equity_grant.
+3. Call manual_tasks and list what's due, with how to get each. Call equity_grants: point out any vested lot still in routine (not sold or not moved). Ask whether there's a new grant; a new stock award export saved to Downloads fills it in, otherwise save it with save_equity_grant.
 4. Call investments. Point out any position whose asset_class looks wrong and fix it with set_security_class; any account whose tax treatment looks wrong (a Roth 401(k) reported as pre-tax) and ask before update_account; and contributions against each limit, with the room left.
 5. For each 401(k) holding both Roth and pre-tax money (it has a tax_split, or I say so), get this quarter's balance by source. If a read-only connector for the plan's provider is available, use it first. Otherwise, if a browser tool is available and I'm already signed in to the plan's site, read the 401(k)'s balance-by-source page yourself, read only: never type a password or change anything there. Otherwise ask me for a screenshot of that page or the two totals. Record it with set_tax_split.
 6. If net_worth.snapshots lacks past quarters I kept elsewhere (a spreadsheet), offer to import them with record_net_worth_snapshot, one date at a time, by bucket.

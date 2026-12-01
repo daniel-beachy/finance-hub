@@ -396,10 +396,20 @@ export interface GrantDetails {
   /** A price to use when no feed has one for the ticker. */
   price_cents?: number;
   note?: string;
+  /** From the employer's export: how the award is named, its size and terms. */
+  award_type?: string;
+  awarded_shares?: number;
+  award_price_cents?: number;
+  expiration_date?: string;
+  /** The last vest the export knew about, so an older export never overwrites a newer one. */
+  as_of?: string;
+  document_id?: string;
 }
 
 export interface GrantRow {
   id: string;
+  award_id: string | null;
+  source: string | null;
   owner_id: string;
   kind: "rsu" | "espp";
   ticker: string;
@@ -413,7 +423,7 @@ export interface GrantRow {
 export interface Price {
   price_cents: number;
   as_of: string;
-  source: "holdings" | "trades" | "entered";
+  source: "holdings" | "trades" | "vest" | "entered";
 }
 
 export interface VestView extends Vest {
@@ -422,8 +432,26 @@ export interface VestView extends Vest {
   est_value_cents: number | null;
 }
 
+/** A vest that happened, from the employer's export: the price that day, the income it added, the taxes withheld and the shares kept. */
+export interface VestEvent {
+  date: string;
+  shares: number;
+  fmv_cents: number;
+  income_cents: number;
+  federal_tax_cents: number;
+  total_tax_cents: number;
+  shares_withheld: number;
+  net_shares: number;
+}
+
 export interface GrantView {
   id: string;
+  award_id: string | null;
+  award_type: string | null;
+  awarded_shares: number | null;
+  /** "document" when read from the employer's export. */
+  source: string | null;
+  vest_events: VestEvent[];
   kind: "rsu" | "espp";
   ticker: string;
   label: string;
@@ -467,7 +495,7 @@ export async function latestPrice(db: SqlDriver, ticker: string): Promise<Price 
 export function parseGrantDetails(text: string): GrantDetails {
   try {
     const d = JSON.parse(text) as Partial<GrantDetails>;
-    return { vests: Array.isArray(d.vests) ? d.vests : [], price_cents: d.price_cents, note: d.note };
+    return { ...d, vests: Array.isArray(d.vests) ? d.vests : [] };
   } catch {
     return { vests: [] };
   }
@@ -475,11 +503,25 @@ export function parseGrantDetails(text: string): GrantDetails {
 
 export async function equityView(db: SqlDriver, today: string): Promise<EquityView> {
   const rows = await db.all<GrantRow>("SELECT * FROM equity_grants ORDER BY grant_date, id");
+  const events = await db.all<VestEvent & { grant_id: string }>(
+    `SELECT grant_id, date, shares, fmv_cents, income_cents, federal_tax_cents, total_tax_cents, shares_withheld, net_shares
+     FROM equity_vests ORDER BY date`,
+  );
   const prices = new Map<string, Price | null>();
   const grants: GrantView[] = [];
   for (const g of rows) {
     const d = parseGrantDetails(g.details);
-    if (!prices.has(g.ticker)) prices.set(g.ticker, await latestPrice(db, g.ticker));
+    if (!prices.has(g.ticker)) {
+      // The price on the latest vest is a price too, and often the newest one for a stock that's sold right away.
+      const feed = await latestPrice(db, g.ticker);
+      const vest = (
+        await db.all<{ fmv_cents: number; date: string }>(
+          "SELECT v.fmv_cents, v.date FROM equity_vests v JOIN equity_grants e ON e.id = v.grant_id WHERE e.ticker = ? ORDER BY v.date DESC LIMIT 1",
+          [g.ticker],
+        )
+      )[0];
+      prices.set(g.ticker, vest && (!feed || vest.date > feed.as_of) ? { price_cents: Math.round(vest.fmv_cents), as_of: vest.date, source: "vest" } : feed);
+    }
     const fed = prices.get(g.ticker) ?? null;
     const price: Price | null = fed ?? (d.price_cents ? { price_cents: d.price_cents, as_of: g.updated_at?.slice(0, 10) ?? g.grant_date, source: "entered" } : null);
     const vests = [...d.vests]
@@ -493,6 +535,11 @@ export async function equityView(db: SqlDriver, today: string): Promise<EquityVi
     const unvested = vests.filter((v) => !v.vested);
     grants.push({
       id: g.id,
+      award_id: g.award_id ?? null,
+      award_type: d.award_type ?? null,
+      awarded_shares: d.awarded_shares ?? null,
+      source: g.source ?? null,
+      vest_events: events.filter((e) => e.grant_id === g.id).map(({ grant_id: _, ...e }) => e),
       kind: g.kind,
       ticker: g.ticker,
       label: g.label ?? `${g.ticker} ${g.kind.toUpperCase()} ${g.grant_date}`,

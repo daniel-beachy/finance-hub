@@ -8,8 +8,10 @@ import { getSetting } from "../db/seed.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
 import { weeklyDigest } from "../digest.ts";
 import { documentText, listDocuments } from "../documents/importer.ts";
+import { stockRoutine } from "../equity.ts";
 import { DOCUMENT_KINDS, type DocumentKind } from "../documents/types.ts";
 import { InvalidInput } from "../errors.ts";
+import { manualTasks } from "../tasks.ts";
 import { cashFlowByMonth, monthOf, netWorthHistory, overview, shiftMonth } from "../insights.ts";
 import {
   type BenefitInput,
@@ -352,10 +354,20 @@ const READ: ToolDef[] = [
   {
     name: "equity_grants",
     description:
-      "RSU and ESPP grants with each vest (date, shares or value, whether vested), valued at the latest price the data has for the ticker. Unvested value is shown on its own and never counted in net worth.",
+      "RSU and ESPP grants with each vest (date, shares or value, whether vested), valued at the latest price the data has for the ticker. Unvested value is shown on its own and never counted in net worth. " +
+      "Grants read from the employer's stock award export carry award_type, awarded_shares and vest_events: each vest that happened with its price, the income it added to wages, taxes withheld and the shares kept. " +
+      "routine follows each lot of vested or ESPP shares through the stock plan account: stage waiting (vested, not arrived yet), to_sell, to_move (sold and reinvested, not moved yet) or done, with what it was sold for, what was bought and where it went. usual_fund and usual_destination are what the user has done before; steps says it in words. Not advice.",
     inputSchema: object({}),
     readOnly: true,
-    run: async (ctx) => equityView(ctx.read, today(ctx)),
+    run: async (ctx) => ({ ...(await equityView(ctx.read, today(ctx))), routine: await stockRoutine(ctx.read, today(ctx)) }),
+  },
+  {
+    name: "manual_tasks",
+    description:
+      "Things only the user can fetch, and whether each is due: the employer's stock award export (after award season or a new award), the next pay stub, a Social Security Statement each year (and the spouse's), the 401(k) balance by source each quarter, manual account values each quarter. Each has why, how (where to get it and what to do with it), status due or ok, due_since, next_due and last_done. Files saved to Downloads are picked up within the hour.",
+    inputSchema: object({}),
+    readOnly: true,
+    run: async (ctx) => ({ today: today(ctx), tasks: await manualTasks(ctx.read, today(ctx)) }),
   },
   {
     name: "review_queue",
@@ -859,7 +871,7 @@ const WRITE: ToolDef[] = [
   {
     name: "import_documents",
     description:
-      "Keep and read documents (PDFs, and zips of PDFs) in the private store, filed by kind and year. Pay stubs become paychecks, a Social Security Statement fills the earnings record, benefit plan documents fill benefits; the rest is kept as text to search. " +
+      "Keep and read documents (PDFs, zips of PDFs, and a stock award export .xlsx) in the private store, filed by kind and year. Pay stubs become paychecks, a Social Security Statement fills the earnings record, benefit plan documents fill benefits, a stock award export fills equity grants and their vests; the rest is kept as text to search. " +
       "For a folder of mixed downloads, call with preview: true first: nothing is kept, and each file comes back as duplicate (already kept, same bytes), would_import (with kind, title and recognized; similar_to names a kept document it looks like another copy of), or skipped (not recognized as financial, with text_preview so you can judge it). " +
       "Then call without preview. Files found in a folder are kept only when recognized; files named in paths are kept even if not. To keep a skipped file that matters (insurance, a loan, a receipt worth keeping for a return, warranty or FSA claim, a medical bill), pass it in files with the kind and a short title like 'Geico auto policy 2026'. Leave out what isn't about money, insurance, taxes, work or benefits. keep_all keeps every file in the folders. " +
       "With no paths or files, processes the inbox and scans the watched folders (Downloads by default), as the hourly sync does.",

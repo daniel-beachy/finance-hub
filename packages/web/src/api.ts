@@ -30,10 +30,13 @@ import type {
   ContributionLine,
   EquityView,
   GrantView,
+  ManualTask,
   NetWorthAccount,
   NetWorthBreakdown,
   Position,
   Snapshot,
+  StockLot,
+  StockRoutine,
 } from "@finance-hub/core";
 
 export type {
@@ -68,10 +71,13 @@ export type {
   ContributionLine,
   EquityView,
   GrantView,
+  ManualTask,
   NetWorthAccount,
   NetWorthBreakdown,
   Position,
   Snapshot,
+  StockLot,
+  StockRoutine,
 };
 
 export interface RecurringData {
@@ -131,6 +137,12 @@ export interface InvestmentsData {
   contributions: ContributionLine[];
   hsa_coverage: "self" | "family";
   equity: EquityView;
+  routine: StockRoutine;
+}
+
+export interface TasksData {
+  today: string;
+  tasks: ManualTask[];
 }
 
 export class ApiError extends Error {

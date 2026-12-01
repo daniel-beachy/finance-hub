@@ -256,6 +256,8 @@ const ALERT_LABEL: Record<AlertView["kind"], string> = {
   connection: "Connection",
   import: "File import",
   benefit: "Benefits",
+  equity: "Stock",
+  task: "To do",
 };
 
 /** Open alerts. Each links to what it's about and can be dismissed for good. */

@@ -59,6 +59,8 @@ import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runPr
 import { listDocuments } from "../documents/importer.ts";
 import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
 import { getSetting } from "../db/seed.ts";
+import { stockRoutine } from "../equity.ts";
+import { manualTasks } from "../tasks.ts";
 import { allocation, type AssetClass, contributions, equityView, listSnapshots, netWorthBreakdown } from "../wealth.ts";
 import { PlaidError } from "../plaid/client.ts";
 import {
@@ -362,8 +364,11 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
       contributions: await contributions(deps.db, year),
       hsa_coverage: await getSetting<string>(deps.db, "hsa_coverage", "family"),
       equity: await equityView(deps.db, today()),
+      routine: await stockRoutine(deps.db, today()),
     });
   });
+
+  app.get("/api/tasks", async (c) => c.json({ today: today(), tasks: await manualTasks(deps.db, today()) }));
 
   app.post("/api/investments/hsa-coverage", async (c) => {
     const body = await readJson(c.req.raw);

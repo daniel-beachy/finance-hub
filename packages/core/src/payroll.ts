@@ -3,7 +3,7 @@ import type { PayLineKind } from "./documents/types.ts";
 import type { Balances } from "./projections/retirement.ts";
 import type { EarnerInput, Split } from "./tax/federal.ts";
 import { addDays } from "./util/money.ts";
-import { equityView } from "./wealth.ts";
+import { type EquityView, equityView } from "./wealth.ts";
 
 /**
  * Pay stubs turned into what the Plan needs: this year's pay, withholding and
@@ -176,9 +176,7 @@ export async function payrollYears(db: SqlDriver, today: string): Promise<Payrol
     delete perPeriod.espp_income;
     const fullYear: Amounts = { ...ytd };
     for (const [k, v] of Object.entries(perPeriod)) fullYear[k as PayLineKind] = (fullYear[k as PayLineKind] ?? 0) + v * remaining.length;
-    const rsuRest = equity.upcoming
-      .filter((v) => v.date > latest.pay_date && v.date.startsWith(String(year)) && (grantOwner.get(v.grant_id) ?? person) === person)
-      .reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
+    const rsuRest = rsuNotOnStubs(equity, grantOwner, person, year, latest.pay_date, get(ytd, "stock"));
     out.push({
       person,
       person_name: own.find((s) => s.person_name)?.person_name ?? null,
@@ -201,6 +199,28 @@ export async function payrollYears(db: SqlDriver, today: string): Promise<Payrol
 }
 
 const get = (a: Amounts, ...kinds: PayLineKind[]) => kinds.reduce((n, k) => n + (a[k] ?? 0), 0);
+
+/**
+ * Stock income this year that no stub shows yet. A vest reaches the stub of
+ * the next payday after it, so a vest on or after the latest stub's pay date
+ * is still to come on a stub. Vests the export recorded count at their real
+ * income; scheduled ones at the latest price. When the export has this
+ * year's vests, they're checked against the stubs' total instead, so a vest
+ * isn't counted twice whichever stub it landed on.
+ */
+function rsuNotOnStubs(equity: EquityView, grantOwner: Map<string, string>, person: string, year: number, latestPay: string, stubStockYtd: number): number {
+  const inYear = (d: string) => d.startsWith(String(year));
+  const own = equity.grants.filter((g) => (grantOwner.get(g.id) ?? person) === person);
+  const events = own.flatMap((g) => g.vest_events.filter((e) => inYear(e.date)));
+  const lastEvent = events.map((e) => e.date).sort().at(-1) ?? null;
+  const near = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 5 * 86_400_000;
+  // Scheduled vests the export hasn't recorded (yet), at the latest price.
+  const unrecorded = own.flatMap((g) => g.vests.filter((v) => inYear(v.date) && !g.vest_events.some((e) => near(e.date, v.date))));
+  const worth = (vs: typeof unrecorded) => vs.reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
+  if (!events.length) return worth(unrecorded.filter((v) => v.date >= latestPay));
+  const yearTotal = events.reduce((n, e) => n + e.income_cents, 0) + worth(unrecorded.filter((v) => v.date > lastEvent!));
+  return Math.max(0, yearTotal - stubStockYtd);
+}
 
 function split(p: PayrollYear, ...kinds: PayLineKind[]): Split {
   return { toDateCents: get(p.ytd, ...kinds), restOfYearCents: get(p.per_period, ...kinds) * p.remaining_pay_dates.length };

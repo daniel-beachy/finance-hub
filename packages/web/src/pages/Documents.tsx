@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api } from "../api.ts";
+import { api, type ManualTask, type TasksData } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { money, shortDate } from "../lib/format.ts";
 import { useGet } from "../lib/hooks.ts";
@@ -111,6 +111,7 @@ const KINDS: Record<string, string> = {
   "5498": "5498s",
   "1095": "1095s",
   "3922": "ESPP (3922)",
+  stock_awards: "Stock awards",
   tax_form: "Other tax forms",
   tax_return: "Tax returns",
   brokerage_statement: "Investment statements",
@@ -137,6 +138,7 @@ export function Documents() {
   const pay = useGet<{ today: string; year: number; this_year: PayrollYear[]; paychecks: Paycheck[] }>("/api/paychecks");
   const ss = useGet<SocialSecurity>("/api/social-security");
   const benefits = useGet<{ today: string; benefits: Benefit[] }>("/api/benefits");
+  const tasks = useGet<TasksData>("/api/tasks");
   if (docs.error) return <ErrorNote error={docs.error} />;
   if (!docs.data || !pay.data) return null;
   const all = docs.data.documents;
@@ -146,7 +148,7 @@ export function Documents() {
     <>
       <PageHeader
         title="Documents"
-        sub={`${all.length} kept${latest ? ` · pay stubs through ${shortDate(latest, pay.data.today)}` : ""} · new PDFs in Downloads are picked up every hour`}
+        sub={`${all.length} kept${latest ? ` · pay stubs through ${shortDate(latest, pay.data.today)}` : ""} · new files in Downloads are picked up every hour`}
       />
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <div className="grid content-start gap-4">
@@ -156,12 +158,48 @@ export function Documents() {
           <Paychecks rows={pay.data.paychecks} today={pay.data.today} year={pay.data.year} />
         </div>
         <div className="grid content-start gap-4">
+          {tasks.data && tasks.data.tasks.length > 0 && <TasksCard tasks={tasks.data.tasks} today={tasks.data.today} />}
           {benefits.data && (benefits.data.benefits.length > 0 || docs.data.available) && <BenefitsCard rows={benefits.data.benefits} today={benefits.data.today} />}
           {ss.data && <SocialSecurityCard s={ss.data} />}
           <DocumentList docs={all} available={docs.data.available} />
         </div>
       </div>
     </>
+  );
+}
+
+/** What only a person can fetch, due first. Files saved to Downloads are picked up on their own. */
+function TasksCard({ tasks, today }: { tasks: ManualTask[]; today: string }) {
+  const due = tasks.filter((t) => t.status === "due").length;
+  return (
+    <Card title="To fetch" action={<span className="text-xs text-muted">{due ? `${due} due` : "all current"}</span>}>
+      <ul className="pb-1">
+        {tasks.map((t) => (
+          <Task key={t.id} t={t} today={today} />
+        ))}
+      </ul>
+    </Card>
+  );
+}
+
+function Task({ t, today }: { t: ManualTask; today: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <li className="border-b border-line-soft last:border-0">
+      <button type="button" className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-1.5 text-left hover:bg-raised" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <span className={`min-w-0 flex-1 truncate text-[13px] ${t.status === "due" ? "" : "text-muted"}`}>{t.title}</span>
+        <span className={`shrink-0 text-xs ${t.status === "due" ? "text-alert" : "text-muted"}`}>
+          {t.status === "due" ? `due${t.due_since ? ` since ${shortDate(t.due_since, today)}` : ""}` : t.next_due ? `next ${shortDate(t.next_due, today)}` : t.cadence}
+        </span>
+      </button>
+      {open && (
+        <div className="bg-raised px-4 pt-1.5 pb-2.5 text-xs text-muted">
+          <p>{t.why}</p>
+          <p className="mt-1">{t.how}</p>
+          {t.last_done && <p className="mt-1">Last done {shortDate(t.last_done, today)}. {t.cadence}.</p>}
+        </div>
+      )}
+    </li>
   );
 }
 

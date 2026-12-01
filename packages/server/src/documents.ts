@@ -13,6 +13,9 @@ import {
   type ImportDocumentOptions,
   importDocument,
   isPdf,
+  isXlsx,
+  readXlsx,
+  sheetsToPages,
 } from "@finance-hub/core";
 
 const run = promisify(execFile);
@@ -35,7 +38,8 @@ function findTool(name: string): string | null {
  */
 export function createDocumentStore(dir: string): DocumentStore {
   return {
-    async pages(bytes) {
+    async pages(bytes, filename) {
+      if (isXlsx(bytes, filename)) return xlsxPages(bytes);
       if (!isPdf(bytes)) return [];
       const pdftotext = findTool("pdftotext");
       if (!pdftotext) throw new Error("pdftotext isn't installed (brew install poppler)");
@@ -68,6 +72,26 @@ export function createDocumentStore(dir: string): DocumentStore {
       return new Uint8Array(await readFile(target));
     },
   };
+}
+
+/** An Excel workbook's sheets as text pages, read with the system's unzip. */
+async function xlsxPages(bytes: Uint8Array): Promise<string[]> {
+  const tmp = await mkdtemp(join(tmpdir(), "fh-xlsx-"));
+  try {
+    const file = join(tmp, "in.xlsx");
+    await writeFile(file, bytes, { mode: 0o600 });
+    const read = async (path: string) => {
+      try {
+        const { stdout } = await run("/usr/bin/unzip", ["-p", file, path], { maxBuffer: 64 * 1024 * 1024, encoding: "utf8" });
+        return stdout || null;
+      } catch {
+        return null;
+      }
+    };
+    return sheetsToPages(await readXlsx(read));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 }
 
 /** Folders the hub watches for documents. Dan can change them in the `document_sources` setting. */
@@ -117,7 +141,7 @@ async function walk(root: string, depth: number, out: Candidate[]): Promise<void
     const path = join(root, e.name);
     if (e.isDirectory()) {
       if (depth > 0 && !SKIP_DIRS.has(e.name) && !e.name.endsWith(".app")) await walk(path, depth - 1, out);
-    } else if (e.isFile() && /\.(pdf|zip)$/i.test(e.name)) {
+    } else if (e.isFile() && /\.(pdf|zip|xlsx)$/i.test(e.name)) {
       const s = await stat(path).catch(() => null);
       if (s) out.push({ path, size: s.size, mtimeMs: s.mtimeMs });
     }
@@ -231,7 +255,7 @@ export async function scanDocumentSources(deps: CoreDeps, seenFile: string): Pro
 export function describeDocumentOutcome(o: DocumentOutcome): string | null {
   switch (o.status) {
     case "imported":
-      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""} → documents/${o.stored_path}${o.similar_to ? `  (looks like another copy of "${o.similar_to.title}")` : ""}`;
+      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""}${o.stock_awards ? ` (${o.stock_awards.awards_added} new awards, ${o.stock_awards.vests_added} new vests)` : ""} → documents/${o.stored_path}${o.similar_to ? `  (looks like another copy of "${o.similar_to.title}")` : ""}`;
     case "would_import":
       return `${o.file}: would keep as ${o.kind}, "${o.title}"${o.recognized ? "" : " (not recognized; kept only because it was named)"}${o.similar_to ? `, looks like another copy of "${o.similar_to.title}"` : ""}`;
     case "duplicate":

@@ -9,10 +9,13 @@ import { benefitsParser } from "./benefits.ts";
 import { classifyDocument } from "./classify.ts";
 import { paystubParser } from "./paystub.ts";
 import { ssStatementParser } from "./ssa.ts";
+import { stockAwardsParser } from "./stockAwards.ts";
+import { saveStockAwards } from "../equity.ts";
+import { isXlsx } from "../util/xlsx.ts";
 import { type DocumentKind, DocumentParseError, type DocumentParser, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
 
 /** In detection order. Anything no parser reads may still be recognized by `classifyDocument`. */
-export const DOCUMENT_PARSERS: DocumentParser[] = [paystubParser, ssStatementParser, benefitsParser];
+export const DOCUMENT_PARSERS: DocumentParser[] = [stockAwardsParser, paystubParser, ssStatementParser, benefitsParser];
 
 export interface DocumentFile {
   name: string;
@@ -36,6 +39,8 @@ export type DocumentOutcome =
       title: string;
       paychecks_added: number;
       paychecks_in_file: number;
+      /** Awards and vests that were new, for a stock award export. */
+      stock_awards?: { awards_added: number; vests_added: number };
       stored_path: string;
       similar_to?: SimilarDocument;
     }
@@ -91,6 +96,7 @@ const FOLDERS: Record<DocumentKind, string> = {
   insurance: "insurance",
   loan: "loans",
   receipt: "receipts",
+  stock_awards: "equity",
   other: "other",
 };
 
@@ -220,17 +226,24 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     };
   }
 
-  const person = parsed.person_name || parsed.kind === "paystub" || parsed.kind === "ss_statement" ? await resolvePerson(deps, parsed.person_name) : null;
-  const ext = file.name.match(/\.[A-Za-z0-9]{1,5}$/)?.[0]?.toLowerCase() ?? (isPdf(file.bytes) ? ".pdf" : "");
+  const person = parsed.person_name || parsed.kind === "paystub" || parsed.kind === "ss_statement" || parsed.kind === "stock_awards" ? await resolvePerson(deps, parsed.person_name) : null;
+  const ext = file.name.match(/\.[A-Za-z0-9]{1,5}$/)?.[0]?.toLowerCase() ?? (isPdf(file.bytes) ? ".pdf" : isXlsx(file.bytes, "x.xlsx") ? ".xlsx" : "");
   const label = parsed.doc_date ? `${parsed.doc_date} ${parsed.title.replace(` ${parsed.doc_date}`, "")}` : parsed.title;
   const rel = `${FOLDERS[parsed.kind]}/${parsed.year ?? "undated"}/${safePart(label)} ${sha.slice(0, 6)}${ext}`;
   const stored = await store.save(rel, file.bytes);
   const now = deps.now().toISOString();
   const id = deps.newId();
   const status = read.error ? "error" : read.parsed && parsed.parser !== "classify" && parsed.parser !== "none" ? "parsed" : "stored";
-  const data = parsed.ss_statement ? { ss_statement: parsed.ss_statement } : parsed.paychecks ? { paychecks: parsed.paychecks.length } : (parsed.data ?? null);
+  const data = parsed.ss_statement
+    ? { ss_statement: parsed.ss_statement }
+    : parsed.paychecks
+      ? { paychecks: parsed.paychecks.length }
+      : parsed.stock_awards
+        ? { awards: parsed.stock_awards.awards.length, vests: parsed.stock_awards.vests.length, as_of: parsed.stock_awards.as_of }
+        : (parsed.data ?? null);
 
   let added = 0;
+  let equity: { awards_added: number; vests_added: number } | null = null;
   await db.transaction(async () => {
     await db.run(
       `INSERT INTO documents (id, sha256, kind, parser, person, issuer, doc_date, year, title, original_name, source, stored_path,
@@ -244,7 +257,10 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     );
     if (parsed.paychecks && !read.error) added = await savePaychecks(deps, id, person ?? DEFAULT_OWNER_ID, parsed.paychecks);
     if (parsed.ss_statement && !read.error) await saveSsStatement(deps, id, person ?? DEFAULT_OWNER_ID, parsed.ss_statement);
+    if (parsed.stock_awards && !read.error) equity = await saveStockAwards(deps, id, person ?? DEFAULT_OWNER_ID, parsed.stock_awards);
   });
+  // New vests and awards change the routine reminders and the stock export task.
+  if (equity) await refreshAlerts(deps);
   if (added) await linkPaycheckDeposits(deps);
   // A plan document changes what benefits there are, and so the alerts about them.
   if (status === "parsed" && parsed.parser === "benefits") {
@@ -260,6 +276,7 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     title: parsed.title,
     paychecks_added: added,
     paychecks_in_file: parsed.paychecks?.length ?? 0,
+    ...(equity ? { stock_awards: equity } : {}),
     stored_path: stored,
     ...(similar ? { similar_to: similar } : {}),
   };

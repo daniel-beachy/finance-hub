@@ -354,7 +354,7 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
       for (const c of await expiringConsents(ctx)) {
         await notify(`${c.institution_name}'s Plaid access expires ${c.consent_expires_at.slice(0, 10)}. Reconnect it in Finance Hub before then.`);
       }
-      await notifyBenefits(ctx);
+      await notifyAlerts(ctx);
     }
     return failed || imported.some(importFailed) || backup?.icloudError ? 1 : 0;
   } catch (err) {
@@ -622,14 +622,17 @@ async function importCommand(paths: string[], opts: { preview: boolean; all: boo
 }
 
 /**
- * A notification for each new benefit alert (an allowance or FSA about to
- * reset unused): once at about three months out and once in the last three
- * weeks, since each stage is its own alert.
+ * A notification for each new alert that asks something of a person: a benefit
+ * about to reset unused (once about three months out, once in the last three
+ * weeks, since each stage is its own alert), vested shares waiting for the
+ * usual sell and move (once per vest), and a manual task coming due (a stock
+ * award export or pay stub to download).
  */
-async function notifyBenefits(ctx: AppContext): Promise<void> {
+const NOTIFY_KINDS = new Set(["benefit", "equity", "task"]);
+async function notifyAlerts(ctx: AppContext): Promise<void> {
   await refreshAlerts(ctx.deps);
   const sent = await getSetting<string[]>(ctx.deps.db, "benefit_alerts_notified", []);
-  const fresh = (await listAlerts(ctx.deps.db)).filter((a) => a.kind === "benefit" && !sent.includes(a.id));
+  const fresh = (await listAlerts(ctx.deps.db)).filter((a) => NOTIFY_KINDS.has(a.kind) && !sent.includes(a.id));
   for (const a of fresh) await notify(a.message);
   if (fresh.length) await setSetting(ctx.deps.db, "benefit_alerts_notified", [...sent, ...fresh.map((a) => a.id)].slice(-100));
 }

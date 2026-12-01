@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ContributionLine, EquityView, GrantView, InvestmentsData, Position } from "../api.ts";
+import type { ContributionLine, EquityView, GrantView, InvestmentsData, Position, StockLot, StockRoutine } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { ASSET_CLASS_OPTIONS, Meter, parseDollars, ShareBars } from "../components/wealth.tsx";
 import { money, shortDate } from "../lib/format.ts";
@@ -36,7 +36,7 @@ export function Investments() {
         <Positions data={data} />
         <div className="grid content-start gap-4">
           <Contributions lines={data.contributions} year={year} thisYear={thisYear} setYear={setYear} coverage={data.hsa_coverage} />
-          <Equity equity={data.equity} today={today} />
+          <Equity equity={data.equity} routine={data.routine} today={today} />
         </div>
       </div>
 
@@ -216,7 +216,7 @@ function Contributions({
   );
 }
 
-function Equity({ equity, today }: { equity: EquityView; today: string }) {
+function Equity({ equity, routine, today }: { equity: EquityView; routine: StockRoutine; today: string }) {
   const [adding, setAdding] = useState(false);
   const edit = useEdit();
   return (
@@ -241,6 +241,7 @@ function Equity({ equity, today }: { equity: EquityView; today: string }) {
           </ul>
         </div>
       )}
+      {routine.lots.length > 0 && <Routine routine={routine} today={today} />}
       {equity.grants.length > 0 && (
         <ul className="pt-2 pb-1">
           {equity.grants.map((g) => (
@@ -279,10 +280,12 @@ function Grant({ grant: g, today, onDelete }: { grant: GrantView; today: string;
       {open && (
         <div className="bg-raised px-4 pt-1.5 pb-2.5 text-xs">
           <p className="text-muted">
+            {g.awarded_shares !== null && `${g.awarded_shares} shares awarded${g.award_type ? ` (${g.award_type})` : ""}. `}
             {g.unvested_shares > 0 && `${g.unvested_shares} shares unvested, ${g.vested_shares} vested. `}
             {g.price ? `Priced at ${money(g.price.price_cents)} (${g.price.source === "entered" ? "entered" : `from ${g.price.source}`}, ${shortDate(g.price.as_of, today)}).` : "No price on file for this ticker."}
             {g.note && ` ${g.note}`}
           </p>
+          {g.vest_events.length > 0 && <VestHistory grant={g} today={today} />}
           <ul className="mt-1 grid grid-cols-2 gap-x-6 sm:grid-cols-3">
             {g.vests.map((v) => (
               <li key={v.date} className={`flex justify-between gap-2 py-0.5 ${v.vested ? "text-faint" : ""}`}>
@@ -297,6 +300,83 @@ function Grant({ grant: g, today, onDelete }: { grant: GrantView; today: string;
         </div>
       )}
     </li>
+  );
+}
+
+const STAGE: Record<StockLot["stage"], { label: string; tone: string }> = {
+  waiting: { label: "On its way", tone: "text-muted" },
+  to_sell: { label: "To sell", tone: "text-alert" },
+  to_move: { label: "To move", tone: "text-alert" },
+  done: { label: "Done", tone: "text-faint" },
+};
+
+/** Each lot of vested or ESPP shares, and how far along the usual sell, reinvest and move it is. */
+function Routine({ routine, today }: { routine: StockRoutine; today: string }) {
+  const lots = routine.lots.filter((l) => l.stage !== "done" || l.date >= shiftDays(today, -200)).slice(0, 8);
+  return (
+    <div className="px-4 pt-2">
+      <div className="eyebrow">Vested shares</div>
+      {routine.open.length > 0 && <p className="mt-1 text-xs text-muted">Your usual routine: {routine.steps}</p>}
+      <ul className="mt-1">
+        {lots.map((l) => (
+          <li key={`${l.source}-${l.date}-${l.account_id}`} className="flex items-baseline justify-between gap-3 py-0.5 text-[13px]">
+            <span className="num w-20 shrink-0 text-xs text-muted">{shortDate(l.date, today)}</span>
+            <span className="min-w-0 flex-1 truncate">
+              {l.shares} {routine.ticker}
+              <span className="ml-2 text-xs text-muted">{lotDetail(l, today)}</span>
+            </span>
+            <span className={`shrink-0 text-xs ${STAGE[l.stage].tone}`}>{STAGE[l.stage].label}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function lotDetail(l: StockLot, today: string): string {
+  const parts = [l.labels.join(", ") || (l.source === "espp" ? "ESPP" : "Vest")];
+  if (l.stage === "waiting") parts.push(`about ${money(l.value_cents ?? 0, { whole: true })}, should land in ${l.account_name ?? "the stock plan account"}`);
+  else if (l.sold_on) {
+    parts.push(`sold ${shortDate(l.sold_on, today)}${l.sold_cents ? ` for ${money(l.sold_cents, { whole: true })}` : ""}`);
+    if (l.reinvested_in) parts.push(`bought ${l.reinvested_in}`);
+    if (l.moved_to) parts.push(`moved to ${l.moved_to} ${l.moved_on ? shortDate(l.moved_on, today) : ""}`.trim());
+  } else if (l.value_cents !== null) parts.push(`about ${money(l.value_cents, { whole: true })} in ${l.account_name ?? "the stock plan account"}`);
+  return parts.join(" · ");
+}
+
+function shiftDays(d: string, n: number): string {
+  const t = new Date(`${d}T12:00:00Z`);
+  t.setUTCDate(t.getUTCDate() + n);
+  return t.toISOString().slice(0, 10);
+}
+
+/** Each vest that happened, from the employer's export: price, income added to wages, taxes withheld, shares kept. */
+function VestHistory({ grant: g, today }: { grant: GrantView; today: string }) {
+  return (
+    <table className="mt-1.5 w-full text-xs">
+      <thead className="text-muted">
+        <tr>
+          <th className="py-0.5 text-left font-normal">Vested</th>
+          <th className="text-right font-normal">Shares</th>
+          <th className="text-right font-normal">Price</th>
+          <th className="text-right font-normal">Income</th>
+          <th className="text-right font-normal">Withheld</th>
+          <th className="text-right font-normal">Kept</th>
+        </tr>
+      </thead>
+      <tbody className="num">
+        {g.vest_events.map((v) => (
+          <tr key={v.date}>
+            <td className="py-0.5">{shortDate(v.date, today)}</td>
+            <td className="text-right">{v.shares}</td>
+            <td className="text-right">{money(Math.round(v.fmv_cents))}</td>
+            <td className="text-right">{money(v.income_cents, { whole: true })}</td>
+            <td className="text-right">{money(v.total_tax_cents, { whole: true })}</td>
+            <td className="text-right">{v.net_shares} sh</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

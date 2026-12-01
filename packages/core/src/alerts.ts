@@ -4,6 +4,8 @@ import type { CoreDeps } from "./deps.ts";
 import { localDate } from "./deps.ts";
 import { addDays } from "./util/money.ts";
 import { benefitAlerts } from "./benefits.ts";
+import { equityAlerts } from "./equity.ts";
+import { taskAlerts } from "./tasks.ts";
 import { CADENCE_DAYS, type Cadence, graceDays } from "./recurring.ts";
 import { REVIEW_DEFAULTS } from "./review.ts";
 import { LABEL_SQL } from "./queries.ts";
@@ -30,7 +32,9 @@ export type AlertKind =
   | "missed_recurring"
   | "connection"
   | "import"
-  | "benefit";
+  | "benefit"
+  | "equity"
+  | "task";
 
 export const ALERT_DEFAULTS = {
   /** A first charge from a merchant at least this large is a large-charge alert. */
@@ -267,6 +271,16 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
   // Benefits that reset or run out soon with money or visits unused.
   for (const b of await benefitAlerts(db, today)) {
     out.push({ key: b.key, kind: "benefit", transaction_id: null, series_id: null, connection_id: null, message: b.message, data: b.data });
+  }
+
+  // Vested shares waiting for the usual sell-and-move routine.
+  for (const e of await equityAlerts(db, today)) {
+    out.push({ key: e.key, kind: "equity", transaction_id: null, series_id: null, connection_id: null, message: e.message, data: e.data });
+  }
+
+  // Files only a person can fetch (a pay stub, the stock award export) that are due.
+  for (const t of await taskAlerts(db, today)) {
+    out.push({ key: t.key, kind: "task", transaction_id: null, series_id: null, connection_id: null, message: t.message, data: t.data });
   }
   return out;
 }
