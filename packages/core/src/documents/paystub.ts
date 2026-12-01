@@ -1,4 +1,4 @@
-import { DocumentParseError, type DocumentParser, type PaycheckLine, type ParsedPaycheck, type PayLineKind } from "./types.ts";
+import { DocumentParseError, type DocumentParser, type ParsedPaycheck, type PaycheckLine, type PayLineKind } from "./types.ts";
 
 /**
  * ADP "Earnings Statement" pay stubs, as `pdftotext -layout` prints them: a

@@ -53,3 +53,5 @@ export * from "./plan.ts";
 export * from "./payroll.ts";
 export * from "./projections/socialSecurity.ts";
 export * from "./tax/whatif.ts";
+export * from "./benefits.ts";
+export * from "./documents/benefits.ts";

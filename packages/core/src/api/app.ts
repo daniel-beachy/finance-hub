@@ -53,6 +53,7 @@ import {
   deleteScenario,
   saveScenario,
   setPlanProfile,
+  recordBenefitUse,
 } from "../mutations.ts";
 import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection, socialSecurityView } from "../plan.ts";
 import { listDocuments } from "../documents/importer.ts";
@@ -71,7 +72,8 @@ import {
   type ReviewTab,
 } from "../queries.ts";
 import { syncAll, syncConnection } from "../sync/sync.ts";
-import { listAlerts } from "../alerts.ts";
+import { listAlerts, refreshAlerts } from "../alerts.ts";
+import { listBenefits } from "../benefits.ts";
 import { budgetStatus } from "../budgets.ts";
 import { weeklyDigest } from "../digest.ts";
 import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
@@ -435,6 +437,22 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
         "Cache-Control": "no-store",
       },
     });
+  });
+
+  app.get("/api/benefits", async (c) => c.json({ today: today(), benefits: await listBenefits(deps.db, today()) }));
+
+  app.post("/api/benefits/:id/uses", async (c) => {
+    const body = await readJson(c.req.raw);
+    const r = await recordBenefitUse(deps, {
+      benefit_id: c.req.param("id"),
+      used_on: typeof body.used_on === "string" ? body.used_on : today(),
+      amount_cents: typeof body.amount_cents === "number" ? body.amount_cents : null,
+      visits: typeof body.visits === "number" ? body.visits : null,
+      transaction_id: typeof body.transaction_id === "string" ? body.transaction_id : null,
+      note: typeof body.note === "string" ? body.note : null,
+    });
+    await refreshAlerts(deps);
+    return c.json(r);
   });
 
   app.get("/api/paychecks", async (c) => {

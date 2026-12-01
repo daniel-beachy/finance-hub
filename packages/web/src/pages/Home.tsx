@@ -255,20 +255,21 @@ const ALERT_LABEL: Record<AlertView["kind"], string> = {
   missed_recurring: "Missed charge",
   connection: "Connection",
   import: "File import",
+  benefit: "Benefits",
 };
 
 /** Open alerts. Each links to what it's about and can be dismissed for good. */
 function Alerts({ alerts, today }: { alerts: AlertView[]; today: string }) {
   const dismiss = useDismissAlerts();
   const link = (a: AlertView) =>
-    a.series_id ? "/recurring" : a.connection_id ? "/accounts" : a.date ? txLink({ from: a.date, to: a.date }) : "/transactions";
+    a.kind === "benefit" ? "/documents#benefits" : a.series_id ? "/recurring" : a.connection_id ? "/accounts" : a.date ? txLink({ from: a.date, to: a.date }) : "/transactions";
   return (
     <Card title="Worth a look" action={`${alerts.length} open`} className="mb-4">
       <ul className="pt-1 pb-1.5">
         {alerts.slice(0, 8).map((a) => (
           <li key={a.id} className="flex items-start gap-3 px-4 py-1.5">
             <Link to={link(a)} className="min-w-0 flex-1 text-[13px] hover:underline">
-              <span className={`mr-2 text-xs font-medium ${a.kind === "duplicate" || a.kind === "connection" ? "text-alert" : "text-muted"}`}>
+              <span className={`mr-2 text-xs font-medium ${a.kind === "duplicate" || a.kind === "connection" || a.data.stage === "final" ? "text-alert" : "text-muted"}`}>
                 {ALERT_LABEL[a.kind]}
               </span>
               {a.message}

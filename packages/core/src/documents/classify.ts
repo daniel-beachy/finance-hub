@@ -21,7 +21,11 @@ const RULES: { kind: DocumentKind; title: string; test: RegExp }[] = [
   { kind: "employment", title: "Offer letter", test: /offer letter|pleased to offer|offer of employment|we are excited to offer|Total Rewards Statement|compensation (?:summary|statement)/i },
   { kind: "employment", title: "Relocation", test: /relocation (?:benefit|repayment|policy|expense|package|agreement|services)|gross-?up/i },
   { kind: "housing", title: "Lease", test: /lease agreement|rental agreement|residential lease|sublease agreement|monthly rent/i },
+  { kind: "insurance", title: "Insurance policy", test: /Declarations Page|Policy Declarations|Certificate of (?:Insurance|Coverage)|Insurance ID Card|Evidence of Coverage|(?:Auto|Renters?|Homeowners?|Umbrella|Life|Disability) Insurance Policy|Policy Period[\s\S]{0,400}Premium/i },
+  { kind: "loan", title: "Loan document", test: /Promissory Note|Loan Agreement|Truth[- ]in[- ]Lending|Loan Estimate|Closing Disclosure|Retail Installment (?:Sale )?Contract|Loan Statement|Student Loan|Payoff (?:Statement|Quote)/i },
   { kind: "benefits", title: "Benefits document", test: /Summary Plan Description|Summary of Benefits|Benefits Confirmation|Open Enrollment|Explanation of Benefits|Total Rewards/i },
+  // Last, so anything more specific wins: a purchase worth keeping for a return, a warranty or an FSA claim.
+  { kind: "receipt", title: "Receipt", test: /^[\s\S]{0,1500}?\b(?:Receipt|Invoice|Order Confirmation|Order Summary|Order Details)\b[\s\S]{0,4000}?\b(?:Grand Total|Order Total|Amount Paid|Total Paid|Total Charged|Total)\b/i },
 ];
 
 const TAX_YEAR = /(?:Tax Year|for (?:the )?(?:calendar )?year|Form \w+-?\w*\s+)(20\d\d)\b|\b(20\d\d)\s+(?:Form|W-2|1099)/i;
@@ -29,8 +33,21 @@ const TAX_YEAR = /(?:Tax Year|for (?:the )?(?:calendar )?year|Form \w+-?\w*\s+)(
 /** Known issuers whose name in the text is worth showing. */
 const ISSUERS = /(Fidelity|Charles Schwab|Vanguard|Capital One|Chase|Citi(?:bank)?|T\. Rowe Price|ADP|Internal Revenue Service|Department of the Treasury|Wells Fargo|Bank of America|E\*TRADE|Morgan Stanley|Merrill|Robinhood|Ally Bank|Discover)/;
 
+/**
+ * A benefits booklet or guide names itself in its first lines. Checked before
+ * the rules, because a booklet also mentions offers, health coverage and tax
+ * forms further in.
+ */
+const BENEFITS_TITLE = /^[\s\S]{0,800}?\b(?:Benefits?\s+(?:Summary|Booklet|Guide|Overview)|Summary\s+of\s+Benefits(?:\s+and\s+Coverage)?|Summary\s+Plan\s+Description)\b/i;
+
 export function classifyDocument(text: string, filename: string): ParsedDocument | null {
   const head = text.slice(0, 20_000);
+  if (BENEFITS_TITLE.test(head)) {
+    const y = head.match(/Effective (?:January 1, |01\/01\/)?(20\d\d)|\b(20\d\d) (?:Benefits|Summary)/i) ?? filename.match(/(20\d\d)/);
+    const year = y ? Number(y[1] ?? y[2]) : null;
+    const issuer = head.match(ISSUERS)?.[1] ?? null;
+    return { parser: "classify", kind: "benefits", title: `${issuer ? `${issuer} ` : ""}Benefits summary${year ? ` ${year}` : ""}`, issuer, person_name: null, doc_date: null, year };
+  }
   const rule = RULES.find((r) => r.test.test(head));
   if (!rule) return null;
   const y = head.match(TAX_YEAR) ?? filename.match(/(20\d\d)/);

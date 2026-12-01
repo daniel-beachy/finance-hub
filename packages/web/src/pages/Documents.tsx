@@ -1,7 +1,10 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { api } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { money, shortDate } from "../lib/format.ts";
 import { useGet } from "../lib/hooks.ts";
+import { offerUndo } from "../lib/undo.ts";
 
 type Amounts = Record<string, number | undefined>;
 
@@ -56,6 +59,32 @@ interface DocumentView {
   paychecks: number;
 }
 
+interface Benefit {
+  id: string;
+  person: string;
+  person_name: string;
+  plan: string;
+  name: string;
+  kind: "allowance" | "visits" | "lifetime" | "account";
+  amount_cents: number | null;
+  out_of_network_cents: number | null;
+  visits: number | null;
+  carryover_cents: number | null;
+  status: "active" | "upcoming" | "ended";
+  period_start: string;
+  period_end: string | null;
+  days_left: number | null;
+  claims_by: string | null;
+  left_cents: number | null;
+  left_visits: number | null;
+  at_risk_cents: number;
+  at_risk_visits: number;
+  uses: { id: string; used_on: string; amount_cents: number | null; visits: number | null; note: string | null }[];
+  possible_uses: { transaction_id: string; date: string; amount_cents: number; description: string }[];
+  document_title: string | null;
+  note: string | null;
+}
+
 interface SocialSecurity {
   used_in_plan: { entered?: { annual_benefit_cents: number; start_age: number }; estimated?: { annualBenefitCents: number; startAge: number }; source?: string } | null;
   by_claim_age: { claim_age: number; household_annual_cents: number; yours_monthly_cents: number }[];
@@ -89,6 +118,9 @@ const KINDS: Record<string, string> = {
   benefits: "Benefits",
   employment: "Employment",
   housing: "Housing",
+  insurance: "Insurance",
+  loan: "Loans",
+  receipt: "Receipts",
   other: "Other",
 };
 
@@ -104,6 +136,7 @@ export function Documents() {
   const docs = useGet<{ available: boolean; documents: DocumentView[] }>("/api/documents");
   const pay = useGet<{ today: string; year: number; this_year: PayrollYear[]; paychecks: Paycheck[] }>("/api/paychecks");
   const ss = useGet<SocialSecurity>("/api/social-security");
+  const benefits = useGet<{ today: string; benefits: Benefit[] }>("/api/benefits");
   if (docs.error) return <ErrorNote error={docs.error} />;
   if (!docs.data || !pay.data) return null;
   const all = docs.data.documents;
@@ -123,6 +156,7 @@ export function Documents() {
           <Paychecks rows={pay.data.paychecks} today={pay.data.today} year={pay.data.year} />
         </div>
         <div className="grid content-start gap-4">
+          {benefits.data && (benefits.data.benefits.length > 0 || docs.data.available) && <BenefitsCard rows={benefits.data.benefits} today={benefits.data.today} />}
           {ss.data && <SocialSecurityCard s={ss.data} />}
           <DocumentList docs={all} available={docs.data.available} />
         </div>
@@ -228,6 +262,139 @@ function StubLines({ id, documentId }: { id: string; documentId: string | null }
           Open the stub
         </a>
       )}
+    </div>
+  );
+}
+
+/** What each person's plans give, what's left, and when it resets. Rows with something about to be lost come first. */
+function BenefitsCard({ rows, today }: { rows: Benefit[]; today: string }) {
+  const [open, setOpen] = useState<string | null>(null);
+  const people = [...new Set(rows.map((b) => b.person))];
+  const soon = (b: Benefit) => b.status === "active" && b.days_left !== null && b.days_left <= 92 && (b.at_risk_cents > 0 || b.at_risk_visits > 0);
+  return (
+    <Card title="Benefits" className="scroll-mt-4" action={<span className="text-xs text-faint">from plan documents</span>}>
+      <div id="benefits" />
+      {rows.length === 0 ? (
+        <Empty>Save your employer's Summary Plan Description and benefits enrollment summary as PDFs in Downloads. The hub reads the vision, dental and FSA terms from them and warns before an allowance resets unused.</Empty>
+      ) : (
+        <div className="pb-2">
+          {people.map((p) => (
+            <div key={p} className="px-4">
+              <div className="pt-2 pb-1 text-xs font-medium text-muted">{rows.find((b) => b.person === p)!.person_name}</div>
+              <ul>
+                {rows
+                  .filter((b) => b.person === p)
+                  .sort((a, b) => Number(soon(b)) - Number(soon(a)))
+                  .map((b) => (
+                    <li key={b.id}>
+                      <button type="button" className="flex w-full items-baseline gap-3 rounded-md py-1 text-left text-[13px] hover:bg-raised" onClick={() => setOpen(open === b.id ? null : b.id)}>
+                        <span className="min-w-0 flex-1 truncate">
+                          {b.name} <span className="text-xs text-faint">{b.plan}</span>
+                        </span>
+                        <span className="num text-right">{left(b)}</span>
+                        <span className={`w-28 text-right text-xs ${soon(b) ? (b.days_left! <= 21 ? "text-alert" : "text-ink") : "text-faint"}`}>{when(b, today)}</span>
+                      </button>
+                      {open === b.id && <BenefitDetail b={b} today={today} />}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          ))}
+        </div>
+      )}
+    </Card>
+  );
+}
+
+function left(b: Benefit): string {
+  if (b.kind === "visits") return `${b.left_visits ?? 0} of ${b.visits ?? 0} left`;
+  if (b.amount_cents === null) return "";
+  return b.left_cents === b.amount_cents ? `${money(b.amount_cents, { whole: true })} unused` : `${money(b.left_cents, { whole: true })} of ${money(b.amount_cents, { whole: true })} left`;
+}
+
+function when(b: Benefit, today: string): string {
+  if (b.status === "upcoming") return `starts ${shortDate(b.period_start, today)}`;
+  if (b.status === "ended") return "ended";
+  if (b.period_end === null) return "once, ever";
+  return `${b.kind === "account" ? "ends" : "resets"} ${shortDate(b.period_end, today)}${b.days_left !== null && b.days_left <= 92 ? ` · ${b.days_left}d` : ""}`;
+}
+
+function BenefitDetail({ b, today }: { b: Benefit; today: string }) {
+  const client = useQueryClient();
+  const money_ = b.kind !== "visits";
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(today);
+  const record = useMutation({
+    mutationFn: (input: { used_on: string; amount_cents?: number; visits?: number; transaction_id?: string; note?: string }) =>
+      api<{ batch_id: string }>(`/api/benefits/${b.id}/uses`, input),
+    onSuccess: (res) => {
+      offerUndo(`Recorded a ${b.name.toLowerCase()} use`, res.batch_id);
+      setAmount("");
+    },
+    onSettled: () => client.invalidateQueries(),
+  });
+  const cents = Math.round(Number(amount.replace(/[$,]/g, "")) * 100);
+  const valid = money_ ? amount !== "" && Number.isFinite(cents) && cents >= 0 : true;
+  return (
+    <div className="mb-2 rounded-md bg-raised px-3 py-2 text-xs">
+      {b.out_of_network_cents !== null && <p className="text-muted">Out of network: reimbursed up to {money(b.out_of_network_cents, { whole: true })}.</p>}
+      {b.carryover_cents !== null && <p className="text-muted">Up to {money(b.carryover_cents, { whole: true })} carries into next year; the rest is lost.</p>}
+      {b.claims_by && <p className="text-muted">Claims can be filed until {shortDate(b.claims_by, today)}.</p>}
+      {b.note && <p className="text-muted">{b.note}</p>}
+      {b.uses.length > 0 && (
+        <ul className="pt-1">
+          {b.uses.map((u) => (
+            <li key={u.id} className="flex gap-3">
+              <span className="num w-16 text-faint">{shortDate(u.used_on, today)}</span>
+              <span className="min-w-0 flex-1 truncate">{u.note ?? "Used"}</span>
+              <span className="num">{u.amount_cents !== null ? money(u.amount_cents) : `${u.visits} visit${u.visits === 1 ? "" : "s"}`}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {b.possible_uses.length > 0 && (
+        <div className="pt-2">
+          <div className="text-faint">Charges that might have used it</div>
+          {b.possible_uses.map((p) => (
+            <div key={p.transaction_id} className="flex items-center gap-3 py-0.5">
+              <span className="num w-16 text-faint">{shortDate(p.date, today)}</span>
+              <span className="min-w-0 flex-1 truncate">{p.description}</span>
+              <span className="num">{money(p.amount_cents)}</span>
+              <button
+                type="button"
+                className="cursor-pointer text-accent hover:underline disabled:opacity-50"
+                disabled={record.isPending}
+                onClick={() =>
+                  record.mutate(
+                    money_
+                      ? { used_on: p.date, amount_cents: Math.min(-p.amount_cents, b.left_cents ?? -p.amount_cents), transaction_id: p.transaction_id, note: p.description }
+                      : { used_on: p.date, visits: 1, transaction_id: p.transaction_id, note: p.description },
+                  )
+                }
+              >
+                Count it
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {b.status !== "ended" && (
+        <form
+          className="flex flex-wrap items-center gap-2 pt-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (valid) record.mutate(money_ ? { used_on: date, amount_cents: cents } : { used_on: date, visits: 1 });
+          }}
+        >
+          <input className="field w-32 text-xs" type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} aria-label="Date used" />
+          {money_ && <input className="field w-24 text-xs" inputMode="decimal" placeholder="$ covered" value={amount} onChange={(e) => setAmount(e.target.value)} aria-label="Amount covered" />}
+          <button type="submit" className="cursor-pointer text-accent hover:underline disabled:opacity-50" disabled={!valid || record.isPending}>
+            {money_ ? "Record a use" : "Record a visit"}
+          </button>
+          {record.error && <span className="text-alert">{(record.error as Error).message}</span>}
+        </form>
+      )}
+      {b.document_title && <p className="pt-1 text-faint">From {b.document_title}.</p>}
     </div>
   );
 }

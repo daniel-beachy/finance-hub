@@ -30,6 +30,7 @@ export function describeOutcome(o: ImportOutcome): string {
       const d = o.document;
       if (d.status === "imported") return `Kept as ${d.title}${d.paychecks_in_file ? ` (${d.paychecks_added} new pay stubs)` : ""}. See Documents.`;
       if (d.status === "duplicate") return `Already kept as ${d.title}.`;
+      if (d.status === "would_import") return `Would be kept as ${d.title}.`;
       return d.message;
     }
     default:

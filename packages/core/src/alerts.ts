@@ -3,6 +3,7 @@ import { getSetting } from "./db/seed.ts";
 import type { CoreDeps } from "./deps.ts";
 import { localDate } from "./deps.ts";
 import { addDays } from "./util/money.ts";
+import { benefitAlerts } from "./benefits.ts";
 import { CADENCE_DAYS, type Cadence, graceDays } from "./recurring.ts";
 import { REVIEW_DEFAULTS } from "./review.ts";
 import { LABEL_SQL } from "./queries.ts";
@@ -28,7 +29,8 @@ export type AlertKind =
   | "new_subscription"
   | "missed_recurring"
   | "connection"
-  | "import";
+  | "import"
+  | "benefit";
 
 export const ALERT_DEFAULTS = {
   /** A first charge from a merchant at least this large is a large-charge alert. */
@@ -260,6 +262,11 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
           : `${c.institution_name} failed to sync${c.last_error ? `: ${c.last_error}` : ""}.`,
       data: { status: c.status },
     });
+  }
+
+  // Benefits that reset or run out soon with money or visits unused.
+  for (const b of await benefitAlerts(db, today)) {
+    out.push({ key: b.key, kind: "benefit", transaction_id: null, series_id: null, connection_id: null, message: b.message, data: b.data });
   }
   return out;
 }

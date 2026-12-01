@@ -1083,7 +1083,7 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
 type Row = Record<string, SqlValue>;
 
 /** Tables a row change may touch. */
-const ROW_TABLES = new Set(["accounts", "balances", "securities", "equity_grants", "net_worth_snapshots", "owners", "settings", "scenarios"]);
+const ROW_TABLES = new Set(["accounts", "balances", "securities", "equity_grants", "net_worth_snapshots", "owners", "settings", "scenarios", "benefits", "benefit_uses"]);
 
 const ACCOUNT_COLUMNS = [
   "connection_id",
@@ -1566,5 +1566,153 @@ export async function deleteScenario(deps: Deps, id: string, options: { actor?: 
   return inBatch(deps, options.actor ?? "user", options.tool ?? "delete_scenario", async (batch) => {
     await changeRow(deps, batch, "scenarios", { id }, ["kind", "name", "params", "result", "created_at", "updated_at"], null);
     return done(batch);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Benefits
+
+const BENEFIT_COLUMNS = [
+  "key", "person", "plan", "provider", "name", "kind", "amount_cents", "out_of_network_cents", "visits", "carryover_cents", "period",
+  "starts_on", "ends_on", "claim_days", "match", "active", "source", "document_id", "note", "created_at", "updated_at",
+];
+const BENEFIT_USE_COLUMNS = ["benefit_id", "used_on", "amount_cents", "visits", "transaction_id", "note", "source", "created_at"];
+const BENEFIT_KINDS = new Set(["allowance", "visits", "lifetime", "account"]);
+
+/** A household member by name: an owner, or a person a document named ("Alex", "Alex Q Sample", "me"). */
+async function personNamed(db: SqlDriver, name: string): Promise<string> {
+  const n = name.trim().toLowerCase();
+  if (!n || n === "me") return DEFAULT_OWNER_ID;
+  const people = await db.all<{ id: string; name: string }>("SELECT id, name FROM owners UNION ALL SELECT id, name FROM people");
+  const hit =
+    people.find((p) => p.id.toLowerCase() === n || p.name.toLowerCase() === n) ??
+    people.find((p) => p.name.toLowerCase().split(/\s+/)[0] === n.split(/\s+/)[0]);
+  if (!hit) throw new InvalidInput(`No one named ${name} in the household. Known: ${[...new Set(people.map((p) => p.name))].join(", ")}`);
+  return hit.id;
+}
+
+export interface BenefitInput {
+  /** Change this benefit; leave out to add one. */
+  id?: string;
+  person_name?: string;
+  plan?: string;
+  provider?: string | null;
+  name?: string;
+  kind?: "allowance" | "visits" | "lifetime" | "account";
+  amount_cents?: number | null;
+  out_of_network_cents?: number | null;
+  visits?: number | null;
+  carryover_cents?: number | null;
+  period?: "calendar_year" | "lifetime";
+  starts_on?: string | null;
+  ends_on?: string | null;
+  claim_days?: number | null;
+  match?: string[] | null;
+  active?: boolean;
+  note?: string | null;
+}
+
+/**
+ * Add a benefit, or change one. A benefit read from a plan document that is
+ * changed here stops following the document, so the change sticks.
+ */
+export async function saveBenefit(deps: Deps, input: BenefitInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { benefit_id: string }> {
+  const actor = options.actor ?? "user";
+  const existing = input.id ? await readRow(deps.db, "benefits", { id: input.id }, BENEFIT_COLUMNS) : null;
+  if (input.id && !existing) throw new NotFound(`No benefit with id ${input.id}`);
+  const pick = <T>(k: keyof BenefitInput, fallback: T): T => (input[k] !== undefined ? (input[k] as T) : ((existing?.[k] as T | undefined) ?? fallback));
+  const kind = pick<string>("kind", "allowance");
+  if (!BENEFIT_KINDS.has(kind)) throw new InvalidInput("kind must be allowance, visits, lifetime or account");
+  const plan = pick<string>("plan", "").trim();
+  const name = pick<string>("name", "").trim();
+  if (!plan || !name) throw new InvalidInput("plan and name are required for a new benefit");
+  const amount = pick<number | null>("amount_cents", null);
+  const visits = pick<number | null>("visits", null);
+  for (const [k, v] of [["amount_cents", amount], ["out_of_network_cents", pick("out_of_network_cents", null)], ["visits", visits], ["carryover_cents", pick("carryover_cents", null)], ["claim_days", pick("claim_days", null)]] as const) {
+    if (v !== null && (!Number.isInteger(v) || (v as number) < 0)) throw new InvalidInput(`${k} must be a whole number, 0 or more`);
+  }
+  if (kind === "visits" ? visits === null : amount === null) throw new InvalidInput(kind === "visits" ? "visits is required for a visits benefit" : "amount_cents is required");
+  for (const k of ["starts_on", "ends_on"] as const) {
+    const v = pick<string | null>(k, null);
+    if (v !== null && !DATE.test(v)) throw new InvalidInput(`${k} must look like 2027-01-01`);
+  }
+  const period = pick<string>("period", kind === "lifetime" ? "lifetime" : "calendar_year");
+  if (period !== "calendar_year" && period !== "lifetime") throw new InvalidInput("period must be calendar_year or lifetime");
+  const person = input.person_name !== undefined ? await personNamed(deps.db, input.person_name) : ((existing?.person as string | undefined) ?? DEFAULT_OWNER_ID);
+  const match = input.match !== undefined ? (input.match?.length ? JSON.stringify(input.match.map((w) => String(w).toLowerCase())) : null) : ((existing?.match as string | null | undefined) ?? null);
+  const slug = (x: string) => x.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const startsOn = pick<string | null>("starts_on", null);
+  return inBatch(deps, actor, options.tool ?? "save_benefit", async (batch) => {
+    const id = input.id ?? deps.newId();
+    const now = deps.now().toISOString();
+    const key = (existing?.key as string | undefined) ?? `${person}|${slug(plan)}|${slug(name)}${startsOn ? `|${startsOn.slice(0, 4)}` : ""}`;
+    if (!existing && (await first(deps.db, "SELECT 1 AS n FROM benefits WHERE key = ?", [key]))) {
+      throw new InvalidInput(`${plan}: ${name} is already tracked for this person; change it by id instead.`);
+    }
+    await changeRow(deps, batch, "benefits", { id }, BENEFIT_COLUMNS, {
+      key,
+      person,
+      plan,
+      provider: pick<string | null>("provider", null),
+      name,
+      kind,
+      amount_cents: amount,
+      out_of_network_cents: pick("out_of_network_cents", null),
+      visits,
+      carryover_cents: pick("carryover_cents", null),
+      period,
+      starts_on: startsOn,
+      ends_on: pick("ends_on", null),
+      claim_days: pick("claim_days", null),
+      match,
+      active: input.active !== undefined ? (input.active ? 1 : 0) : ((existing?.active as number | undefined) ?? 1),
+      source: actor,
+      document_id: (existing?.document_id as string | null | undefined) ?? null,
+      note: pick<string | null>("note", null),
+      created_at: (existing?.created_at as string | undefined) ?? now,
+      updated_at: now,
+    });
+    return { ...done(batch), benefit_id: id };
+  });
+}
+
+export interface BenefitUseInput {
+  benefit_id: string;
+  used_on: string;
+  /** Money the plan paid or the allowance covered. Required for money benefits. */
+  amount_cents?: number | null;
+  /** Visits used, for a visits benefit (default 1). */
+  visits?: number | null;
+  transaction_id?: string | null;
+  note?: string | null;
+}
+
+/** Record that a benefit was used. */
+export async function recordBenefitUse(deps: Deps, input: BenefitUseInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { use_id: string }> {
+  const benefit = await first<{ kind: string }>(deps.db, "SELECT kind FROM benefits WHERE id = ?", [input.benefit_id]);
+  if (!benefit) throw new NotFound(`No benefit with id ${input.benefit_id}`);
+  if (!DATE.test(input.used_on ?? "")) throw new InvalidInput("used_on must look like 2026-12-05");
+  const visits = benefit.kind === "visits" ? (input.visits ?? 1) : (input.visits ?? null);
+  const amount = input.amount_cents ?? null;
+  if (benefit.kind !== "visits" && amount === null) throw new InvalidInput("amount_cents is required: how much of the benefit was used");
+  if (amount !== null && (!Number.isInteger(amount) || amount < 0)) throw new InvalidInput("amount_cents must be a whole number, 0 or more");
+  if (visits !== null && (!Number.isInteger(visits) || visits < 1)) throw new InvalidInput("visits must be a whole number, 1 or more");
+  if (input.transaction_id && !(await first(deps.db, "SELECT 1 AS n FROM transactions WHERE id = ?", [input.transaction_id]))) {
+    throw new NotFound(`No transaction with id ${input.transaction_id}`);
+  }
+  const actor = options.actor ?? "user";
+  return inBatch(deps, actor, options.tool ?? "record_benefit_use", async (batch) => {
+    const id = deps.newId();
+    await changeRow(deps, batch, "benefit_uses", { id }, BENEFIT_USE_COLUMNS, {
+      benefit_id: input.benefit_id,
+      used_on: input.used_on,
+      amount_cents: amount,
+      visits,
+      transaction_id: input.transaction_id ?? null,
+      note: input.note?.trim() || null,
+      source: actor,
+      created_at: deps.now().toISOString(),
+    });
+    return { ...done(batch), use_id: id };
   });
 }

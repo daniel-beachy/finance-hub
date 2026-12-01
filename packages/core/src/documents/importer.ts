@@ -1,15 +1,18 @@
+import { refreshAlerts } from "../alerts.ts";
+import { deriveBenefits } from "../benefits.ts";
 import { first, type SqlValue } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, getSetting, setSetting } from "../db/seed.ts";
 import type { CoreDeps } from "../deps.ts";
 import { InvalidInput } from "../errors.ts";
 import { sha256Hex } from "../import/importer.ts";
+import { benefitsParser } from "./benefits.ts";
 import { classifyDocument } from "./classify.ts";
 import { paystubParser } from "./paystub.ts";
 import { ssStatementParser } from "./ssa.ts";
-import { DocumentParseError, type DocumentKind, type DocumentParser, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
+import { type DocumentKind, DocumentParseError, type DocumentParser, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
 
 /** In detection order. Anything no parser reads may still be recognized by `classifyDocument`. */
-export const DOCUMENT_PARSERS: DocumentParser[] = [paystubParser, ssStatementParser];
+export const DOCUMENT_PARSERS: DocumentParser[] = [paystubParser, ssStatementParser, benefitsParser];
 
 export interface DocumentFile {
   name: string;
@@ -18,11 +21,55 @@ export interface DocumentFile {
   source?: string;
 }
 
+/** A kept document that a new file seems to be another copy of: same kind, title and date, different bytes (a statement downloaded twice). */
+export interface SimilarDocument {
+  document_id: string;
+  title: string;
+}
+
 export type DocumentOutcome =
-  | { file: string; status: "imported"; document_id: string; kind: DocumentKind; title: string; paychecks_added: number; paychecks_in_file: number; stored_path: string }
+  | {
+      file: string;
+      status: "imported";
+      document_id: string;
+      kind: DocumentKind;
+      title: string;
+      paychecks_added: number;
+      paychecks_in_file: number;
+      stored_path: string;
+      similar_to?: SimilarDocument;
+    }
   | { file: string; status: "duplicate"; document_id: string; title: string }
-  | { file: string; status: "skipped"; message: string }
-  | { file: string; status: "error"; message: string; document_id?: string };
+  | { file: string; status: "skipped"; message: string; text_preview?: string }
+  | { file: string; status: "error"; message: string; document_id?: string }
+  | {
+      /** A preview: what importing would do, with nothing written. */
+      file: string;
+      status: "would_import";
+      kind: DocumentKind;
+      title: string;
+      year: number | null;
+      person_name: string | null;
+      /** True when a parser or the classifier knew the document; false means it would be kept only because it was named or given a kind. */
+      recognized: boolean;
+      parser: string;
+      similar_to?: SimilarDocument;
+      /** The start of the text, for an unrecognized file, so an agent can judge it. */
+      text_preview?: string;
+    };
+
+export interface ImportDocumentOptions {
+  /** Leave a file nothing recognizes alone (the Downloads scan). */
+  onlyFinancial?: boolean;
+  /** Report what would happen without keeping anything. */
+  dryRun?: boolean;
+  /**
+   * Someone (often Claude) has looked at the file and says what it is. Used
+   * when no parser read it, and it keeps the file even under `onlyFinancial`.
+   */
+  kind?: DocumentKind;
+  title?: string;
+}
 
 const FOLDERS: Record<DocumentKind, string> = {
   paystub: "paystubs",
@@ -41,6 +88,9 @@ const FOLDERS: Record<DocumentKind, string> = {
   benefits: "benefits",
   employment: "employment",
   housing: "housing",
+  insurance: "insurance",
+  loan: "loans",
+  receipt: "receipts",
   other: "other",
 };
 
@@ -120,7 +170,7 @@ function fallback(filename: string): ParsedDocument {
  * With `onlyFinancial`, a file nothing recognizes is left alone: that's how
  * the Downloads scan avoids filing every PDF on the Mac.
  */
-export async function importDocument(deps: CoreDeps, file: DocumentFile, options: { onlyFinancial?: boolean } = {}): Promise<DocumentOutcome> {
+export async function importDocument(deps: CoreDeps, file: DocumentFile, options: ImportDocumentOptions = {}): Promise<DocumentOutcome> {
   const store = deps.documents;
   if (!store) throw new InvalidInput("Documents can't be imported here.");
   const { db } = deps;
@@ -136,9 +186,39 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     pages = [];
   }
   const read = pages.some((p) => p.trim()) ? await readDocument(pages, file.name) : { parsed: null, error: null };
-  if (!read.parsed && options.onlyFinancial) return { file: file.name, status: "skipped", message: "Not a financial document." };
-  const parsed = read.parsed ?? fallback(file.name);
+  const preview = () => pages.join("\n").replace(/[ \t]+/g, " ").replace(/\n\s*\n+/g, "\n").trim().slice(0, 600) || undefined;
+  if (!read.parsed && options.onlyFinancial && !options.kind) {
+    return { file: file.name, status: "skipped", message: "Not a financial document.", ...(options.dryRun ? { text_preview: preview() } : {}) };
+  }
+  let parsed = read.parsed ?? fallback(file.name);
+  // A parser's reading wins; otherwise what the person or Claude said it is.
+  const byParser = read.parsed !== null && parsed.parser !== "classify" && parsed.parser !== "none";
+  if (!byParser && (options.kind || options.title)) parsed = { ...parsed, kind: options.kind ?? parsed.kind, title: options.title?.trim() || parsed.title };
   const noText = !pages.some((p) => p.trim());
+  const similar =
+    parsed.kind === "other"
+      ? undefined
+      : await first<SimilarDocument>(
+          db,
+          `SELECT id AS document_id, title FROM documents
+           WHERE kind = ? AND title = ? AND COALESCE(doc_date, '') = COALESCE(?, '') AND COALESCE(year, 0) = COALESCE(?, 0) ORDER BY imported_at LIMIT 1`,
+          [parsed.kind, parsed.title, parsed.doc_date, parsed.year],
+        );
+
+  if (options.dryRun) {
+    return {
+      file: file.name,
+      status: "would_import",
+      kind: parsed.kind,
+      title: parsed.title,
+      year: parsed.year,
+      person_name: parsed.person_name,
+      recognized: read.parsed !== null,
+      parser: parsed.parser,
+      ...(similar ? { similar_to: similar } : {}),
+      ...(read.parsed ? {} : { text_preview: noText ? "(no text: a scan or photo; open the file to judge it)" : preview() }),
+    };
+  }
 
   const person = parsed.person_name || parsed.kind === "paystub" || parsed.kind === "ss_statement" ? await resolvePerson(deps, parsed.person_name) : null;
   const ext = file.name.match(/\.[A-Za-z0-9]{1,5}$/)?.[0]?.toLowerCase() ?? (isPdf(file.bytes) ? ".pdf" : "");
@@ -166,8 +246,23 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     if (parsed.ss_statement && !read.error) await saveSsStatement(deps, id, person ?? DEFAULT_OWNER_ID, parsed.ss_statement);
   });
   if (added) await linkPaycheckDeposits(deps);
+  // A plan document changes what benefits there are, and so the alerts about them.
+  if (status === "parsed" && parsed.parser === "benefits") {
+    await deriveBenefits(deps);
+    await refreshAlerts(deps);
+  }
   if (read.error) return { file: file.name, status: "error", message: read.error, document_id: id };
-  return { file: file.name, status: "imported", document_id: id, kind: parsed.kind, title: parsed.title, paychecks_added: added, paychecks_in_file: parsed.paychecks?.length ?? 0, stored_path: stored };
+  return {
+    file: file.name,
+    status: "imported",
+    document_id: id,
+    kind: parsed.kind,
+    title: parsed.title,
+    paychecks_added: added,
+    paychecks_in_file: parsed.paychecks?.length ?? 0,
+    stored_path: stored,
+    ...(similar ? { similar_to: similar } : {}),
+  };
 }
 
 async function savePaychecks(deps: CoreDeps, documentId: string, person: string, paychecks: ParsedPaycheck[]): Promise<number> {

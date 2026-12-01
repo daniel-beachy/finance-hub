@@ -4,7 +4,16 @@ import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { type CoreDeps, type DocumentOutcome, type DocumentStore, getSetting, importDocument, isPdf } from "@finance-hub/core";
+import {
+  type CoreDeps,
+  type DocumentKind,
+  type DocumentOutcome,
+  type DocumentStore,
+  getSetting,
+  type ImportDocumentOptions,
+  importDocument,
+  isPdf,
+} from "@finance-hub/core";
 
 const run = promisify(execFile);
 
@@ -71,6 +80,31 @@ interface Candidate {
   path: string;
   size: number;
   mtimeMs: number;
+  /** Named directly, rather than found in a folder. */
+  named?: boolean;
+}
+
+/** What to say about one file named in an import: someone looked at it and knows what it is. */
+export interface DocumentHint {
+  path: string;
+  kind?: DocumentKind;
+  title?: string;
+}
+
+export interface ImportPathsOptions {
+  /**
+   * Which unrecognized files to keep: `financial` keeps none (the Downloads
+   * scan), `named` keeps files named directly but not ones found in a folder,
+   * `all` keeps everything.
+   */
+  keep: "financial" | "named" | "all";
+  depth: number;
+  /** Report what would happen and keep nothing. */
+  dryRun?: boolean;
+  /** A kind or title per file, by absolute path. */
+  hints?: DocumentHint[];
+  seenFile?: string;
+  source?: string;
 }
 
 const SKIP_DIRS = new Set(["node_modules", ".git", "__MACOSX"]);
@@ -98,15 +132,18 @@ export interface ScanResult {
 
 /**
  * Import documents from files and folders. A zip is opened and its PDFs read.
- * With `onlyFinancial` (the scheduled scan) an unrecognized PDF is left alone.
+ * `keep` says which unrecognized PDFs are kept (see `ImportPathsOptions`).
  * `seen` remembers path, size and time so an unchanged file isn't read twice.
  */
-export async function importDocumentPaths(
-  deps: CoreDeps,
-  paths: string[],
-  options: { onlyFinancial: boolean; depth: number; seenFile?: string; source?: string },
-): Promise<ScanResult> {
-  const seen: Record<string, string> = options.seenFile ? await readJson(options.seenFile) : {};
+export async function importDocumentPaths(deps: CoreDeps, paths: string[], options: ImportPathsOptions): Promise<ScanResult> {
+  const seenFile = options.dryRun ? undefined : options.seenFile;
+  const seen: Record<string, string> = seenFile ? await readJson(seenFile) : {};
+  const hints = new Map((options.hints ?? []).map((h) => [h.path, h]));
+  const docOptions = (c: Candidate) => {
+    const hint = hints.get(c.path);
+    const onlyFinancial = options.keep === "financial" || (options.keep === "named" && !c.named);
+    return { onlyFinancial, dryRun: options.dryRun, kind: hint?.kind, title: hint?.title };
+  };
   const result: ScanResult = { outcomes: [], unreadable: [] };
   const candidates: Candidate[] = [];
   for (const p of paths) {
@@ -123,7 +160,7 @@ export async function importDocumentPaths(
         continue;
       }
       await walk(p, options.depth, candidates);
-    } else candidates.push({ path: p, size: s.size, mtimeMs: s.mtimeMs });
+    } else candidates.push({ path: p, size: s.size, mtimeMs: s.mtimeMs, named: true });
   }
   for (const c of candidates) {
     const stamp = `${c.size}:${Math.round(c.mtimeMs)}`;
@@ -134,22 +171,25 @@ export async function importDocumentPaths(
       continue;
     }
     try {
-      if (isZip) result.outcomes.push(...(await importZip(deps, c.path, options)));
-      else {
+      if (isZip) {
+        // A zip's contents were found, not named: only a hint on the zip itself keeps them all.
+        const o = docOptions(c);
+        result.outcomes.push(...(await importZip(deps, c.path, { ...o, onlyFinancial: options.keep === "financial" || (options.keep === "named" && !o.kind) })));
+      } else {
         const bytes = new Uint8Array(await readFile(c.path));
-        result.outcomes.push(await importDocument(deps, { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) }, { onlyFinancial: options.onlyFinancial }));
+        result.outcomes.push(await importDocument(deps, { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) }, docOptions(c)));
       }
-      seen[c.path] = stamp;
+      if (!options.dryRun) seen[c.path] = stamp;
     } catch (err) {
       result.outcomes.push({ file: basename(c.path), status: "error", message: (err as Error).message });
     }
   }
-  if (options.seenFile) await writeFile(options.seenFile, JSON.stringify(seen), { mode: 0o600 });
+  if (seenFile) await writeFile(seenFile, JSON.stringify(seen), { mode: 0o600 });
   return result;
 }
 
 /** A zip's PDFs, extracted to a private temporary folder that is removed afterward. */
-async function importZip(deps: CoreDeps, zip: string, options: { onlyFinancial: boolean }): Promise<DocumentOutcome[]> {
+async function importZip(deps: CoreDeps, zip: string, options: ImportDocumentOptions): Promise<DocumentOutcome[]> {
   const { stdout } = await run("/usr/bin/unzip", ["-Z1", zip], { maxBuffer: 16 * 1024 * 1024 });
   const pdfs = stdout.split("\n").filter((n) => /\.pdf$/i.test(n) && !n.startsWith("__MACOSX/"));
   if (pdfs.length === 0) return [];
@@ -167,7 +207,7 @@ async function importZip(deps: CoreDeps, zip: string, options: { onlyFinancial: 
       if (!/\.pdf$/i.test(f.path) || f.size > MAX_DOCUMENT_BYTES) continue;
       const bytes = new Uint8Array(await readFile(f.path));
       const inner = relative(tmp, f.path);
-      outcomes.push(await importDocument(deps, { name: basename(f.path), bytes, source: `${basename(zip)}/${dirname(inner) === "." ? "" : dirname(inner)}` }, { onlyFinancial: options.onlyFinancial }));
+      outcomes.push(await importDocument(deps, { name: basename(f.path), bytes, source: `${basename(zip)}/${dirname(inner) === "." ? "" : dirname(inner)}` }, options));
     }
     return outcomes;
   } finally {
@@ -185,13 +225,15 @@ async function readJson(path: string): Promise<Record<string, string>> {
 
 /** The watched folders: Downloads by default, two levels deep. */
 export async function scanDocumentSources(deps: CoreDeps, seenFile: string): Promise<ScanResult> {
-  return importDocumentPaths(deps, await documentSources(deps), { onlyFinancial: true, depth: 2, seenFile });
+  return importDocumentPaths(deps, await documentSources(deps), { keep: "financial", depth: 2, seenFile });
 }
 
 export function describeDocumentOutcome(o: DocumentOutcome): string | null {
   switch (o.status) {
     case "imported":
-      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""} → documents/${o.stored_path}`;
+      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""} → documents/${o.stored_path}${o.similar_to ? `  (looks like another copy of "${o.similar_to.title}")` : ""}`;
+    case "would_import":
+      return `${o.file}: would keep as ${o.kind}, "${o.title}"${o.recognized ? "" : " (not recognized; kept only because it was named)"}${o.similar_to ? `, looks like another copy of "${o.similar_to.title}"` : ""}`;
     case "duplicate":
       return null;
     case "skipped":

@@ -4,8 +4,8 @@ import {
   claimFactor,
   classifyDocument,
   type DocumentStore,
-  estimateSocialSecurity,
   earnerFromPayroll,
+  estimateSocialSecurity,
   importDocument,
   lineKind,
   listDocuments,
@@ -180,6 +180,9 @@ describe("classifier", () => {
     expect(classifyDocument("We are pleased to offer you the position of Engineer", "offer.pdf")?.kind).toBe("employment");
     expect(classifyDocument("Residential Lease Agreement. Monthly rent is due", "lease.pdf")?.kind).toBe("housing");
     expect(classifyDocument("Hello there, here are my vacation photos", "photos.pdf")).toBeNull();
+    expect(classifyDocument("Policy Declarations\nPolicy Period 01/01/2026 - 07/01/2026\nTotal premium $612", "auto.pdf")?.kind).toBe("insurance");
+    expect(classifyDocument("Retail Installment Sale Contract - Simple Finance Charge", "car.pdf")?.kind).toBe("loan");
+    expect(classifyDocument("Order Confirmation #123\nRay-Ban Meta\nOrder Total $0.00", "order.pdf")?.kind).toBe("receipt");
   });
 });
 
@@ -207,6 +210,39 @@ describe("documents store", () => {
     const out = await importDocument(deps, { name: "photos.pdf", bytes: pdf("Trip photos from the lake") }, { onlyFinancial: true });
     expect(out.status).toBe("skipped");
     expect(store.files.size).toBe(0);
+  });
+
+  it("previews a folder without keeping anything", async () => {
+    await importDocument(deps, { name: "oct.pdf", bytes: pdf(STUB_OCT) });
+    const before = store.files.size;
+    const kept = await importDocument(deps, { name: "oct copy.pdf", bytes: pdf(STUB_OCT) }, { dryRun: true });
+    expect(kept).toMatchObject({ status: "duplicate" });
+    const w2 = await importDocument(deps, { name: "w2.pdf", bytes: pdf("Form W-2 Wage and Tax Statement 2025") }, { dryRun: true, onlyFinancial: true });
+    expect(w2).toMatchObject({ status: "would_import", kind: "w2", title: "W-2", recognized: true });
+    const photos = await importDocument(deps, { name: "photos.pdf", bytes: pdf("Trip photos from the lake") }, { dryRun: true, onlyFinancial: true });
+    expect(photos).toMatchObject({ status: "skipped", text_preview: "Trip photos from the lake" });
+    expect(store.files.size).toBe(before);
+    expect(await listDocuments(deps)).toHaveLength(1);
+  });
+
+  it("keeps a file someone says matters, under the kind they give", async () => {
+    const out = await importDocument(
+      deps,
+      { name: "scan.pdf", bytes: pdf("Thanks for your visit. Patient responsibility $45.00") },
+      { onlyFinancial: true, kind: "receipt", title: "Dentist visit receipt 2026" },
+    );
+    expect(out).toMatchObject({ status: "imported", kind: "receipt", title: "Dentist visit receipt 2026" });
+    // A parser's reading isn't overridden.
+    const w2 = await importDocument(deps, { name: "w2.pdf", bytes: pdf("Form W-2 Wage and Tax Statement 2025") }, { kind: "receipt" });
+    expect(w2).toMatchObject({ kind: "receipt" });
+    const stub = await importDocument(deps, { name: "oct.pdf", bytes: pdf(STUB_OCT) }, { kind: "receipt" });
+    expect(stub).toMatchObject({ kind: "paystub" });
+  });
+
+  it("flags another copy of a document it already has", async () => {
+    await importDocument(deps, { name: "w2.pdf", bytes: pdf("Form W-2 Wage and Tax Statement 2025") });
+    const again = await importDocument(deps, { name: "w2 (1).pdf", bytes: pdf("Form W-2 Wage and Tax Statement 2025\n(reprinted)") });
+    expect(again).toMatchObject({ status: "imported", similar_to: { title: "W-2" } });
   });
 
   it("takes PDFs out of the inbox into the documents store", async () => {

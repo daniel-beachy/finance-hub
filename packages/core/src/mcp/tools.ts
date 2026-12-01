@@ -1,51 +1,56 @@
+import { listAlerts, refreshAlerts } from "../alerts.ts";
+import { listBenefits } from "../benefits.ts";
+import { budgetStatus } from "../budgets.ts";
 import { listRules } from "../categorize/rules.ts";
 import type { TransferKind } from "../categorize/settle.ts";
 import type { SqlDriver } from "../db/driver.ts";
+import { getSetting } from "../db/seed.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
+import { weeklyDigest } from "../digest.ts";
+import { documentText, listDocuments } from "../documents/importer.ts";
+import { DOCUMENT_KINDS, type DocumentKind } from "../documents/types.ts";
 import { InvalidInput } from "../errors.ts";
 import { cashFlowByMonth, monthOf, netWorthHistory, overview, shiftMonth } from "../insights.ts";
 import {
+  type BenefitInput,
   categorizeTransactions,
   cleanTags,
+  createManualAccount,
   createRule,
+  deleteEquityGrant,
   deleteRule,
+  deleteScenario,
   dismissAlerts,
+  type GrantSchedule,
+  type ManualAccountInput,
   markTransfer,
   patchTransactions,
-  setBudget,
+  recordBenefitUse,
+  recordNetWorthSnapshot,
   type SplitPart,
+  saveBenefit,
+  saveEquityGrant,
+  saveScenario,
+  setBudget,
+  setManualBalance,
+  setPlanProfile,
+  setSecurityClass,
+  setTaxSplit,
   splitTransaction,
   type TransactionPatch,
   undo,
   unmarkTransfer,
+  updateAccount,
   updateRecurring,
   updateRule,
-  createManualAccount,
-  deleteEquityGrant,
-  recordNetWorthSnapshot,
-  saveEquityGrant,
-  setManualBalance,
-  setTaxSplit,
-  setSecurityClass,
-  updateAccount,
-  type GrantSchedule,
-  type ManualAccountInput,
-  deleteScenario,
-  saveScenario,
-  setPlanProfile,
 } from "../mutations.ts";
-import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection, socialSecurityView } from "../plan.ts";
-import { documentText, listDocuments } from "../documents/importer.ts";
 import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
-import { getSetting } from "../db/seed.ts";
-import { allocation, ASSET_CLASSES, type AssetClass, type Vest, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS } from "../wealth.ts";
+import { listScenarios, PROJECTION_KINDS, type ProjectionKind, planInputs, runProjection, socialSecurityView } from "../plan.ts";
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
+import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
+import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
 import { holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
-import { listAlerts } from "../alerts.ts";
-import { budgetStatus } from "../budgets.ts";
-import { weeklyDigest } from "../digest.ts";
-import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
 
 /** What the tools run against. */
 export interface McpContext {
@@ -62,7 +67,7 @@ export interface McpContext {
   /** Run a full sync now. Absent where there's nothing to sync (tests). */
   syncNow?: () => Promise<unknown>;
   /** Import documents from files or folders on this Mac, or scan the watched folders. Absent outside the Node host. */
-  importDocuments?: (paths: string[]) => Promise<unknown>;
+  importDocuments?: (paths: string[], options?: { preview?: boolean; keepAll?: boolean; files?: { path: string; kind?: DocumentKind; title?: string }[] }) => Promise<unknown>;
 }
 
 type Args = Record<string, unknown>;
@@ -854,13 +859,84 @@ const WRITE: ToolDef[] = [
   {
     name: "import_documents",
     description:
-      "Keep and read documents now. paths: files or folders on this Mac (PDFs and zips of PDFs); everything given is kept, recognized or not. With no paths, processes the inbox and scans the watched folders (Downloads by default) for new financial PDFs, as the hourly sync does. Pay stubs become paychecks, a Social Security Statement fills the earnings record, and everything else is filed by kind and year.",
-    inputSchema: object({ paths: { type: "array", items: { type: "string" } } }, []),
+      "Keep and read documents (PDFs, and zips of PDFs) in the private store, filed by kind and year. Pay stubs become paychecks, a Social Security Statement fills the earnings record, benefit plan documents fill benefits; the rest is kept as text to search. " +
+      "For a folder of mixed downloads, call with preview: true first: nothing is kept, and each file comes back as duplicate (already kept, same bytes), would_import (with kind, title and recognized; similar_to names a kept document it looks like another copy of), or skipped (not recognized as financial, with text_preview so you can judge it). " +
+      "Then call without preview. Files found in a folder are kept only when recognized; files named in paths are kept even if not. To keep a skipped file that matters (insurance, a loan, a receipt worth keeping for a return, warranty or FSA claim, a medical bill), pass it in files with the kind and a short title like 'Geico auto policy 2026'. Leave out what isn't about money, insurance, taxes, work or benefits. keep_all keeps every file in the folders. " +
+      "With no paths or files, processes the inbox and scans the watched folders (Downloads by default), as the hourly sync does.",
+    inputSchema: object(
+      {
+        paths: { type: "array", items: { type: "string" }, description: "Files or folders on this Mac." },
+        files: {
+          type: "array",
+          description: "Files you've judged, with what they are. Each is kept even if not recognized; kind and title apply when no parser reads it.",
+          items: object({ path: { type: "string" }, kind: { type: "string", enum: DOCUMENT_KINDS }, title: { type: "string" } }, ["path"]),
+        },
+        preview: { type: "boolean", description: "Say what would happen, keep nothing." },
+        keep_all: { type: "boolean", description: "Keep every file found in the folders, recognized or not." },
+      },
+      [],
+    ),
     readOnly: false,
     async run(ctx, a) {
       if (!ctx.importDocuments) throw new InvalidInput("Documents can only be imported on the Mac running Finance Hub.");
       const paths = Array.isArray(a.paths) ? a.paths.filter((x): x is string => typeof x === "string") : [];
-      return ctx.importDocuments(paths);
+      const files = (Array.isArray(a.files) ? a.files : []).flatMap((f) => {
+        if (!f || typeof f !== "object" || typeof (f as { path?: unknown }).path !== "string") return [];
+        const { path, kind, title } = f as { path: string; kind?: unknown; title?: unknown };
+        if (kind !== undefined && !DOCUMENT_KINDS.includes(kind as DocumentKind)) throw new InvalidInput(`kind must be one of ${DOCUMENT_KINDS.join(", ")}`);
+        return [{ path, kind: kind as DocumentKind | undefined, title: typeof title === "string" ? title : undefined }];
+      });
+      return ctx.importDocuments(paths, { preview: bool(a, "preview"), keepAll: bool(a, "keep_all"), files });
+    },
+  },
+  {
+    name: "benefits",
+    description:
+      "Insurance and employer benefits for each person, read from the plan documents kept (Summary Plan Description, enrollment summary) or entered: vision allowances and exams, dental cleanings, a LASIK credit, FSA money. For each, the current period (calendar year or lifetime), what's been used and what's left, what's at risk of being lost when it resets (FSA money above the carryover), days left, the claim deadline when there is one, the uses recorded, and charges that look like a use but aren't recorded (a fully covered purchase leaves no charge, so record uses from what the user tells you or from order emails). Cents. person filters by name.",
+    inputSchema: object({ person: { type: "string" }, include_inactive: { type: "boolean" } }, []),
+    readOnly: true,
+    async run(ctx, a) {
+      return { today: today(ctx), benefits: await listBenefits(ctx.read, today(ctx), { person: str(a, "person"), includeInactive: bool(a, "include_inactive") }) };
+    },
+  },
+  {
+    name: "record_benefit_use",
+    description:
+      "Record that a benefit was used: benefit_id (from benefits), used_on (date of service or order), amount_cents (how much of an allowance, LASIK credit or FSA it used; required for those), visits (for visit benefits like an exam or cleaning; default 1), transaction_id (the charge, if any), note (what it was: 'Ray-Ban Meta, glasses.com'). Lowers what's left and clears the reset alert when nothing is left. Returns batch_id for undo.",
+    inputSchema: object(
+      { benefit_id: { type: "string" }, used_on: { type: "string" }, amount_cents: { type: "integer" }, visits: { type: "integer" }, transaction_id: { type: "string" }, note: { type: "string" } },
+      ["benefit_id", "used_on"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const r = await recordBenefitUse(
+        ctx.deps,
+        { benefit_id: str(a, "benefit_id", true)!, used_on: date(a, "used_on", true)!, amount_cents: int(a, "amount_cents"), visits: int(a, "visits"), transaction_id: str(a, "transaction_id"), note: str(a, "note") },
+        { actor: "claude" },
+      );
+      await refreshAlerts(ctx.deps);
+      return r;
+    },
+  },
+  {
+    name: "save_benefit",
+    description:
+      "Add a benefit the documents don't give, or correct one: id (to change; leave out to add), person_name, plan ('EyeMed vision', 'Limited-purpose FSA'), provider, name ('Glasses and contacts'), kind (allowance: money that resets; visits: free visits that reset; lifetime: a once-only credit; account: an FSA, where money above carryover_cents is lost), amount_cents, out_of_network_cents, visits, carryover_cents, period (calendar_year or lifetime), starts_on/ends_on (for a one-year FSA), claim_days (days after the year to file claims), match (words in a charge's description that hint at a use), active (false stops tracking it), note. A benefit read from a document and changed here keeps the change. Returns batch_id for undo.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: true },
+    readOnly: false,
+    async run(ctx, a) {
+      const input: BenefitInput = {};
+      for (const k of ["id", "person_name", "plan", "provider", "name", "kind", "period", "note"] as const) if (a[k] !== undefined) (input as Record<string, unknown>)[k] = a[k] === null ? null : str(a, k);
+      for (const k of ["amount_cents", "out_of_network_cents", "visits", "carryover_cents", "claim_days"] as const) if (a[k] !== undefined) input[k] = a[k] === null ? null : int(a, k);
+      for (const k of ["starts_on", "ends_on"] as const) if (a[k] !== undefined) input[k] = a[k] === null ? null : date(a, k);
+      if (a.active !== undefined) input.active = bool(a, "active");
+      if (a.match !== undefined) {
+        if (a.match !== null && (!Array.isArray(a.match) || !a.match.every((w) => typeof w === "string"))) throw new InvalidInput("match must be a list of words");
+        input.match = a.match as string[] | null;
+      }
+      const r = await saveBenefit(ctx.deps, input, { actor: "claude" });
+      await refreshAlerts(ctx.deps);
+      return r;
     },
   },
   {

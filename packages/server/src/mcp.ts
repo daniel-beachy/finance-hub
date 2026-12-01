@@ -1,5 +1,4 @@
 import { resolve } from "node:path";
-import { importDocumentPaths, scanDocumentSources } from "./documents.ts";
 import { createInterface } from "node:readline";
 import { Worker } from "node:worker_threads";
 import {
@@ -12,6 +11,7 @@ import {
 } from "@finance-hub/core";
 import { runBackup } from "./backup.ts";
 import { openContext } from "./context.ts";
+import { importDocumentPaths, scanDocumentSources } from "./documents.ts";
 import { openNodeDatabase } from "./nodeDriver.ts";
 
 /**
@@ -103,14 +103,23 @@ export async function runMcpServer(): Promise<number> {
       };
     },
   };
-  mcpContext.importDocuments = async (paths) => {
-    if (paths.length === 0) {
+  mcpContext.importDocuments = async (paths, opts = {}) => {
+    const hints = (opts.files ?? []).map((f) => ({ ...f, path: resolve(f.path) }));
+    if (paths.length === 0 && hints.length === 0) {
       const inbox = await processInbox(ctx.deps);
       const scan = await scanDocumentSources(ctx.deps, ctx.paths.documentScan);
       return { inbox, documents: scan.outcomes.filter((o) => o.status !== "skipped" && o.status !== "duplicate"), unreadable: scan.unreadable };
     }
-    const result = await importDocumentPaths(ctx.deps, paths.map((p) => resolve(p)), { onlyFinancial: false, depth: 6 });
-    return result;
+    const all = [...new Set([...paths.map((p) => resolve(p)), ...hints.map((h) => h.path)])];
+    const result = await importDocumentPaths(ctx.deps, all, { keep: opts.keepAll ? "all" : "named", depth: 6, dryRun: opts.preview, hints });
+    const count = (s: string) => result.outcomes.filter((o) => o.status === s).length;
+    return {
+      preview: Boolean(opts.preview),
+      summary: opts.preview
+        ? { would_keep: count("would_import"), already_kept: count("duplicate"), not_financial: count("skipped"), errors: count("error") }
+        : { kept: count("imported"), already_kept: count("duplicate"), not_financial: count("skipped"), errors: count("error") },
+      ...result,
+    };
   };
   const server = createMcpServer(mcpContext, { log: (line) => console.error(line) });
 

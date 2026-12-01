@@ -10,6 +10,7 @@ import {
   generateDemoData,
   getPlaidEnv,
   type ImportOutcome,
+  listAlerts,
   listDocuments,
   listConnections,
   listSyncRuns,
@@ -20,6 +21,7 @@ import {
   getSetting,
   listReviewRuns,
   processInbox,
+  refreshAlerts,
   reviewCounts,
   SECRET_CLIENT_ID,
   secretNameForEnv,
@@ -68,7 +70,10 @@ const HELP = `fh: Finance Hub
                                 the inbox and runs the backup
   fh import [path ...]          Import files waiting in the inbox and new documents in
                                 Downloads; or import the given files and folders (PDFs and
-                                zips of PDFs: pay stubs, tax forms, statements)
+                                zips of PDFs: pay stubs, tax forms, statements). Files named
+                                are kept even if not recognized; in a folder only financial
+                                documents are, unless --all. --preview says what would be
+                                kept, already kept or left out, and keeps nothing
   fh documents [kind] [--year N]  List kept documents and pay stubs
   fh categorize                 Re-run the categorizer over everything not set by hand
   fh review backfill --since YYYY-MM-DD
@@ -108,7 +113,7 @@ export async function main(argv: string[]): Promise<number> {
     case "sync":
       return sync(flags.positional[0], flags.named.trigger);
     case "import":
-      return importCommand(flags.positional);
+      return importCommand(flags.positional, { preview: "preview" in flags.named, all: "all" in flags.named });
     case "documents":
       return documentsCommand(flags.positional[0], Number(flags.named.year) || undefined);
     case "categorize":
@@ -148,7 +153,7 @@ export async function main(argv: string[]): Promise<number> {
   }
 }
 
-const BOOLEAN_FLAGS = new Set(["yes", "print"]);
+const BOOLEAN_FLAGS = new Set(["yes", "print", "preview", "all"]);
 
 function parseFlags(args: string[]): { positional: string[]; named: Record<string, string> } {
   const positional: string[] = [];
@@ -349,6 +354,7 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
       for (const c of await expiringConsents(ctx)) {
         await notify(`${c.institution_name}'s Plaid access expires ${c.consent_expires_at.slice(0, 10)}. Reconnect it in Finance Hub before then.`);
       }
+      await notifyBenefits(ctx);
     }
     return failed || imported.some(importFailed) || backup?.icloudError ? 1 : 0;
   } catch (err) {
@@ -596,13 +602,13 @@ async function uninstallCommand(): Promise<number> {
   return 0;
 }
 
-async function importCommand(paths: string[]): Promise<number> {
+async function importCommand(paths: string[], opts: { preview: boolean; all: boolean }): Promise<number> {
   const ctx = await openContext();
   try {
     if (paths.length) {
-      // Files Dan names are kept even when nothing recognizes them.
-      const result = await importDocumentPaths(ctx.deps, paths.map((p) => resolve(p)), { onlyFinancial: false, depth: 6 });
-      await reportDocuments(result, false, true);
+      // Files Dan names are kept even when nothing recognizes them; a folder's contents only when financial, unless --all.
+      const result = await importDocumentPaths(ctx.deps, paths.map((p) => resolve(p)), { keep: opts.all ? "all" : "named", depth: 6, dryRun: opts.preview });
+      await reportDocuments(result, false, true, opts.preview);
       return result.outcomes.some((o) => o.status === "error") || result.unreadable.length ? 1 : 0;
     }
     const outcomes = await processInbox(ctx.deps);
@@ -615,9 +621,22 @@ async function importCommand(paths: string[]): Promise<number> {
   }
 }
 
+/**
+ * A notification for each new benefit alert (an allowance or FSA about to
+ * reset unused): once at about three months out and once in the last three
+ * weeks, since each stage is its own alert.
+ */
+async function notifyBenefits(ctx: AppContext): Promise<void> {
+  await refreshAlerts(ctx.deps);
+  const sent = await getSetting<string[]>(ctx.deps.db, "benefit_alerts_notified", []);
+  const fresh = (await listAlerts(ctx.deps.db)).filter((a) => a.kind === "benefit" && !sent.includes(a.id));
+  for (const a of fresh) await notify(a.message);
+  if (fresh.length) await setSetting(ctx.deps.db, "benefit_alerts_notified", [...sent, ...fresh.map((a) => a.id)].slice(-100));
+}
+
 /** Print what a document import did; on scheduled runs, tell Dan about new pay stubs and failures. */
-async function reportDocuments(result: ScanResult, scheduled: boolean, verbose = false): Promise<void> {
-  const counts = { imported: 0, duplicate: 0, skipped: 0, error: 0 };
+async function reportDocuments(result: ScanResult, scheduled: boolean, verbose = false, preview = false): Promise<void> {
+  const counts = { imported: 0, duplicate: 0, skipped: 0, error: 0, would_import: 0 };
   let stubs = 0;
   for (const o of result.outcomes) {
     counts[o.status]++;
@@ -627,7 +646,9 @@ async function reportDocuments(result: ScanResult, scheduled: boolean, verbose =
     else if (verbose) console.log(`${o.file}: ${o.status === "duplicate" ? `already kept (${o.title})` : o.status === "skipped" ? o.message : ""}`);
   }
   for (const dir of result.unreadable) console.log(`Couldn't read ${dir}. If it's Downloads, allow Files and Folders access for node in System Settings, Privacy & Security.`);
-  if (verbose || counts.imported || counts.error) {
+  if (preview) {
+    console.log(`Preview: ${counts.would_import} would be kept, ${counts.duplicate} already kept, ${counts.skipped} not financial. Nothing was kept.`);
+  } else if (verbose || counts.imported || counts.error) {
     console.log(`Documents: ${counts.imported} new, ${counts.duplicate} already kept, ${counts.skipped} not financial, ${counts.error} couldn't be read.`);
   }
   if (!scheduled) return;
