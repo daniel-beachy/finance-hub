@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ContributionLine, EquityView, GrantView, InvestmentsData, Position, StockLot, StockRoutine } from "../api.ts";
+import type { ContributionLine, EquityView, GrantView, InvestmentAccount, InvestmentsData, Position, StockLot, StockRoutine } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { ASSET_CLASS_OPTIONS, Meter, parseDollars, ShareBars } from "../components/wealth.tsx";
 import { money, shortDate } from "../lib/format.ts";
@@ -66,7 +66,7 @@ function Positions({ data }: { data: InvestmentsData }) {
             return (
               <li key={a.id} className="border-b border-line-soft py-2 last:border-0">
                 <div className="flex items-baseline justify-between gap-3 px-4">
-                  <span className="min-w-0 truncate text-[13.5px] font-medium">
+                  <span className="min-w-0 break-words text-[13.5px] font-medium">
                     {a.name}
                     {a.mask && <span className="font-normal text-faint"> ··{a.mask}</span>}
                   </span>
@@ -80,13 +80,14 @@ function Positions({ data }: { data: InvestmentsData }) {
                   {!a.tax_split && a.tax_treatment_set_by && " (set by hand)"}
                   {a.positions_as_of && ` · positions ${shortDate(a.positions_as_of, today)}`}
                 </div>
+                {a.plan_statement && <PlanSources st={a.plan_statement} today={today} />}
                 {positions.length === 0 ? (
                   <p className="px-4 pt-1 text-xs text-faint">{a.balance_cents > 0 ? "No positions reported; counted as Other." : "Empty."}</p>
                 ) : (
                   <ul className="mt-1 text-[13px]">
                     {positions.map((p) => (
                       <li key={p.security_id} className="flex items-baseline gap-2 px-4 py-0.5">
-                        <span className="w-14 shrink-0 truncate font-mono text-[12px]" title={p.ticker ?? undefined}>
+                        <span className="w-16 shrink-0 truncate font-mono text-[12px]" title={p.ticker ?? undefined}>
                           {p.ticker ?? "—"}
                         </span>
                         <span className="min-w-0 flex-1 truncate text-xs text-muted" title={p.security_name ?? undefined}>
@@ -194,8 +195,25 @@ function Contributions({
               {l.limit_cents !== null && <Meter value={l.cents} limit={l.limit_cents} />}
               <p className="mt-1 text-xs text-muted">
                 {l.room_cents !== null && l.room_cents > 0 && <>{money(l.room_cents, { whole: true })} of room left. </>}
+                {l.room_cents !== null && l.cents > (l.limit_cents ?? 0) && <span className="text-alert">{money(l.cents - (l.limit_cents ?? 0), { whole: true })} over the limit. </span>}
                 {l.note}
+                {l.deferral && l.deferral.by_source.some((x) => x.kind !== "deferral") && <> {sourceList(l.deferral.by_source.filter((x) => x.kind !== "deferral"))}, plus your deferrals.</>}
               </p>
+              {l.deferral && (
+                <div className="mt-2 border-l-2 border-line pl-3">
+                  <div className="flex items-baseline justify-between gap-3 text-xs">
+                    <span className="min-w-0 text-muted">Your own deferrals</span>
+                    <span className="num shrink-0">
+                      {money(l.deferral.cents, { whole: true })}
+                      {l.deferral.limit_cents !== null && <span className="text-muted"> of {money(l.deferral.limit_cents, { whole: true })}</span>}
+                    </span>
+                  </div>
+                  {l.deferral.limit_cents !== null && <Meter value={l.deferral.cents} limit={l.deferral.limit_cents} tone="series-2" />}
+                  <p className="mt-1 text-xs text-muted">
+                    {sourceList(l.deferral.by_source.filter((x) => x.kind === "deferral"))}, from the {shortDate(l.deferral.as_of, `${year}-01-01`)} statement.
+                  </p>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -204,7 +222,7 @@ function Contributions({
         <div className="flex items-center gap-2 border-t border-line-soft px-4 py-2 text-xs text-muted">
           HSA coverage
           <select
-            className="field !py-0.5 text-xs"
+            className="field"
             value={coverage}
             aria-label="HSA coverage"
             onChange={(e) => edit.mutate({ path: "/api/investments/hsa-coverage", body: { coverage: e.target.value }, message: `HSA limit set to ${e.target.value === "self" ? "self-only" : "family"}` })}
@@ -231,7 +249,7 @@ function Equity({ equity, routine, today }: { equity: EquityView; routine: Stock
             {equity.upcoming.map((v) => (
               <li key={`${v.grant_id}-${v.date}`} className="flex items-baseline justify-between gap-3 py-0.5 text-[13px]">
                 <span className="num w-20 shrink-0 text-xs text-muted">{shortDate(v.date, today)}</span>
-                <span className="min-w-0 flex-1 truncate">
+                <span className="min-w-0 flex-1">
                   {v.ticker} <span className="text-xs text-muted">{v.label}</span>
                 </span>
                 <span className="num shrink-0 text-xs">
@@ -270,7 +288,7 @@ function Grant({ grant: g, today, onDelete }: { grant: GrantView; today: string;
   return (
     <li className="border-b border-line-soft last:border-0">
       <button type="button" className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-1.5 text-left hover:bg-raised" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className="min-w-0 flex-1 truncate text-[13px]">
+        <span className="min-w-0 flex-1 text-[13px]">
           {g.label}
           <span className="ml-2 text-xs text-muted">
             {g.kind.toUpperCase()} · granted {shortDate(g.grant_date, today)}
@@ -323,7 +341,7 @@ function Routine({ routine, today }: { routine: StockRoutine; today: string }) {
         {lots.map((l) => (
           <li key={`${l.source}-${l.date}-${l.account_id}`} className="flex items-baseline justify-between gap-3 py-0.5 text-[13px]">
             <span className="num w-20 shrink-0 text-xs text-muted">{shortDate(l.date, today)}</span>
-            <span className="min-w-0 flex-1 truncate">
+            <span className="min-w-0 flex-1">
               {l.shares} {routine.ticker}
               <span className="ml-2 text-xs text-muted">{lotDetail(l, today)}</span>
             </span>
@@ -461,5 +479,38 @@ function GrantForm({ today, onDone }: { today: string; onDone: () => void }) {
         </button>
       </div>
     </form>
+  );
+}
+
+/** A plan's balance by source from its newest statement: what is Roth, pre-tax and after-tax. */
+/** Statement sources as a phrase: "Pre-tax $9,366 and Roth $15,134". */
+function sourceList(list: { name: string; cents: number }[]): string {
+  const words = list.map((x) => `${x.name.replace(/^Employee /, "").replace(/^Employer /, "employer ").toLowerCase().replace(/\broth\b/g, "Roth")} ${money(x.cents, { whole: true })}`);
+  const text = words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : (words[0] ?? "");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function PlanSources({ st, today }: { st: NonNullable<InvestmentAccount["plan_statement"]>; today: string }) {
+  const treatment = (t: string) => (t === "roth" ? "Roth" : t === "after_tax" ? "After-tax" : "Pre-tax");
+  return (
+    <details className="px-4 pt-1 text-xs">
+      <summary className="cursor-pointer text-muted hover:text-ink">
+        By source <span className="whitespace-nowrap">(statement to {shortDate(st.period_end, today)})</span>
+      </summary>
+      <ul className="mt-1">
+        {st.sources.map((x) => (
+          <li key={x.name} className="flex items-baseline gap-2 py-0.5">
+            <span className="min-w-0 flex-1 truncate">{x.name}</span>
+            <span className="shrink-0 text-muted">{treatment(x.treatment)}</span>
+            <span className="num w-20 shrink-0 text-right">{money(x.balance_cents, { whole: true })}</span>
+          </li>
+        ))}
+      </ul>
+      {st.rate_of_return_pct !== null && (
+        <p className="pb-0.5 text-muted">
+          Your return {st.rate_of_return_pct}% from {shortDate(st.period_start, today)} to {shortDate(st.period_end, today)}.
+        </p>
+      )}
+    </details>
   );
 }

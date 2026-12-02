@@ -1,8 +1,10 @@
 import type { SqlDriver } from "./db/driver.ts";
-import { getSetting } from "./db/seed.ts";
+import { DEFAULT_OWNER_ID, getSetting } from "./db/seed.ts";
 import type { CoreDeps } from "./deps.ts";
 import { addDays } from "./util/money.ts";
 import { TAX_YEARS, taxParams } from "./tax/params.ts";
+import { deferralLimitCents } from "./tax/federal.ts";
+import { contributionsOf, latestPlanStatements, yearToDateStatement } from "./retirementPlan.ts";
 
 /**
  * Net worth and investments (docs/PLAN.md M7): asset classes, allocation,
@@ -177,6 +179,15 @@ export interface InvestmentAccount {
   positions_as_of: string | null;
   /** How the balance divides between Roth and pre-tax, when set. */
   tax_split: TaxSplit | null;
+  /** The newest plan statement read from a document: its period, return, and balance by source. */
+  plan_statement: {
+    document_id: string;
+    period_start: string;
+    period_end: string;
+    rate_of_return_pct: number | null;
+    ending_cents: number | null;
+    sources: { name: string; balance_cents: number; treatment: string; kind: string }[];
+  } | null;
   hidden: boolean;
 }
 
@@ -241,7 +252,7 @@ export async function allocation(db: SqlDriver): Promise<Allocation> {
        AND h.as_of = (SELECT MAX(as_of) FROM holdings WHERE account_id = h.account_id)
      ORDER BY a.name, h.value_cents DESC`,
   );
-  const rawAccounts = await db.all<Omit<InvestmentAccount, "tax_split" | "hidden"> & { tax_split: string | null; hidden: number }>(
+  const rawAccounts = await db.all<Omit<InvestmentAccount, "tax_split" | "hidden" | "plan_statement"> & { tax_split: string | null; hidden: number }>(
     `SELECT a.id, a.name, a.mask, a.subtype, a.tax_treatment, a.tax_treatment_set_by, o.name AS owner_name, a.tax_split, a.hidden,
        COALESCE(b.current_cents, 0) AS balance_cents, b.as_of AS balance_as_of,
        (SELECT SUM(h.value_cents) FROM holdings h WHERE h.account_id = a.id
@@ -253,7 +264,25 @@ export async function allocation(db: SqlDriver): Promise<Allocation> {
      WHERE a.closed_at IS NULL AND a.include_in_net_worth = 1 AND a.type = 'investment'
      ORDER BY balance_cents DESC, a.name`,
   );
-  const accounts: InvestmentAccount[] = rawAccounts.map((a) => ({ ...a, tax_split: parseTaxSplit(a.tax_split), hidden: a.hidden === 1 }));
+  const statements = await latestPlanStatements(db);
+  const accounts: InvestmentAccount[] = rawAccounts.map((a) => {
+    const st = statements.get(a.id);
+    return {
+      ...a,
+      tax_split: parseTaxSplit(a.tax_split),
+      plan_statement: st
+        ? {
+            document_id: st.document_id,
+            period_start: st.period_start,
+            period_end: st.period_end,
+            rate_of_return_pct: st.rate_of_return_pct,
+            ending_cents: st.ending_cents,
+            sources: st.sources.filter((x) => x.balance_cents !== 0).map((x) => ({ name: x.name, balance_cents: x.balance_cents, treatment: x.treatment, kind: x.kind })),
+          }
+        : null,
+      hidden: a.hidden === 1,
+    };
+  });
   const splits = new Map(accounts.filter((a) => a.tax_split).map((a) => [a.id, a.tax_split!]));
   const byClass = new Map<string, number>();
   const byTreatment = new Map<string, number>();
@@ -263,16 +292,14 @@ export async function allocation(db: SqlDriver): Promise<Allocation> {
     if (!split) return add(byTreatment, treatment, v);
     for (const part of divideBySplit(v, split)) add(byTreatment, part.treatment, part.cents);
   };
-  for (const p of positions) {
-    add(byClass, p.asset_class, p.value_cents);
-    addTreatment(p.account_id, p.tax_treatment, p.value_cents);
-  }
+  for (const p of positions) add(byClass, p.asset_class, p.value_cents);
+  // Tax treatment is a property of the account, so it follows balances, as net worth does; the two pages then agree to the cent.
   for (const a of accounts) {
-    if (a.positions_cents !== null || a.balance_cents <= 0) continue;
-    add(byClass, "other", a.balance_cents);
+    if (a.balance_cents <= 0) continue;
+    if (a.positions_cents === null) add(byClass, "other", a.balance_cents);
     addTreatment(a.id, a.tax_treatment, a.balance_cents);
   }
-  const total = [...byClass.values()].reduce((n, v) => n + v, 0);
+  const total = [...byTreatment.values()].reduce((n, v) => n + v, 0);
   return {
     total_cents: total,
     by_asset_class: slices(byClass, (k) => ASSET_CLASS_LABELS[k as AssetClass] ?? k),
@@ -312,6 +339,12 @@ export interface ContributionLine {
   limit_cents: number | null;
   room_cents: number | null;
   note: string;
+  /**
+   * For a 401(k) with a statement for the year: the person's own deferrals
+   * (pre-tax and Roth) against their lower limit, and the year's money by
+   * source, as of the statement's end.
+   */
+  deferral?: { cents: number; limit_cents: number | null; room_cents: number | null; as_of: string; by_source: { name: string; kind: string; cents: number }[] };
 }
 
 const KIND_LABEL: Record<LimitKind, string> = { "401k": "401(k)", ira: "IRAs", hsa: "HSA" };
@@ -319,9 +352,12 @@ const KIND_LABEL: Record<LimitKind, string> = { "401k": "401(k)", ira: "IRAs", h
 /**
  * Money put into retirement accounts and HSAs in a year, by owner and kind,
  * against that year's limits. Counts the cash contributions and deposits the
- * institution reports; it can't tell employee from employer money, so a
- * 401(k) is measured against the limit on all additions.
+ * institution reports, which can't tell employee from employer money, so a
+ * 401(k) is measured against the limit on all additions. A plan statement
+ * for the year adds the split: the person's own deferrals against their
+ * lower limit.
  */
+
 export async function contributions(db: SqlDriver, year: number): Promise<ContributionLine[]> {
   const rows = await db.all<{ id: string; name: string; subtype: string | null; owner_id: string; owner_name: string; cents: number }>(
     `SELECT a.id, a.name, a.subtype, a.owner_id, o.name AS owner_name, SUM(i.amount_cents) AS cents
@@ -375,6 +411,52 @@ export async function contributions(db: SqlDriver, year: number): Promise<Contri
     line.accounts.push({ id: r.id, name: r.name, cents: r.cents });
     line.cents += r.cents;
   }
+  // Plan statements for the year: the person's deferrals, and the year's money where the feed has none.
+  const plans = await db.all<{ id: string; name: string; owner_id: string; owner_name: string; birth_date: string | null }>(
+    `SELECT DISTINCT a.id, a.name, a.owner_id, o.name AS owner_name, p.birth_date
+     FROM retirement_statements r JOIN accounts a ON a.id = r.account_id JOIN owners o ON o.id = a.owner_id LEFT JOIN people p ON p.id = a.owner_id
+     WHERE r.period_start = ? ORDER BY a.name`,
+    [`${year}-01-01`],
+  );
+  const profile = await getSetting<{ birth_year?: number | null }>(db, "plan_profile", {});
+  for (const a of plans) {
+    const st = await yearToDateStatement(db, a.id, year);
+    if (!st) continue;
+    const c = contributionsOf(st);
+    const key = `${a.owner_id}|401k`;
+    let line = lines.get(key);
+    if (!line) {
+      line = {
+        kind: "401k",
+        label: KIND_LABEL["401k"],
+        owner_id: a.owner_id,
+        owner_name: a.owner_name,
+        accounts: [],
+        cents: 0,
+        limit_cents: params ? params.retirementPlans.annualAdditions * 100 : null,
+        room_cents: null,
+        note: "",
+      };
+      lines.set(key, line);
+    }
+    if (!line.accounts.some((x) => x.id === a.id)) {
+      line.accounts.push({ id: a.id, name: a.name, cents: c.additions_cents });
+      line.cents += c.additions_cents;
+    }
+    const birthYear = a.birth_date ? Number(a.birth_date.slice(0, 4)) : a.owner_id === DEFAULT_OWNER_ID ? (profile.birth_year ?? null) : null;
+    const limit = params ? deferralLimitCents(params, birthYear ? year - birthYear : undefined) : null;
+    const prior = line.deferral;
+    const cents = (prior?.cents ?? 0) + c.deferral_cents;
+    line.deferral = {
+      cents,
+      limit_cents: limit,
+      room_cents: limit === null ? null : Math.max(0, limit - cents),
+      as_of: prior && prior.as_of < st.period_end ? prior.as_of : st.period_end,
+      by_source: [...(prior?.by_source ?? []), ...c.by_source],
+    };
+    line.note = params ? "All additions: your deferrals, after-tax money and your employer's." : `No ${year} limits on file.`;
+  }
+
   const out = [...lines.values()];
   for (const l of out) l.room_cents = l.limit_cents === null ? null : Math.max(0, l.limit_cents - l.cents);
   const order: LimitKind[] = ["401k", "ira", "hsa"];

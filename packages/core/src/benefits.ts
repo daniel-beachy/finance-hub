@@ -490,7 +490,7 @@ export async function benefitAlerts(db: SqlDriver, today: string): Promise<Benef
     let message = `${final ? "Last call: " : ""}${b0.person_name}'s ${b0.plan}: ${list(unused)} ${verb} still unused, and ${b0.kind === "account" ? "it runs out" : "it resets"} ${when}.`;
     if (claims?.claims_by) message += ` Claims for it can be filed until ${monthDay(claims.claims_by)}.`;
     if (hints.length) {
-      message += ` ${hints.map((h) => `${dollars(-h.amount_cents)} at ${h.description} on ${h.date}`).join(" and ")} may have used some; tell Claude what was used.`;
+      message += ` ${hints.map((h) => `${dollars(-h.amount_cents)} at ${h.description} on ${monthDay(h.date)}`).join(" and ")} may have used some; tell Claude what was used.`;
     }
     out.push({
       key: `benefit:${b0.person}:${b0.plan.toLowerCase().replace(/[^a-z0-9]+/g, "-")}:${b0.period_end}:${stage}`,

@@ -3,7 +3,7 @@ import type { CashFlowMonth, SpendingBreakdown } from "../api.ts";
 import { BarList, ColumnChart, FlowChart, type FlowNode } from "../components/charts.tsx";
 import { ChevronLeft, ChevronRight } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { money, monthEnd, monthLabel, percent, periodRange, shiftPeriod, txLink } from "../lib/format.ts";
+import { money, monthEnd, monthLabel, percent, periodRange, share, shiftPeriod, txLink } from "../lib/format.ts";
 import { useGet, useStatus } from "../lib/hooks.ts";
 
 export function Spending() {
@@ -112,7 +112,7 @@ function Period({ period, today, setPeriod }: { period: string; today: string; s
                     <span>{g.name}</span>
                     <span className="num">
                       {money(g.total, { whole: true })}
-                      <span className="ml-2 inline-block w-8 text-right text-xs font-normal text-faint">{Math.round((g.total / Math.max(spent, 1)) * 100)}%</span>
+                      <span className="ml-2 inline-block w-8 text-right text-xs font-normal text-faint">{share(g.total, spent)}</span>
                     </span>
                   </Link>
                   <BarList

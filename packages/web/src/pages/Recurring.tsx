@@ -33,7 +33,11 @@ export function Recurring() {
     <>
       <PageHeader
         title="Recurring"
-        sub={`${active.length} active · ${money(yearly, { whole: true })} a year, ${money(subsYearly, { whole: true })} of it subscriptions`}
+        sub={
+          active.length === 0
+            ? "Nothing repeating found yet. Charges show up here after they come around two or three times."
+            : `${active.length} active · ${money(yearly, { whole: true })} a year${subscriptions.length ? `, ${money(subsYearly, { whole: true })} of it subscriptions` : ""}`
+        }
       />
 
       <div className="grid gap-4 md:grid-cols-[1fr_1.4fr]">

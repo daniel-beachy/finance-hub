@@ -1,3 +1,4 @@
+import type { ParsedRetirementStatement } from "./retirementStatement.ts";
 import type { ParsedStockAwards } from "./stockAwards.ts";
 
 /** What document parsers read and return. Amounts are cents. */
@@ -89,6 +90,7 @@ export interface ParsedDocument {
   paychecks?: ParsedPaycheck[];
   ss_statement?: ParsedSsStatement;
   stock_awards?: ParsedStockAwards;
+  retirement_statement?: ParsedRetirementStatement;
   data?: Record<string, unknown>;
 }
 

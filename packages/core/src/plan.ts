@@ -15,6 +15,7 @@ import {
   type RentVsBuyInput,
 } from "./projections/house.ts";
 import { ESTIMATE_NOTICE } from "./projections/notice.ts";
+import { shortDay } from "./util/money.ts";
 import { earnerFromPayroll, payrollYears, savingsFromPayroll, type PayrollYear } from "./payroll.ts";
 import { estimateSocialSecurity, fullRetirementAgeMonths, spousalFactor } from "./projections/socialSecurity.ts";
 import {
@@ -431,7 +432,7 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
     const espp = built.reduce((n, b) => n + b.esppIncomeCents, 0);
     tax = { earners: built.map((b) => b.earner), ...(espp ? { otherOrdinaryIncomeCents: espp } : {}) };
     sources.earners = built
-      .map((b) => `${b.earner.label}: ${b.x.stubs} pay stubs through ${b.x.latest_pay_date}; the rest of the year is ${b.x.remaining_pay_dates.length} more ${b.x.frequency} paychecks like ${b.x.per_period_from ?? "the latest"}${b.x.rsu_rest_of_year_cents ? ", plus RSU vests left this year" : ""}. ${b.check}`)
+      .map((b) => `${b.earner.label}: ${b.x.stubs} pay stubs through ${shortDay(b.x.latest_pay_date)}; the rest of the year is ${b.x.remaining_pay_dates.length} more ${b.x.frequency} paychecks like ${b.x.per_period_from ? `the one on ${shortDay(b.x.per_period_from)}` : "the latest"}${b.x.rsu_rest_of_year_cents ? ", plus RSU vests left this year" : ""}. ${b.check}`)
       .join(" ");
     if (espp) sources.otherOrdinaryIncomeCents = "ESPP shares sold early (disqualifying dispositions), from the pay stubs.";
     const income = await investmentIncome(db, today);

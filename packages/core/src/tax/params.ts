@@ -2,6 +2,14 @@ import raw2026 from "./params/2026.json" with { type: "json" };
 
 export type FilingStatus = "single" | "mfj" | "mfs" | "hoh";
 
+/** A filing status in words, for explanations. */
+export const FILING_STATUS_LABELS: Record<FilingStatus, string> = {
+  single: "single",
+  mfj: "married filing jointly",
+  mfs: "married filing separately",
+  hoh: "head of household",
+};
+
 export const FILING_STATUSES: readonly FilingStatus[] = ["single", "mfj", "mfs", "hoh"];
 
 /** One tax bracket: `rate` applies to taxable income above `from` (whole dollars). */

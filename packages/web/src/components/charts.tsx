@@ -1,7 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { Link, useNavigate } from "react-router";
 import { useWidth } from "../lib/hooks.ts";
-import { money, moneyCompact } from "../lib/format.ts";
+import { money, moneyCompact, share } from "../lib/format.ts";
 
 /*
  * Hand-drawn SVG charts. Quiet by design: hairline grid, 2px lines, a light
@@ -317,7 +317,7 @@ export function BarList({ rows, total, scale }: { rows: BarRow[]; total?: number
               </span>
               <span className="num shrink-0 text-[13px]">
                 {money(r.value, { whole: true })}
-                {total ? <span className="ml-2 inline-block w-8 text-right text-xs text-faint">{Math.round((r.value / total) * 100)}%</span> : null}
+                {total ? <span className="ml-2 inline-block w-8 text-right text-xs text-faint">{share(r.value, total)}</span> : null}
               </span>
             </div>
             <div className="mt-1 h-1.5 rounded-full bg-line-soft">

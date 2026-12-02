@@ -58,7 +58,7 @@ export function Home() {
             </Link>
             <p className="text-[13px] text-muted">
               spent so far
-              {month.typical_to_date_cents > 0 && (
+              {month.typical_to_date_cents > 0 && month.spending_cents !== 0 && (
                 <>
                   , <span className="text-ink">{diff === 0 ? "right at" : `${percent(diff / month.typical_to_date_cents)} ${diff > 0 ? "above" : "below"}`}</span> a typical month by now
                 </>

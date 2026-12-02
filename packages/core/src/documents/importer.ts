@@ -9,13 +9,17 @@ import { benefitsParser } from "./benefits.ts";
 import { classifyDocument } from "./classify.ts";
 import { paystubParser } from "./paystub.ts";
 import { ssStatementParser } from "./ssa.ts";
+import { retirementStatementParser } from "./retirementStatement.ts";
 import { stockAwardsParser } from "./stockAwards.ts";
+import { latestPlanStatements, saveRetirementStatement, splitOf } from "../retirementPlan.ts";
+import { setTaxSplit } from "../mutations.ts";
+import { parseTaxSplit } from "../wealth.ts";
 import { saveStockAwards } from "../equity.ts";
 import { isXlsx } from "../util/xlsx.ts";
 import { type DocumentKind, DocumentParseError, type DocumentParser, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
 
 /** In detection order. Anything no parser reads may still be recognized by `classifyDocument`. */
-export const DOCUMENT_PARSERS: DocumentParser[] = [stockAwardsParser, paystubParser, ssStatementParser, benefitsParser];
+export const DOCUMENT_PARSERS: DocumentParser[] = [stockAwardsParser, retirementStatementParser, paystubParser, ssStatementParser, benefitsParser];
 
 export interface DocumentFile {
   name: string;
@@ -41,6 +45,8 @@ export type DocumentOutcome =
       paychecks_in_file: number;
       /** Awards and vests that were new, for a stock award export. */
       stock_awards?: { awards_added: number; vests_added: number };
+      /** For a retirement plan statement: the account it was matched to, and whether it set that account's Roth and pre-tax split. */
+      plan_statement?: { account_id: string | null; split_set: boolean };
       stored_path: string;
       similar_to?: SimilarDocument;
     }
@@ -226,7 +232,7 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     };
   }
 
-  const person = parsed.person_name || parsed.kind === "paystub" || parsed.kind === "ss_statement" || parsed.kind === "stock_awards" ? await resolvePerson(deps, parsed.person_name) : null;
+  const person = parsed.person_name || parsed.kind === "paystub" || parsed.kind === "ss_statement" || parsed.kind === "stock_awards" || parsed.retirement_statement ? await resolvePerson(deps, parsed.person_name) : null;
   const ext = file.name.match(/\.[A-Za-z0-9]{1,5}$/)?.[0]?.toLowerCase() ?? (isPdf(file.bytes) ? ".pdf" : isXlsx(file.bytes, "x.xlsx") ? ".xlsx" : "");
   const label = parsed.doc_date ? `${parsed.doc_date} ${parsed.title.replace(` ${parsed.doc_date}`, "")}` : parsed.title;
   const rel = `${FOLDERS[parsed.kind]}/${parsed.year ?? "undated"}/${safePart(label)} ${sha.slice(0, 6)}${ext}`;
@@ -240,10 +246,13 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
       ? { paychecks: parsed.paychecks.length }
       : parsed.stock_awards
         ? { awards: parsed.stock_awards.awards.length, vests: parsed.stock_awards.vests.length, as_of: parsed.stock_awards.as_of }
-        : (parsed.data ?? null);
+        : parsed.retirement_statement
+          ? { period_start: parsed.retirement_statement.period_start, period_end: parsed.retirement_statement.period_end, ending_cents: parsed.retirement_statement.summary.ending ?? null }
+          : (parsed.data ?? null);
 
   let added = 0;
   let equity: { awards_added: number; vests_added: number } | null = null;
+  let planStatement: { account_id: string | null; split_set: boolean } | null = null;
   await db.transaction(async () => {
     await db.run(
       `INSERT INTO documents (id, sha256, kind, parser, person, issuer, doc_date, year, title, original_name, source, stored_path,
@@ -258,7 +267,11 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     if (parsed.paychecks && !read.error) added = await savePaychecks(deps, id, person ?? DEFAULT_OWNER_ID, parsed.paychecks);
     if (parsed.ss_statement && !read.error) await saveSsStatement(deps, id, person ?? DEFAULT_OWNER_ID, parsed.ss_statement);
     if (parsed.stock_awards && !read.error) equity = await saveStockAwards(deps, id, person ?? DEFAULT_OWNER_ID, parsed.stock_awards);
+    if (parsed.retirement_statement && !read.error) planStatement = { ...(await saveRetirementStatement(deps, id, person ?? DEFAULT_OWNER_ID, parsed.retirement_statement)), split_set: false };
   });
+  // Assigned inside the transaction's callback, which TypeScript can't follow.
+  const plan = planStatement as { account_id: string | null; split_set: boolean } | null;
+  if (plan?.account_id) plan.split_set = await splitFromStatement(deps, plan.account_id);
   // New vests and awards change the routine reminders and the stock export task.
   if (equity) await refreshAlerts(deps);
   if (added) await linkPaycheckDeposits(deps);
@@ -277,9 +290,27 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     paychecks_added: added,
     paychecks_in_file: parsed.paychecks?.length ?? 0,
     ...(equity ? { stock_awards: equity } : {}),
+    ...(plan ? { plan_statement: plan } : {}),
     stored_path: stored,
     ...(similar ? { similar_to: similar } : {}),
   };
+}
+
+/**
+ * Set a plan account's Roth and pre-tax split from its newest statement, when
+ * that statement is newer than the split on file. Undoable like any edit; a
+ * split entered by hand after the statement stays.
+ */
+export async function splitFromStatement(deps: CoreDeps, accountId: string): Promise<boolean> {
+  const latest = (await latestPlanStatements(deps.db)).get(accountId);
+  if (!latest) return false;
+  const rows = await deps.db.all<{ tax_split: string | null }>("SELECT tax_split FROM accounts WHERE id = ?", [accountId]);
+  const current = parseTaxSplit(rows[0]?.tax_split);
+  if (current && current.as_of >= latest.period_end) return false;
+  const split = splitOf(latest);
+  if (split.roth_cents + split.traditional_cents <= 0) return false;
+  await setTaxSplit(deps, accountId, { ...split, as_of: latest.period_end }, { actor: "user", tool: "plan_statement" });
+  return true;
 }
 
 async function savePaychecks(deps: CoreDeps, documentId: string, person: string, paychecks: ParsedPaycheck[]): Promise<number> {

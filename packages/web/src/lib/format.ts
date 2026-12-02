@@ -40,6 +40,20 @@ export function localDay(iso: string): string {
 }
 
 /** Nov 3, or Nov 3, 2025 when the year differs from `today`. */
+/** A part of a whole as a whole percent; a sliver reads "<1%", not "0%". */
+export function share(part: number, whole: number): string {
+  if (!whole || !part) return "0%";
+  const pct = (part / whole) * 100;
+  return Math.abs(pct) < 1 ? "<1%" : `${Math.round(pct)}%`;
+}
+
+/** A moment as "Dec 1, 1:07 PM", with the year when it isn't this year. */
+export function moment(iso: string): string {
+  const d = new Date(iso);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d.toLocaleString("en-US", { month: "short", day: "numeric", year: sameYear ? undefined : "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 export function shortDate(date: string, today?: string): string {
   const sameYear = today ? date.slice(0, 4) === today.slice(0, 4) : false;
   return parse(date).toLocaleDateString("en-US", { month: "short", day: "numeric", year: sameYear ? undefined : "numeric" });

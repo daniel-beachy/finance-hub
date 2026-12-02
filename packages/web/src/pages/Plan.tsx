@@ -101,6 +101,8 @@ interface Scenario {
   updated_at: string;
 }
 
+const FILING: Record<string, string> = { mfj: "married filing jointly", single: "single", hoh: "head of household", mfs: "married filing separately" };
+
 const MISSING_LABELS: Record<string, string> = {
   birth_year: "Birth year",
   annual_savings: "Yearly savings by account type",
@@ -331,13 +333,19 @@ function FanChart({ bands, marker, height = 220 }: { bands: Band[]; marker: numb
 }
 
 function Assumptions({ sources, items }: { sources: Record<string, string>; items: string[] }) {
-  const entries = Object.values(sources);
-  if (entries.length + items.length === 0) return null;
+  // Each source is named, so "Entered in the profile." says which input it was; repeated sentences show once.
+  const name = (key: string) => {
+    const words = key.replace(/Cents$/, "").replace(/([A-Z])/g, " $1").toLowerCase().trim();
+    return words.charAt(0).toUpperCase() + words.slice(1);
+  };
+  const entries = Object.entries(sources).map(([k, v]) => `${name(k)}: ${v.charAt(0).toLowerCase()}${v.slice(1)}`);
+  const all = [...new Set([...entries, ...items])];
+  if (all.length === 0) return null;
   return (
     <details className="group px-4 pt-1 pb-3 text-xs text-muted">
       <summary className="cursor-pointer select-none hover:text-ink">Where the numbers come from</summary>
       <ul className="mt-1.5 list-disc space-y-1 pl-4">
-        {[...entries, ...items].map((s) => (
+        {all.map((s) => (
           <li key={s}>{s}</li>
         ))}
       </ul>
@@ -435,6 +443,8 @@ const EARNER_FIELDS: [keyof Earner, string][] = [
 ];
 
 const dollars = (cents: number | undefined | null) => (cents ? String(cents / 100) : "");
+/** A derived amount shown as a placeholder: "$57,937". */
+const hint = (cents: number | undefined | null) => (cents ? money(cents, { whole: true }) : undefined);
 
 function EarnerForm({ profile, onDone }: { profile: Profile; onDone: () => void }) {
   const start = profile.tax?.earners.length ? profile.tax.earners : [{ label: "Me", regularPay: { toDateCents: 0, restOfYearCents: 0 }, federalWithholdingToDateCents: 0 }];
@@ -527,11 +537,11 @@ interface Calc {
 }
 
 const HOME: Calc["fields"] = [
-  ["priceCents", "Price", "money", "450000"],
-  ["downPaymentCents", "Down payment", "money", "90000"],
+  ["priceCents", "Price", "money", "450,000"],
+  ["downPaymentCents", "Down payment", "money", "90,000"],
   ["annualRate", "Mortgage rate %", "pct", "6.5"],
   ["propertyTaxRate", "Property tax % a year", "pct", "1.0"],
-  ["insuranceAnnualCents", "Insurance a year", "money", "1800"],
+  ["insuranceAnnualCents", "Insurance a year", "money", "1,800"],
   ["hoaMonthlyCents", "HOA a month", "money", "0"],
 ];
 
@@ -542,12 +552,12 @@ const CALCS: Calc[] = [
     label: "Afford",
     fields: [...HOME.filter(([k]) => k !== "priceCents"), ["grossMonthlyIncomeCents", "Gross income a month (blank: from pay)", "money", ""], ["monthlyDebtsCents", "Other debt payments a month", "money", "0"]],
   },
-  { kind: "rent_vs_buy", label: "Rent or buy", fields: [...HOME, ["rentMonthlyCents", "Rent a month", "money", "2500"], ["horizonYears", "Years you'd stay", "int", "10"]] },
+  { kind: "rent_vs_buy", label: "Rent or buy", fields: [...HOME, ["rentMonthlyCents", "Rent a month", "money", "2,500"], ["horizonYears", "Years you'd stay", "int", "10"]] },
   {
     kind: "payoff_vs_invest",
     label: "Pay off or invest",
     fields: [
-      ["balanceCents", "Mortgage balance", "money", "300000"],
+      ["balanceCents", "Mortgage balance", "money", "300,000"],
       ["annualRate", "Rate %", "pct", "6.5"],
       ["remainingMonths", "Months left", "int", "300"],
       ["extraMonthlyCents", "Extra a month", "money", "500"],
@@ -557,11 +567,11 @@ const CALCS: Calc[] = [
     kind: "refinance",
     label: "Refinance",
     fields: [
-      ["balanceCents", "Balance", "money", "300000"],
+      ["balanceCents", "Balance", "money", "300,000"],
       ["currentRate", "Current rate %", "pct", "7"],
       ["remainingMonths", "Months left", "int", "330"],
       ["newRate", "New rate %", "pct", "6"],
-      ["closingCostsCents", "Closing costs", "money", "6000"],
+      ["closingCostsCents", "Closing costs", "money", "6,000"],
     ],
   },
 ];
@@ -592,8 +602,14 @@ function House() {
   const calc = CALCS[tab]!;
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const current = { ...Object.fromEntries(calc.fields.map(([k, , , v]) => [k, v])), ...values[calc.kind] };
-  const overrides = useDebounced(toOverrides(calc, current), 250);
-  const run = useRun<Record<string, unknown>>(calc.kind, overrides);
+  // The tab and its inputs settle together, so a tab switch never sends one calculator's inputs to another.
+  const settled = JSON.parse(useDebounced(JSON.stringify({ kind: calc.kind, overrides: toOverrides(calc, current) }), 250)) as {
+    kind: string;
+    overrides: Record<string, unknown> | null;
+  };
+  const overrides = settled.kind === calc.kind ? settled.overrides : null;
+  const typed = toOverrides(calc, current);
+  const run = useRun<Record<string, unknown>>(settled.kind, overrides);
   const edit = useEdit();
   const fresh = run.data?.kind === calc.kind ? run.data : undefined;
 
@@ -643,7 +659,7 @@ function House() {
           ))}
         </div>
         <div className="min-w-0">
-          {overrides === null ? (
+          {typed === null ? (
             <p className="text-[13px] text-muted">Fill in every box with a number.</p>
           ) : run.error ? (
             <ErrorNote error={run.error} />
@@ -782,14 +798,14 @@ function Scenarios() {
         <ul className="pt-1 pb-1.5 text-[13px]">
           {list.map((s) => (
             <li key={s.id} className="group flex items-baseline gap-3 border-b border-line-soft px-4 py-1.5 last:border-0">
-              <span className="min-w-0 flex-1 truncate" title={s.name}>
+              <span className="min-w-0 flex-1 break-words">
                 {s.name}
-                <span className="ml-1.5 text-xs text-faint">{s.kind}</span>
+                <span className="ml-1.5 whitespace-nowrap text-xs text-faint">{s.kind.replace(/_/g, " ")}</span>
               </span>
               <span className="num shrink-0">{headline(s)}</span>
               <button
                 type="button"
-                className="shrink-0 text-xs text-faint opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-ink"
+                className="shrink-0 text-xs text-faint hover:text-alert focus:opacity-100 md:opacity-0 md:group-hover:opacity-100"
                 aria-label={`Delete ${s.name}`}
                 onClick={() => edit.mutate({ path: `/api/scenarios/${s.id}`, method: "DELETE", message: `Deleted "${s.name}"` })}
               >
@@ -838,11 +854,11 @@ function ProfileCard({ data }: { data: PlanData }) {
   const fromData = {
     birth_year: p.birth_year ? undefined : String(thisYear - derived.currentAge),
     state: p.state ? undefined : (data.tax.input?.state ?? undefined),
-    ss_benefit: p.social_security || !derived.socialSecurity ? undefined : dollars(derived.socialSecurity.annualBenefitCents),
-    traditional: p.annual_savings ? undefined : dollars(derived.annualSavings.traditionalCents),
-    roth: p.annual_savings ? undefined : dollars(derived.annualSavings.rothCents),
-    hsa: p.annual_savings ? undefined : dollars(derived.annualSavings.hsaCents),
-    taxable: p.annual_savings ? undefined : dollars(derived.annualSavings.taxableCents),
+    ss_benefit: p.social_security || !derived.socialSecurity ? undefined : hint(derived.socialSecurity.annualBenefitCents),
+    traditional: p.annual_savings ? undefined : hint(derived.annualSavings.traditionalCents),
+    roth: p.annual_savings ? undefined : hint(derived.annualSavings.rothCents),
+    hsa: p.annual_savings ? undefined : hint(derived.annualSavings.hsaCents),
+    taxable: p.annual_savings ? undefined : hint(derived.annualSavings.taxableCents),
   } as Partial<Record<keyof ReturnType<typeof initial>, string>>;
   const cents = (s: string) => (s.trim() === "" ? 0 : parseDollars(s));
   const num = (s: string) => (s.trim() === "" ? null : Number(s));
@@ -884,7 +900,7 @@ function ProfileCard({ data }: { data: PlanData }) {
     <Card title="Profile">
       <details open={incomplete} className="group">
         <summary className="cursor-pointer select-none px-4 pt-2 pb-3 text-[13px] text-muted hover:text-ink">
-          {incomplete ? "A few facts the projections need" : `Born ${p.birth_year}, retiring at ${p.retirement_age}, ${p.filing_status.toUpperCase()}${p.state ? `, ${p.state}` : ""}. Change…`}
+          {incomplete ? "A few facts the projections need" : `Born ${p.birth_year}, retiring at ${p.retirement_age}, ${FILING[p.filing_status] ?? p.filing_status}${p.state ? `, ${p.state}` : ""}. Change…`}
         </summary>
         <div className="grid gap-1.5 px-4 pb-3 text-[13px]">
           {field("birth_year", "Birth year", "w-20", "1990")}

@@ -1,7 +1,7 @@
 import { ESTIMATE_NOTICE } from "../projections/notice.ts";
 import { type EsppDisposition, type EsppResult, esppDisposition } from "./espp.ts";
 import { applyRate, roundDiv, roundToDollar, scaled, unscale } from "./math.ts";
-import { type Bracket, type FilingStatus, type TaxParams, taxParams } from "./params.ts";
+import { type Bracket, FILING_STATUS_LABELS, type FilingStatus, type TaxParams, taxParams } from "./params.ts";
 import { STATE_TAX_NOT_MODELED, type StateTax, type StateTaxResult } from "./state.ts";
 
 /**
@@ -606,7 +606,7 @@ export function computeFederalTax(input: FederalTaxInput): FederalTaxResult {
 
   const assumptions = [
     `Tax year ${input.year} federal amounts from IRS Rev. Proc. 2025-32, Notice 2025-67, Rev. Proc. 2025-19, Publication 15 and Pub. L. 119-21; each number's source is in tax/params/${input.year}.json.`,
-    `Filing status: ${input.filingStatus}. Deduction used: ${result.deduction.used}.`,
+    `Filing status: ${FILING_STATUS_LABELS[input.filingStatus]}. Deduction used: ${result.deduction.used}.`,
     result.rounding === "form1040"
       ? "Rounded as on Form 1040: whole dollars, with the Tax Table for taxable income under $100,000."
       : "Bracket formulas applied to the cent, without the Tax Table's $50 bands, so the filed return can differ by a few dollars.",

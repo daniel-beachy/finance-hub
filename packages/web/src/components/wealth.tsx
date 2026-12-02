@@ -66,11 +66,16 @@ export function ShareBars({ rows }: { rows: ShareRow[] }) {
 }
 
 /** How far a contribution has got toward its limit. The amounts are in the text beside it. */
-export function Meter({ value, limit }: { value: number; limit: number }) {
+/** Progress toward a limit. Past the limit the bar turns the alert color. */
+export function Meter({ value, limit, tone = "series-1" }: { value: number; limit: number; tone?: "series-1" | "series-2" }) {
   const ratio = limit > 0 ? Math.min(value / limit, 1) : 0;
+  const over = limit > 0 && value > limit;
   return (
     <div className="mt-1.5 h-1.5 rounded-full bg-line-soft" aria-hidden="true">
-      <div className="h-1.5 rounded-full bg-series-1" style={{ width: `${Math.max(ratio * 100, value > 0 ? 0.8 : 0)}%` }} />
+      <div
+        className={`h-1.5 rounded-full ${over ? "bg-alert" : tone === "series-2" ? "bg-series-2" : "bg-series-1"}`}
+        style={{ width: `${Math.max(ratio * 100, value > 0 ? 0.8 : 0)}%` }}
+      />
     </div>
   );
 }

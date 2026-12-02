@@ -59,3 +59,5 @@ export * from "./projections/socialSecurity.ts";
 export * from "./tax/whatif.ts";
 export * from "./benefits.ts";
 export * from "./documents/benefits.ts";
+export * from "./documents/retirementStatement.ts";
+export * from "./retirementPlan.ts";

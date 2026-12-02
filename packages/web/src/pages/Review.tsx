@@ -142,7 +142,7 @@ export function Review() {
                     <span className="num w-12 shrink-0 text-xs text-faint">{shortDate(t.posted_date, today)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{t.label}</span>
-                      {t.note && <span className="block truncate text-xs text-muted">{t.note}</span>}
+                      {t.note && <span className="block text-xs text-muted">{t.note}</span>}
                       <span className="mt-0.5 flex flex-wrap gap-1">
                         <Marks tx={t} reasons />
                       </span>

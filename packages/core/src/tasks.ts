@@ -49,7 +49,9 @@ export async function manualTasks(db: SqlDriver, today: string): Promise<ManualT
   if (split) out.push(split);
   const manual = await manualBalanceTask(db, today);
   if (manual) out.push(manual);
-  return out.sort((a, b) => (a.status === b.status ? 0 : a.status === "due" ? -1 : 1));
+  // Due first, longest overdue at the top; then by when each comes due.
+  const when = (t: ManualTask) => (t.status === "due" ? t.due_since : t.next_due) ?? "9999";
+  return out.sort((a, b) => (a.status === b.status ? when(a).localeCompare(when(b)) : a.status === "due" ? -1 : 1));
 }
 
 /** Days after an annual award's anniversary before the portal usually shows the new award. */
@@ -131,7 +133,8 @@ async function payStubTask(db: SqlDriver, today: string): Promise<ManualTask | n
   const next =
     remainingPayDates(latest.pay_date, frequency)[0] ??
     (step ? addDays(latest.pay_date, step) : (remainingPayDates(`${Number(latest.pay_date.slice(0, 4)) + 1}-01-01`, frequency)[0] ?? null));
-  const grace = 3;
+  // Payroll sites post a stub by payday, so it's due the day after.
+  const grace = 1;
   const base = {
     id: "pay_stub" as const,
     title: "Download the latest pay stub",
@@ -145,7 +148,7 @@ async function payStubTask(db: SqlDriver, today: string): Promise<ManualTask | n
   if (next && addDays(next, grace) <= today) {
     return { ...base, status: "due", due_since: addDays(next, grace), next_due: null, why: `The ${short(next)} pay stub isn't in yet (the last one is from ${short(latest.pay_date)}).` };
   }
-  return { ...base, status: "ok", due_since: null, next_due: next ? addDays(next, grace) : null, why: `Latest stub: ${short(latest.pay_date)}.${next ? ` Next payday ${short(next)}.` : ""}` };
+  return { ...base, status: "ok", due_since: null, next_due: next ? addDays(next, grace) : null, why: `Latest stub: ${short(latest.pay_date)}.${next ? (next <= today ? ` The ${short(next)} stub is due tomorrow.` : ` Next payday ${short(next)}.`) : ""}` };
 }
 
 async function ssTasks(db: SqlDriver, today: string): Promise<ManualTask[]> {
@@ -212,13 +215,13 @@ async function splitTask(db: SqlDriver, today: string): Promise<ManualTask | nul
   return {
     id: "401k_split",
     title: "Read the 401(k) balance by source",
-    how: "NetBenefits → the 401(k) → Statements: download the quarterly statement PDF (it lists the balance and this year's contributions by source: pre-tax, Roth, after-tax, employer). Save it to Downloads; it's kept with your documents. Or give Claude the two totals from the balance-by-source page. Part of the quarterly update.",
+    how: "On the plan's site, open the 401(k)'s statements, choose the year to date, and print the statement to PDF in Downloads. It carries the balance by source and this year's contributions by source, and sets the Roth and pre-tax split by itself within the hour. Part of the quarterly update.",
     status: isDue ? "due" : "ok",
     due_since: isDue ? (due ?? null) : null,
     next_due: isDue ? null : due,
     last_done: oldest,
     cadence: "Each quarter",
-    why: oldest ? (isDue ? `Last read ${short(oldest)}.` : `Read ${short(oldest)}.`) : "Not read yet, so the whole 401(k) counts under one tax treatment.",
+    why: oldest ? (isDue ? `Last read ${short(oldest)}.` : `Read ${short(oldest)}.`) : "Not read yet, so the whole 401(k) counts under one tax treatment. Importing the statement sets it.",
     alert: false,
   };
 }

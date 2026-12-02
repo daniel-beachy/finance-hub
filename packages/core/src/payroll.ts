@@ -2,7 +2,7 @@ import type { SqlDriver } from "./db/driver.ts";
 import type { PayLineKind } from "./documents/types.ts";
 import type { Balances } from "./projections/retirement.ts";
 import type { EarnerInput, Split } from "./tax/federal.ts";
-import { addDays } from "./util/money.ts";
+import { addDays, shortDay } from "./util/money.ts";
 import { type EquityView, equityView } from "./wealth.ts";
 
 /**
@@ -278,7 +278,7 @@ export function savingsFromPayroll(years: PayrollYear[], rsuNetShare = 0.78): { 
     // Shares withheld for tax show up as the stub's tax offset; the rest were kept.
     const keptShare = stock > 0 && p.rsu_tax_offset_ytd_cents > 0 ? Math.max(0, 1 - p.rsu_tax_offset_ytd_cents / stock) : rsuNetShare;
     s.taxableCents += get(f, "espp") + Math.round((stock + p.rsu_rest_of_year_cents) * keptShare);
-    parts.push(`${firstName(p.person_name, p.person)}: ${p.stubs} stubs through ${p.latest_pay_date}, plus ${p.remaining_pay_dates.length} more ${p.frequency} paychecks like the one on ${p.per_period_from ?? "file"}`);
+    parts.push(`${firstName(p.person_name, p.person)}: ${p.stubs} stubs through ${shortDay(p.latest_pay_date)}, plus ${p.remaining_pay_dates.length} more ${p.frequency} paychecks like the one on ${p.per_period_from ? shortDay(p.per_period_from) : "file"}`);
   }
   return {
     savings: s,

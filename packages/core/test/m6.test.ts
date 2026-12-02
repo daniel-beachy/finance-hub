@@ -142,12 +142,12 @@ describe("M6 on the demo household", () => {
 
   it("raises exactly the planted alerts, with no false duplicate", async () => {
     expect(await alertKinds()).toEqual([
-      "duplicate: Blue Door Pizza charged $42.50 on 2026-10-29 and again on 2026-10-30, both on Harbor Rewards Card.",
+      "duplicate: Blue Door Pizza charged $42.50 on Oct 29 and again on Oct 30, both on Harbor Rewards Card.",
       "fee: $12.00 on Everyday Checking: MONTHLY MAINTENANCE FEE.",
       "large: $1,899.00 at Volt Electronics, over 3 times its usual $52.13.",
-      "missed_recurring: PetPal Insurance usually charges $24.50 a month and was due 2026-11-01, but nothing has arrived. Cancelled, or a card change?",
-      "new_merchant: Qk Zrx Holdings charged $49.99 on 2026-11-02, the first charge from them.",
-      "new_subscription: Wavelength Radio, $8.99 a month since 2026-08-28.",
+      "missed_recurring: PetPal Insurance usually charges $24.50 a month and was due Nov 1, but nothing has arrived. Cancelled, or a card change?",
+      "new_merchant: Qk Zrx Holdings charged $49.99 on Nov 2, the first charge from them.",
+      "new_subscription: Wavelength Radio, $8.99 a month since Aug 28.",
       "price_increase: Streamly went up from $15.99 to $17.99 a month.",
     ]);
   });

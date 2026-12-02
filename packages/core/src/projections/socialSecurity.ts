@@ -114,7 +114,7 @@ export function estimateSocialSecurity(input: SocialSecurityInput): SocialSecuri
     indexed.push(future);
     futureYears++;
   }
-  if (futureYears) notes.push(`${futureYears} more working year(s) at $${Math.round(future).toLocaleString("en-US")} (today's wage level) until age ${input.stopWorkingAge}.`);
+  if (futureYears) notes.push(`${futureYears} more working year${futureYears === 1 ? "" : "s"} at $${Math.round(future).toLocaleString("en-US")} (today's wage level) until age ${input.stopWorkingAge}.`);
   const top = indexed.sort((a, b) => b - a).slice(0, 35);
   const aime = Math.floor(top.reduce((n, x) => n + x, 0) / (35 * 12));
   const pia = Math.floor((0.9 * Math.min(aime, b1) + 0.32 * Math.max(0, Math.min(aime, b2) - b1) + 0.15 * Math.max(0, aime - b2)) * 10) / 10;

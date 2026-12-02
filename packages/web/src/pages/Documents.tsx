@@ -187,9 +187,9 @@ function Task({ t, today }: { t: ManualTask; today: string }) {
   return (
     <li className="border-b border-line-soft last:border-0">
       <button type="button" className="flex w-full cursor-pointer items-baseline gap-3 px-4 py-1.5 text-left hover:bg-raised" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span className={`min-w-0 flex-1 truncate text-[13px] ${t.status === "due" ? "" : "text-muted"}`}>{t.title}</span>
+        <span className={`min-w-0 flex-1 text-[13px] ${t.status === "due" ? "" : "text-muted"}`}>{t.title}</span>
         <span className={`shrink-0 text-xs ${t.status === "due" ? "text-alert" : "text-muted"}`}>
-          {t.status === "due" ? `due${t.due_since ? ` since ${shortDate(t.due_since, today)}` : ""}` : t.next_due ? `next ${shortDate(t.next_due, today)}` : t.cadence}
+          {t.status === "due" ? `due${t.due_since ? ` since ${shortDate(t.due_since, today)}` : " now"}` : t.next_due ? `next ${shortDate(t.next_due, today)}` : t.cadence}
         </span>
       </button>
       {open && (
@@ -258,14 +258,25 @@ function Paychecks({ rows, today, year }: { rows: Paycheck[]; today: string; yea
         <Empty>No pay stubs yet. Save them as PDFs in Downloads, or drop them on the Accounts page.</Empty>
       ) : (
         <ul className="pb-1.5">
+          <li className="flex items-center gap-3 px-4 pt-1 pb-0.5 text-[11px] text-faint" aria-hidden="true">
+            <span className="w-16 shrink-0">Paid</span>
+            <span className="min-w-0 flex-1">
+              <span className="hidden sm:inline">Employer</span>
+            </span>
+            <span className="w-24 text-right">Gross</span>
+            <span className="w-24 text-right">Net</span>
+            <span className="hidden w-28 text-right sm:inline">Deposit</span>
+          </li>
           {rows.map((r) => (
             <li key={r.id}>
-              <button type="button" className="flex w-full items-center gap-3 px-4 py-1.5 text-left text-[13px] hover:bg-raised" onClick={() => setOpen(open === r.id ? null : r.id)}>
+              <button type="button" aria-expanded={open === r.id} className="flex w-full items-center gap-3 px-4 py-1.5 text-left text-[13px] hover:bg-raised" onClick={() => setOpen(open === r.id ? null : r.id)}>
                 <span className="num w-16 shrink-0 text-xs text-faint">{shortDate(r.pay_date, today)}</span>
-                <span className="min-w-0 flex-1 truncate">{r.employer}</span>
+                <span className="min-w-0 flex-1 truncate">
+                  <span className="hidden sm:inline">{r.employer}</span>
+                </span>
                 <span className="num w-24 text-right text-muted">{money(r.gross_cents)}</span>
                 <span className="num w-24 text-right">{money(r.net_cents)}</span>
-                <span className="w-24 text-right text-xs text-faint">{r.transaction_id ? "deposit found" : r.deposit_mask ? `to ••${r.deposit_mask}` : ""}</span>
+                <span className="hidden w-28 whitespace-nowrap text-right text-xs text-faint sm:inline">{r.transaction_id ? "deposit found" : r.deposit_mask ? `to ••${r.deposit_mask}` : ""}</span>
               </button>
               {open === r.id && <StubLines id={r.id} documentId={r.document_id} />}
             </li>
@@ -326,7 +337,7 @@ function BenefitsCard({ rows, today }: { rows: Benefit[]; today: string }) {
                   .map((b) => (
                     <li key={b.id}>
                       <button type="button" className="flex w-full items-baseline gap-3 rounded-md py-1 text-left text-[13px] hover:bg-raised" onClick={() => setOpen(open === b.id ? null : b.id)}>
-                        <span className="min-w-0 flex-1 truncate">
+                        <span className="min-w-0 flex-1">
                           {b.name} <span className="text-xs text-faint">{b.plan}</span>
                         </span>
                         <span className="num text-right">{left(b)}</span>
@@ -384,7 +395,7 @@ function BenefitDetail({ b, today }: { b: Benefit; today: string }) {
           {b.uses.map((u) => (
             <li key={u.id} className="flex gap-3">
               <span className="num w-16 text-faint">{shortDate(u.used_on, today)}</span>
-              <span className="min-w-0 flex-1 truncate">{u.note ?? "Used"}</span>
+              <span className="min-w-0 flex-1">{u.note ?? "Used"}</span>
               <span className="num">{u.amount_cents !== null ? money(u.amount_cents) : `${u.visits} visit${u.visits === 1 ? "" : "s"}`}</span>
             </li>
           ))}
@@ -396,7 +407,7 @@ function BenefitDetail({ b, today }: { b: Benefit; today: string }) {
           {b.possible_uses.map((p) => (
             <div key={p.transaction_id} className="flex items-center gap-3 py-0.5">
               <span className="num w-16 text-faint">{shortDate(p.date, today)}</span>
-              <span className="min-w-0 flex-1 truncate">{p.description}</span>
+              <span className="min-w-0 flex-1">{p.description}</span>
               <span className="num">{money(p.amount_cents)}</span>
               <button
                 type="button"
@@ -449,7 +460,7 @@ function SocialSecurityCard({ s }: { s: SocialSecurity }) {
   }
   const pick = s.by_claim_age.filter((r) => [62, 67, 70].includes(r.claim_age));
   return (
-    <Card title="Social Security" action={st?.statement_date ? <span className="text-xs text-faint">statement of {st.statement_date}</span> : undefined}>
+    <Card title="Social Security" action={st?.statement_date ? <span className="text-xs text-faint">statement of {shortDate(st.statement_date)}</span> : undefined}>
       {pick.length > 0 && (
         <div className="grid grid-cols-3 gap-2 px-4 pt-2">
           {pick.map((r) => (
@@ -523,8 +534,8 @@ function DocumentList({ docs, available }: { docs: DocumentView[]; available: bo
               <ul className="pb-1">
                 {groups.get(k)!.map((d) => (
                   <li key={d.id} className="flex items-center gap-3 py-1 text-[13px]">
-                    <span className="num w-20 shrink-0 text-xs text-faint">{d.doc_date ?? d.year ?? ""}</span>
-                    <a className="min-w-0 flex-1 truncate hover:underline" href={`/api/documents/${d.id}/file`} target="_blank" rel="noreferrer" title={d.original_name}>
+                    <span className="num w-24 shrink-0 whitespace-nowrap text-xs text-faint">{d.doc_date ? shortDate(d.doc_date) : (d.year ?? "")}</span>
+                    <a className="min-w-0 flex-1 break-words hover:underline" href={`/api/documents/${d.id}/file`} target="_blank" rel="noreferrer" title={d.original_name}>
                       {d.title}
                     </a>
                     {d.status === "error" && <span className="text-xs text-alert" title={d.message ?? ""}>couldn't read</span>}

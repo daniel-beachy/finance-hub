@@ -32,14 +32,14 @@ export function SyncHistory({ days = 14 }: { days?: number }) {
   const dates = rows[0]!.days.map((d) => d.date);
   const used = new Set(rows.flatMap((r) => r.days.map((d) => d.status)));
   return (
-    <Card title={`Daily sync, last ${days} days`} className="mt-4">
+    <Card title={<>Daily sync, last <span className="sm:hidden">{Math.min(days, 7)}</span><span className="hidden sm:inline">{days}</span> days</>} className="mt-4">
       <div className="overflow-x-auto px-4 pt-3 pb-3">
         <table className="border-separate border-spacing-[3px] text-[13px]">
           <thead>
             <tr>
               <th className="sr-only">Bank</th>
               {dates.map((date, i) => (
-                <th key={date} scope="col" className="w-6 text-center text-[11px] font-normal text-faint" title={dayLabel(date)}>
+                <th key={date} scope="col" className={`w-6 text-center text-[11px] font-normal text-faint ${i < dates.length - 7 ? "hidden sm:table-cell" : ""}`} title={dayLabel(date)}>
                   {i === dates.length - 1 ? "Today" : weekday(date)}
                 </th>
               ))}
@@ -51,8 +51,8 @@ export function SyncHistory({ days = 14 }: { days?: number }) {
                 <th scope="row" className="whitespace-nowrap pr-3 text-left font-normal">
                   {r.institution_name}
                 </th>
-                {r.days.map((d) => (
-                  <td key={d.date} className="p-0">
+                {r.days.map((d, i) => (
+                  <td key={d.date} className={`p-0 ${i < r.days.length - 7 ? "hidden sm:table-cell" : ""}`}>
                     <span
                       role="img"
                       title={describe(r.institution_name, d)}
@@ -68,7 +68,8 @@ export function SyncHistory({ days = 14 }: { days?: number }) {
           </tbody>
         </table>
         <p className="mt-1 text-[11px] text-faint">
-          {dayLabel(dates[0]!)} to {dayLabel(dates[dates.length - 1]!)}. It runs at 06:30 and retries every hour until each bank gets through.
+          <span className="hidden sm:inline">{dayLabel(dates[0]!)}</span>
+          <span className="sm:hidden">{dayLabel(dates[Math.max(0, dates.length - 7)]!)}</span> to {dayLabel(dates[dates.length - 1]!)}. It runs at 6:30 AM and retries every hour until each bank gets through.
         </p>
         <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
           {(Object.keys(STATE) as SyncDay["status"][])

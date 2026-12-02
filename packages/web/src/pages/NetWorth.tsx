@@ -30,8 +30,11 @@ export function NetWorth() {
   const change = first ? breakdown.net_cents - first.net_cents : 0;
   const firstLive = history.find((p) => p.source === "live");
   const fromSnapshots = history.filter((p) => p.source === "snapshot").length;
-  const point = (date: string) =>
-    new Date(`${date}T12:00:00`).toLocaleDateString("en-US", date === today ? { month: "short", day: "numeric" } : { month: "short", year: "2-digit" });
+  const point = (date: string) => {
+    const d = new Date(`${date}T12:00:00`);
+    if (date === today) return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return `${d.toLocaleDateString("en-US", { month: "short" })} '${String(d.getFullYear()).slice(2)}`;
+  };
 
   const meta = new Map(breakdown.accounts.map((a) => [a.id, a]));
   const rows: Row[] = data.accounts.map((a) => {
@@ -139,7 +142,7 @@ export function NetWorth() {
             </li>
             {left.map((a) => (
               <li key={a.id} className="flex items-baseline justify-between gap-3 px-4 py-1 text-muted">
-                <span className="min-w-0 truncate">{a.name}</span>
+                <span className="min-w-0 break-words">{a.name}</span>
                 <span className="num">{money(a.current_cents)}</span>
               </li>
             ))}
@@ -184,7 +187,7 @@ function Accounts({ rows: all, today }: { rows: Row[]; today: string }) {
               aria-expanded={open === a.id}
               onClick={() => setOpen(open === a.id ? null : a.id)}
             >
-              <span className="min-w-0 flex-1 truncate text-[13.5px]">
+              <span className="min-w-0 flex-1 break-words text-[13.5px]">
                 {a.name}
                 {a.mask && <span className="text-faint"> ··{a.mask}</span>}
                 <span className="ml-2 text-xs text-muted">

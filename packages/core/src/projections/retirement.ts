@@ -1,6 +1,6 @@
 import { incomeTax } from "../tax/federal.ts";
 import { applyRate } from "../tax/math.ts";
-import { type FilingStatus, type TaxParams, taxParams } from "../tax/params.ts";
+import { FILING_STATUS_LABELS, type FilingStatus, type TaxParams, taxParams } from "../tax/params.ts";
 import { createRng } from "../util/rng.ts";
 import { ESTIMATE_NOTICE } from "./notice.ts";
 
@@ -329,7 +329,7 @@ function assumptionsFor(input: RetirementInput, portfolio: Portfolio, extra: str
   const dollars = (c: number): string => `$${Math.round(c / 100).toLocaleString("en-US")}`;
   const ss = input.socialSecurity;
   return [
-    `Age ${input.currentAge} now, retiring at ${input.retirementAge}, planning to age ${input.endAge}. Filing status ${input.filingStatus}, ${input.taxYear} tax rules.`,
+    `Age ${input.currentAge} now, retiring at ${input.retirementAge}, planning to age ${input.endAge}. Filing status ${FILING_STATUS_LABELS[input.filingStatus]}, ${input.taxYear} tax rules.`,
     `Spending in retirement: ${dollars(input.retirementSpendingCents)} a year after tax. Savings until then: ${dollars(sum(input.annualSavings))} a year${input.savingsGrowth ? `, growing ${pct(input.savingsGrowth)} a year beyond inflation` : ""}.`,
     ss ? `Social Security: ${dollars(ss.annualBenefitCents)} a year from age ${ss.startAge}.` : "No Social Security income.",
     `Portfolio: ${input.assetClasses.map((a) => `${pct(a.weight)} ${a.name} (${pct(a.realReturn)} real return, ${pct(a.volatility)} volatility)`).join(", ")}. Together: ${pct(portfolio.meanRealReturn)} expected real return, ${pct(portfolio.volatility)} volatility. Inflation ${pct(input.inflation)}.`,

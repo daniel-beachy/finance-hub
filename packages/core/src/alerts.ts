@@ -2,7 +2,7 @@ import type { SqlDriver } from "./db/driver.ts";
 import { getSetting } from "./db/seed.ts";
 import type { CoreDeps } from "./deps.ts";
 import { localDate } from "./deps.ts";
-import { addDays } from "./util/money.ts";
+import { addDays, shortDay } from "./util/money.ts";
 import { benefitAlerts } from "./benefits.ts";
 import { equityAlerts } from "./equity.ts";
 import { taskAlerts } from "./tasks.ts";
@@ -63,6 +63,8 @@ interface Desired {
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 /** `$1,234.56` for a size of money, sign dropped. */
 export const dollars = (cents: number): string => usd.format(Math.abs(cents) / 100);
+/** "Nov 27": alerts are about recent days. */
+const day = (date: string) => shortDay(date);
 
 const CADENCE_WORD: Record<Cadence, string> = {
   weekly: "a week",
@@ -129,7 +131,7 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
         if (size >= largeNew) {
           out.push(alertFor(c, "large", `${dollars(size)} at ${c.label}, a merchant not seen before.`, { amount_cents: c.amount_cents }));
         } else if (size >= newMerchant) {
-          out.push(alertFor(c, "new_merchant", `${c.label} charged ${dollars(size)} on ${c.posted_date}, the first charge from them.`, { amount_cents: c.amount_cents }));
+          out.push(alertFor(c, "new_merchant", `${c.label} charged ${dollars(size)} on ${day(c.posted_date)}, the first charge from them.`, { amount_cents: c.amount_cents }));
         }
       } else if (earlier.length >= 3) {
         const sorted = [...earlier].sort((a, b) => a - b);
@@ -161,7 +163,7 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
       before.length - 1 < ALERT_DEFAULTS.regularPriceCount
     ) {
       out.push(
-        alertFor(c, "duplicate", `${c.label} charged ${dollars(c.amount_cents)} on ${prior.posted_date} and again on ${c.posted_date}, both on ${c.account_name}.`, {
+        alertFor(c, "duplicate", `${c.label} charged ${dollars(c.amount_cents)} on ${day(prior.posted_date)} and again on ${day(c.posted_date)}, both on ${c.account_name}.`, {
           amount_cents: c.amount_cents,
           other_transaction_id: prior.id,
         }),
@@ -226,7 +228,7 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
         transaction_id: third.id,
         series_id: s.id,
         connection_id: null,
-        message: `${s.label}, ${dollars(s.typical_amount_cents)} ${CADENCE_WORD[s.cadence]} since ${charges3[0]!.posted_date}.`,
+        message: `${s.label}, ${dollars(s.typical_amount_cents)} ${CADENCE_WORD[s.cadence]} since ${day(charges3[0]!.posted_date)}.`,
         data: { amount_cents: s.typical_amount_cents, cadence: s.cadence },
       });
     }
@@ -238,7 +240,7 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
         transaction_id: null,
         series_id: s.id,
         connection_id: null,
-        message: `${s.label} usually charges ${dollars(s.typical_amount_cents)} ${CADENCE_WORD[s.cadence]} and was due ${s.next_expected_date}, but nothing has arrived. Cancelled, or a card change?`,
+        message: `${s.label} usually charges ${dollars(s.typical_amount_cents)} ${CADENCE_WORD[s.cadence]} and was due ${day(s.next_expected_date)}, but nothing has arrived. Cancelled, or a card change?`,
         data: { expected_date: s.next_expected_date, period_days: CADENCE_DAYS[s.cadence] },
       });
     }

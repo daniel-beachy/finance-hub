@@ -5,7 +5,7 @@ import { type AccountView, api, type ConnectionView, DEMO, type SyncRunView } fr
 import { Imports } from "../components/Imports.tsx";
 import { SyncHistory } from "../components/SyncHistory.tsx";
 import { Card, Empty, PageHeader } from "../components/Shell.tsx";
-import { money, txLink } from "../lib/format.ts";
+import { moment, money, txLink } from "../lib/format.ts";
 import { useEdit, useGet, useStatus } from "../lib/hooks.ts";
 import { openLink } from "../plaidLink.ts";
 
@@ -135,7 +135,7 @@ export function Accounts() {
                 </h2>
                 <p className="text-xs text-muted">
                   {c.source === "file" ? "From files" : c.status === "ok" ? "Connected" : c.status.replace("_", " ")}
-                  {c.last_synced_at && ` · ${c.source === "file" ? "last import" : "synced"} ${new Date(c.last_synced_at).toLocaleString()}`}
+                  {c.last_synced_at && ` · ${c.source === "file" ? "last import" : "synced"} ${moment(c.last_synced_at)}`}
                 </p>
               </div>
               {(c.status === "login_required" || c.status === "pending_disconnect") && !DEMO && (
@@ -170,12 +170,12 @@ export function Accounts() {
               <tbody>
                 {runs.map((r) => (
                   <tr key={r.id}>
-                    <td className="num whitespace-nowrap px-4 py-1.5 text-muted">{new Date(r.started_at).toLocaleString()}</td>
-                    <td className="px-4 py-1.5">{r.institution_name}</td>
-                    <td className="px-4 py-1.5">
+                    <td className="num whitespace-nowrap py-1.5 pr-2 pl-4 text-muted">{moment(r.started_at)}</td>
+                    <td className="px-2 py-1.5">{r.institution_name}</td>
+                    <td className="px-2 py-1.5">
                       {r.status === "ok" ? "OK" : <span className="chip border-alert bg-alert-wash text-ink">{r.error_code ?? r.status}</span>}
                     </td>
-                    <td className="num px-4 py-1.5 text-right">{r.added} new</td>
+                    <td className="num whitespace-nowrap py-1.5 pr-4 pl-2 text-right">{r.added} new</td>
                   </tr>
                 ))}
               </tbody>
@@ -197,11 +197,12 @@ function AccountList({ accounts }: { accounts: AccountView[] }) {
       {shown.map((a) => (
         <li key={a.id}>
           <Link to={txLink({ account_id: a.id })} className="flex items-baseline justify-between gap-4 px-4 py-1.5 hover:bg-raised">
-            <span className="min-w-0 truncate">
+            <span className="min-w-0 break-words">
               {a.name}
               {a.mask && <span className="text-faint"> ··{a.mask}</span>}
-              <span className="ml-2 text-xs text-faint">
-                {a.subtype ?? a.type} · {a.transaction_count.toLocaleString()} transactions
+              <span className="block whitespace-nowrap text-xs text-faint sm:ml-2 sm:inline">
+                {a.subtype ?? a.type}
+                {a.type !== "investment" && ` · ${a.transaction_count.toLocaleString()} transaction${a.transaction_count === 1 ? "" : "s"}`}
               </span>
             </span>
             <span className="num shrink-0">{money(a.current_cents)}</span>

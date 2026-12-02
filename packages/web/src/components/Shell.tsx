@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { NavLink } from "react-router";
+import { NavLink, useLocation } from "react-router";
 import { DEMO, type ReviewCounts } from "../api.ts";
 import { useGet } from "../lib/hooks.ts";
 import { BankIcon, ChartPieIcon, CompassIcon, DocumentIcon, HomeIcon, InboxIcon, ListIcon, MoonIcon, PieIcon, RepeatIcon, RuleIcon, SunIcon, TrendIcon, WalletIcon } from "./icons.tsx";
@@ -10,20 +10,28 @@ const NAV = [
   { to: "/transactions", label: "Transactions", short: "Activity", icon: ListIcon },
   { to: "/review", label: "Review", short: "Review", icon: InboxIcon },
   { to: "/spending", label: "Spending", short: "Spending", icon: PieIcon },
-  // On a phone, Budget and Recurring are reached from Home and Spending.
-  { to: "/budget", label: "Budget", short: "Budget", icon: WalletIcon, rail: true },
-  { to: "/recurring", label: "Recurring", short: "Recurring", icon: RepeatIcon, rail: true },
+  // On a phone, pages marked `more` are in the More sheet; the tab bar has room for five.
+  { to: "/budget", label: "Budget", short: "Budget", icon: WalletIcon, more: true },
+  { to: "/recurring", label: "Recurring", short: "Recurring", icon: RepeatIcon, more: true },
   { to: "/net-worth", label: "Net worth", short: "Worth", icon: TrendIcon },
-  // On a phone, Investments is reached from Net worth.
-  { to: "/investments", label: "Investments", short: "Invest", icon: ChartPieIcon, rail: true },
-  // On a phone, Plan is reached from Net worth.
-  { to: "/plan", label: "Plan", short: "Plan", icon: CompassIcon, rail: true },
-  // On a phone, Documents is reached from Plan.
-  { to: "/documents", label: "Documents", short: "Docs", icon: DocumentIcon, rail: true },
-  { to: "/accounts", label: "Accounts", short: "Accounts", icon: BankIcon },
-  // On a phone, Rules is reached from the Transactions page; the tab bar has no room.
-  { to: "/rules", label: "Rules", short: "Rules", icon: RuleIcon, rail: true },
+  { to: "/investments", label: "Investments", short: "Invest", icon: ChartPieIcon, more: true },
+  { to: "/plan", label: "Plan", short: "Plan", icon: CompassIcon, more: true },
+  { to: "/documents", label: "Documents", short: "Docs", icon: DocumentIcon, more: true },
+  { to: "/accounts", label: "Accounts", short: "Accounts", icon: BankIcon, more: true },
+  { to: "/rules", label: "Rules", short: "Rules", icon: RuleIcon, more: true },
 ] as const;
+
+const MORE = NAV.filter((n) => "more" in n);
+
+function MoreIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+      <circle cx="3" cy="8" r="1.4" />
+      <circle cx="8" cy="8" r="1.4" />
+      <circle cx="13" cy="8" r="1.4" />
+    </svg>
+  );
+}
 
 function useTheme(): [string, () => void] {
   const [theme, setTheme] = useState(() => document.documentElement.dataset.theme ?? "dark");
@@ -41,6 +49,11 @@ function useTheme(): [string, () => void] {
 export function Shell({ children }: { children: ReactNode }) {
   const [theme, toggleTheme] = useTheme();
   const waiting = useGet<{ counts: ReviewCounts }>("/api/review?tab=flagged").data?.counts.all ?? 0;
+  const [more, setMore] = useState(false);
+  const { pathname } = useLocation();
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page closes the sheet
+  useEffect(() => setMore(false), [pathname]);
+  const inMore = MORE.some((n) => pathname.startsWith(n.to));
 
   return (
     <div className="min-h-dvh md:pl-52">
@@ -113,13 +126,13 @@ export function Shell({ children }: { children: ReactNode }) {
         className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-panel pb-[env(safe-area-inset-bottom)] md:hidden"
         aria-label="Main"
       >
-        {NAV.filter((n) => !("rail" in n)).map(({ to, short, icon: Icon }) => (
+        {NAV.filter((n) => !("more" in n)).map(({ to, short, icon: Icon }) => (
           <NavLink
             key={to}
             to={to}
             end={to === "/"}
             className={({ isActive }) =>
-              `relative flex flex-1 flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10px] ${isActive ? "text-accent" : "text-muted"}`
+              `relative flex flex-1 flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10px] ${isActive && !more ? "text-accent" : "text-muted"}`
             }
           >
             <Icon />
@@ -129,7 +142,46 @@ export function Shell({ children }: { children: ReactNode }) {
             )}
           </NavLink>
         ))}
+        <button
+          type="button"
+          aria-expanded={more}
+          aria-controls="more-sheet"
+          onClick={() => setMore((m) => !m)}
+          className={`flex flex-1 flex-col items-center gap-0.5 pt-2 pb-1.5 text-[10px] ${more || inMore ? "text-accent" : "text-muted"}`}
+        >
+          <MoreIcon />
+          More
+        </button>
       </nav>
+
+      {more && (
+        <>
+          <button type="button" aria-label="Close menu" className="fixed inset-0 z-20 bg-black/30 md:hidden" onClick={() => setMore(false)} />
+          <div
+            id="more-sheet"
+            className="fixed inset-x-0 bottom-[calc(49px+env(safe-area-inset-bottom))] z-30 rounded-t-xl border-t border-line bg-panel px-2 pt-2 pb-2 md:hidden"
+          >
+            <nav className="grid grid-cols-2 gap-0.5" aria-label="More pages">
+              {MORE.map(({ to, label, icon: Icon }) => (
+                <NavLink
+                  key={to}
+                  to={to}
+                  className={({ isActive }) =>
+                    `flex items-center gap-2.5 rounded-md px-3 py-2.5 text-[14px] ${isActive ? "bg-accent-wash font-medium text-accent" : "text-ink hover:bg-raised"}`
+                  }
+                >
+                  <Icon />
+                  {label}
+                </NavLink>
+              ))}
+              <button type="button" onClick={toggleTheme} className="flex items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-[14px] text-ink hover:bg-raised">
+                {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+                {theme === "dark" ? "Light mode" : "Dark mode"}
+              </button>
+            </nav>
+          </div>
+        </>
+      )}
     </div>
   );
 }
