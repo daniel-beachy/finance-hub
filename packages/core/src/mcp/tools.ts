@@ -12,6 +12,7 @@ import { stockRoutine } from "../equity.ts";
 import { DOCUMENT_KINDS, type DocumentKind } from "../documents/types.ts";
 import { InvalidInput } from "../errors.ts";
 import { manualTasks } from "../tasks.ts";
+import { taxFormsOverview } from "../taxForms.ts";
 import { cashFlowByMonth, monthOf, netWorthHistory, overview, shiftMonth } from "../insights.ts";
 import {
   type BenefitInput,
@@ -828,6 +829,16 @@ const WRITE: ToolDef[] = [
     readOnly: true,
     async run(ctx, a) {
       return listDocuments({ db: ctx.read }, { kind: str(a, "kind"), year: int(a, "year"), q: str(a, "q"), limit: int(a, "limit") ?? 100 });
+    },
+  },
+  {
+    name: "tax_forms",
+    description:
+      "Tax forms read box by box from kept documents: 1099-R (plan distributions, with codes), 5498 (IRA contributions and year-end value), 5498-SA (HSA contributions), brokers' consolidated 1099s (dividends, interest, sales with wash sales and stock-plan adjusted gains) and tax summary CSVs (the same so far this year). Also capital gains by year with the loss carried from year to year, which the tax estimate uses, and notes on anything worth a look (an in-plan Roth conversion's taxable earnings, excess contributions returned). Cents. year filters the forms.",
+    inputSchema: object({ year: { type: "integer" } }, []),
+    readOnly: true,
+    async run(ctx, a) {
+      return taxFormsOverview(ctx.read, today(ctx), { year: int(a, "year") });
     },
   },
   {

@@ -28,7 +28,8 @@ import {
   simulateRetirement,
 } from "./projections/retirement.ts";
 import { computeFederalTax, type EarnerInput, type FederalTaxInput } from "./tax/federal.ts";
-import { type FilingStatus, TAX_YEARS } from "./tax/params.ts";
+import { type FilingStatus, TAX_YEARS, taxParams } from "./tax/params.ts";
+import { capitalGainsForTax } from "./taxForms.ts";
 import { noIncomeTaxState, STATE_TAX_NOT_MODELED, type StateTax } from "./tax/state.ts";
 import { whatIfBonus, whatIfChange401k, whatIfSellLot } from "./tax/whatif.ts";
 import { allocation, equityView, netWorthBreakdown } from "./wealth.ts";
@@ -444,6 +445,15 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   if (!tax) {
     missing.push("pay stubs for this year (or tax.earners in the profile)");
     return { input: null, missing, sources };
+  }
+  // Gains realized this year and any loss carried in, from the broker's forms, unless entered in the profile.
+  if (tax.shortTermGainsCents === undefined && tax.longTermGainsCents === undefined) {
+    const limit = taxParams(TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS)).capitalLossLimit[p.filing_status] * 100;
+    const gains = await capitalGainsForTax(db, year, limit);
+    if (gains) {
+      tax = { ...tax, shortTermGainsCents: gains.short_term_cents, longTermGainsCents: gains.long_term_cents };
+      sources.capitalGains = gains.source;
+    }
   }
   const state = p.state ?? facts.state;
   if (!state) missing.push("state");

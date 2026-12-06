@@ -10,6 +10,7 @@ import { documents } from "./0009_documents.ts";
 import { benefits } from "./0010_benefits.ts";
 import { equity } from "./0011_equity.ts";
 import { retirementStatements } from "./0012_retirement_statements.ts";
+import { taxForms } from "./0013_tax_forms.ts";
 
 export interface Migration {
   id: number;
@@ -35,4 +36,5 @@ export const migrations: Migration[] = [
   { id: 10, name: "0010_benefits", sql: benefits },
   { id: 11, name: "0011_equity", sql: equity },
   { id: 12, name: "0012_retirement_statements", sql: retirementStatements },
+  { id: 13, name: "0013_tax_forms", sql: taxForms },
 ];

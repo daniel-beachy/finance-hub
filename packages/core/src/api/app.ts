@@ -61,6 +61,7 @@ import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
 import { getSetting } from "../db/seed.ts";
 import { stockRoutine } from "../equity.ts";
 import { manualTasks } from "../tasks.ts";
+import { taxFormsOverview } from "../taxForms.ts";
 import { allocation, type AssetClass, contributions, equityView, listSnapshots, netWorthBreakdown } from "../wealth.ts";
 import { PlaidError } from "../plaid/client.ts";
 import {
@@ -428,6 +429,8 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
     const year = Number(c.req.query("year")) || undefined;
     return c.json({ available: !!deps.documents, documents: await listDocuments(deps, { kind: c.req.query("kind") || undefined, year, q: c.req.query("q") || undefined, limit: 1000 }) });
   });
+
+  app.get("/api/tax-forms", async (c) => c.json({ today: today(), ...(await taxFormsOverview(deps.db, today())) }));
 
   app.get("/api/documents/:id/file", async (c) => {
     const rows = await deps.db.all<{ stored_path: string; original_name: string }>("SELECT stored_path, original_name FROM documents WHERE id = ?", [c.req.param("id")]);

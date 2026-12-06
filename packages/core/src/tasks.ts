@@ -14,7 +14,7 @@ import { MANUAL_STALE_DAYS, parseGrantDetails, parseTaxSplit } from "./wealth.ts
  * hourly scan, so "done" is just the download.
  */
 
-export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances";
+export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances" | "tax_forms" | "tax_summary";
 
 export interface ManualTask {
   id: TaskId;
@@ -49,6 +49,10 @@ export async function manualTasks(db: SqlDriver, today: string): Promise<ManualT
   if (split) out.push(split);
   const manual = await manualBalanceTask(db, today);
   if (manual) out.push(manual);
+  const forms = await taxFormsTask(db, today);
+  if (forms) out.push(forms);
+  const summary = await taxSummaryTask(db, today);
+  if (summary) out.push(summary);
   // Due first, longest overdue at the top; then by when each comes due.
   const when = (t: ManualTask) => (t.status === "due" ? t.due_since : t.next_due) ?? "9999";
   return out.sort((a, b) => (a.status === b.status ? when(a).localeCompare(when(b)) : a.status === "due" ? -1 : 1));
@@ -247,6 +251,74 @@ async function manualBalanceTask(db: SqlDriver, today: string): Promise<ManualTa
     why: stale.length ? `${stale.map((r) => r.name).join(", ")}: older than ${MANUAL_STALE_DAYS} days.` : `All ${rows.length} are current.`,
     alert: false,
   };
+}
+
+/** Brokers post 1099s by mid-February; a few days later they're settled. */
+const FORMS_DUE = "02-20";
+
+/**
+ * Last year's 1099s, for every account that had one before. They settle the
+ * capital loss carried into this year and replace the tax summary's figures.
+ */
+async function taxFormsTask(db: SqlDriver, today: string): Promise<ManualTask | null> {
+  const year = Number(today.slice(0, 4));
+  const rows = await db.all<{ key: string; label: string; tax_year: number; final: number }>(
+    `SELECT COALESCE(t.account_id, 'mask:' || t.account_mask) AS key, COALESCE(a.name, '··' || t.account_mask) AS label, t.tax_year,
+       MAX(t.form = '1099' OR (t.form = 'tax_summary' AND t.year_to_date = 0)) AS final
+     FROM tax_forms t LEFT JOIN accounts a ON a.id = t.account_id
+     WHERE t.form IN ('1099', 'tax_summary') AND t.account_mask IS NOT NULL GROUP BY 1, 2, 3`,
+  );
+  if (!rows.length) return null;
+  // The year whose forms are expected now: last year once February's date passes, else the year before.
+  const due = `${year}-${FORMS_DUE}`;
+  const want = today >= due ? year - 1 : year - 2;
+  const had = [...new Map(rows.filter((r) => r.tax_year < want && r.final).map((r) => [r.key, r.label])).entries()];
+  const missing = had.filter(([key]) => !rows.some((r) => r.key === key && r.tax_year === want && r.final));
+  const lastDone = (await first<{ d: string | null }>(db, "SELECT MAX(d.imported_at) AS d FROM tax_forms t JOIN documents d ON d.id = t.document_id WHERE t.form = '1099'"))?.d?.slice(0, 10) ?? null;
+  const next = today >= due ? `${year + 1}-${FORMS_DUE}` : due;
+  const base = {
+    id: "tax_forms" as const,
+    title: `Download the ${want} tax forms`,
+    how: "On the broker's site, open Tax Forms and download each account's consolidated 1099 (and the 1099-R, 5498 and 5498-SA when there are any) as PDFs to Downloads. They're read within the hour.",
+    last_done: lastDone,
+    cadence: "Once a year, after mid-February (5498s come in May)",
+    alert: false,
+  };
+  if (missing.length && today >= `${want + 1}-${FORMS_DUE}`) {
+    return { ...base, status: "due", due_since: `${want + 1}-${FORMS_DUE}`, next_due: null, why: `No ${want} 1099 yet for ${missing.map(([, l]) => l).join(", ")}. Until it's in, the loss carried into ${want + 1} isn't known.` };
+  }
+  return { ...base, title: `Download the ${today >= due ? year : year - 1} tax forms`, status: "ok", due_since: null, next_due: next, why: `The ${want} forms are in. The next ones come out in February.` };
+}
+
+/**
+ * This year's tax summary from the broker: gains realized so far, which the
+ * tax estimate counts. Due when a taxable account sold something after the
+ * last summary was downloaded.
+ */
+async function taxSummaryTask(db: SqlDriver, today: string): Promise<ManualTask | null> {
+  const year = today.slice(0, 4);
+  const latest = await first<{ as_of: string | null }>(db, "SELECT MAX(as_of) AS as_of FROM tax_forms WHERE form = 'tax_summary' AND tax_year = ?", [Number(year)]);
+  const anySummary = await first<{ n: number }>(db, "SELECT COUNT(*) AS n FROM tax_forms WHERE form IN ('tax_summary', '1099')");
+  if (!anySummary?.n) return null;
+  const since = latest?.as_of ?? `${year}-01-01`;
+  const sale = await first<{ date: string | null; n: number }>(
+    db,
+    `SELECT MIN(i.date) AS date, COUNT(*) AS n FROM investment_transactions i JOIN accounts a ON a.id = i.account_id
+     WHERE i.type = 'sell' AND a.tax_treatment = 'taxable' AND i.date > ? AND i.date >= ?`,
+    [since, `${year}-01-01`],
+  );
+  const base = {
+    id: "tax_summary" as const,
+    title: "Download this year's tax summary",
+    how: "On the broker's site, open the tax forms and information page and download this year's tax summary (CSV) for each taxable account. Save it to Downloads; it's read within the hour.",
+    last_done: latest?.as_of ?? null,
+    cadence: "After selling in a taxable account",
+    alert: false,
+  };
+  if (sale?.date) {
+    return { ...base, status: "due", due_since: sale.date, next_due: null, why: `${sale.n} sale${sale.n === 1 ? "" : "s"} in a taxable account since ${latest?.as_of ? `the summary of ${short(latest.as_of)}` : "January"}. The tax estimate counts gains from the summary.` };
+  }
+  return { ...base, status: "ok", due_since: null, next_due: null, why: latest?.as_of ? `Current as of ${short(latest.as_of)}; no taxable sales since.` : "No taxable sales this year." };
 }
 
 /** Alerts for due tasks that shouldn't wait for the quarterly update. A new due date raises a new alert. */

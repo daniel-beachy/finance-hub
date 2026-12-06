@@ -13,6 +13,7 @@ import {
   type ImportDocumentOptions,
   importDocument,
   isPdf,
+  isTaxSummaryCsv,
   isXlsx,
   readXlsx,
   sheetsToPages,
@@ -40,6 +41,7 @@ export function createDocumentStore(dir: string): DocumentStore {
   return {
     async pages(bytes, filename) {
       if (isXlsx(bytes, filename)) return xlsxPages(bytes);
+      if (isTaxSummaryCsv(filename) && !isPdf(bytes)) return [new TextDecoder().decode(bytes)];
       if (!isPdf(bytes)) return [];
       const pdftotext = findTool("pdftotext");
       if (!pdftotext) throw new Error("pdftotext isn't installed (brew install poppler)");
@@ -141,7 +143,7 @@ async function walk(root: string, depth: number, out: Candidate[]): Promise<void
     const path = join(root, e.name);
     if (e.isDirectory()) {
       if (depth > 0 && !SKIP_DIRS.has(e.name) && !e.name.endsWith(".app")) await walk(path, depth - 1, out);
-    } else if (e.isFile() && /\.(pdf|zip|xlsx)$/i.test(e.name)) {
+    } else if (e.isFile() && (/\.(pdf|zip|xlsx)$/i.test(e.name) || isTaxSummaryCsv(e.name))) {
       const s = await stat(path).catch(() => null);
       if (s) out.push({ path, size: s.size, mtimeMs: s.mtimeMs });
     }

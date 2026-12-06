@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { api, type ManualTask, type TasksData } from "../api.ts";
+import { api, type CapitalGainsYear, type ManualTask, type TasksData, type TaxFormsOverview, type TaxFormView } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { money, shortDate } from "../lib/format.ts";
 import { useGet } from "../lib/hooks.ts";
@@ -139,6 +139,7 @@ export function Documents() {
   const ss = useGet<SocialSecurity>("/api/social-security");
   const benefits = useGet<{ today: string; benefits: Benefit[] }>("/api/benefits");
   const tasks = useGet<TasksData>("/api/tasks");
+  const forms = useGet<TaxFormsOverview & { today: string }>("/api/tax-forms");
   if (docs.error) return <ErrorNote error={docs.error} />;
   if (!docs.data || !pay.data) return null;
   const all = docs.data.documents;
@@ -161,6 +162,7 @@ export function Documents() {
           {tasks.data && tasks.data.tasks.length > 0 && <TasksCard tasks={tasks.data.tasks} today={tasks.data.today} />}
           {benefits.data && (benefits.data.benefits.length > 0 || docs.data.available) && <BenefitsCard rows={benefits.data.benefits} today={benefits.data.today} />}
           {ss.data && <SocialSecurityCard s={ss.data} />}
+          {forms.data && forms.data.forms.length > 0 && <TaxFormsCard data={forms.data} />}
           <DocumentList docs={all} available={docs.data.available} />
         </div>
       </div>
@@ -510,6 +512,117 @@ function SocialSecurityCard({ s }: { s: SocialSecurity }) {
         </details>
       )}
       <p className="px-4 pb-3 text-xs text-faint">{s.notice}</p>
+    </Card>
+  );
+}
+
+const CODES: Record<string, string> = {
+  G: "direct rollover",
+  H: "Roth rollover",
+  "7": "normal distribution",
+  "8": "excess returned, taxable this year",
+  P: "excess returned, taxable the year before",
+  B: "Roth money",
+  "1": "early distribution",
+  "2": "early, exception applies",
+};
+
+const whole = (c: number) => money(c, { whole: true });
+const gain = (c: number) => (c === 0 ? "$0" : `${c > 0 ? "+" : ""}${whole(c)}`);
+
+function sales(st: number, lt: number): string {
+  const parts = [st ? `${gain(st)} short-term` : "", lt ? `${gain(lt)} long-term` : ""].filter(Boolean);
+  return parts.length ? parts.join(", ") : "no gain or loss";
+}
+
+/** The few numbers on a form that matter, in words. */
+function formFigures(f: TaxFormView): string {
+  const b = f.boxes;
+  switch (f.form) {
+    case "1099-R": {
+      const codes = f.codes.join("");
+      const meaning = [...codes].map((c) => CODES[c]).filter(Boolean).join(", ");
+      return `${whole(b.gross ?? 0)} out, ${whole(b.taxable ?? 0)} taxable${b.federal_withheld ? `, ${whole(b.federal_withheld)} withheld` : ""}${codes ? ` · code ${codes}${meaning ? ` (${meaning})` : ""}` : ""}`;
+    }
+    case "5498": {
+      const put = (b.roth_contributions ?? 0) + (b.ira_contributions ?? 0);
+      return `${whole(put)} contributed${b.roth_conversion ? `, ${whole(b.roth_conversion)} converted` : ""}${b.rollover ? `, ${whole(b.rollover)} rolled in` : ""} · worth ${whole(b.fair_market_value ?? 0)} at year end`;
+    }
+    case "5498-SA":
+      return `${whole((b.hsa_contributions ?? 0) + (b.hsa_contributions_next_year ?? 0))} contributed · worth ${whole(b.fair_market_value ?? 0)} at year end`;
+    default: {
+      const div = b.ordinary_dividends ? `Dividends ${whole(b.ordinary_dividends)}${b.qualified_dividends ? ` (${whole(b.qualified_dividends)} qualified)` : ""}` : "";
+      const interest = (b.interest ?? 0) >= 100 ? `interest ${whole(b.interest!)}` : "";
+      const st = b.short_term_gain_adjusted ?? b.short_term_gain ?? 0;
+      const lt = b.long_term_gain_adjusted ?? b.long_term_gain ?? 0;
+      const adjusted = b.short_term_gain_adjusted !== undefined && b.short_term_gain !== undefined ? ` (after stock plan income; the 1099-B shows ${gain(b.short_term_gain)})` : "";
+      const sold = b.proceeds || st || lt ? `sales ${sales(st, lt)}${adjusted}` : "";
+      const text = [div, interest, sold].filter(Boolean).join(" · ");
+      return text ? text.charAt(0).toUpperCase() + text.slice(1) : "Nothing to report";
+    }
+  }
+}
+
+function formName(f: TaxFormView): string {
+  const where = f.account_name ?? (f.account_mask ? `··${f.account_mask}` : (f.account_label ?? ""));
+  const kind = f.form === "tax_summary" ? (f.year_to_date && f.as_of ? `Tax summary to ${shortDate(f.as_of, `${f.tax_year}-01-01`)}` : "Tax summary") : f.form;
+  return `${kind}${where ? `, ${where}` : ""}`;
+}
+
+/** Each year's forms and what they add up to: gains, losses and the loss carried into the next year. */
+function TaxFormsCard({ data }: { data: TaxFormsOverview & { today: string } }) {
+  const years = [...new Set(data.forms.map((f) => f.tax_year))].sort((a, b) => b - a);
+  const gainsOf = (y: number): CapitalGainsYear | undefined => data.capital_gains.find((g) => g.year === y);
+  // A tax summary is replaced by the same account's 1099 for that year: the 1099 is what's filed.
+  const shown = data.forms.filter(
+    (f) => f.form !== "tax_summary" || !data.forms.some((o) => o.form === "1099" && o.tax_year === f.tax_year && ((o.account_id && o.account_id === f.account_id) || (o.account_mask && o.account_mask === f.account_mask))),
+  );
+  const notesFor = (y: number) => data.notes.filter((n) => n.startsWith(`${y}: `)).map((n) => n.slice(6));
+  return (
+    <Card title="Tax forms">
+      <div className="pb-2">
+        {years.map((y, i) => {
+          const g = gainsOf(y);
+          const carry = g?.carry_out && (g.carry_out.short_term_cents || g.carry_out.long_term_cents) ? g.carry_out : null;
+          return (
+            <details key={y} open={i < 2} className="border-b border-line-soft px-4 last:border-0">
+              <summary className="cursor-pointer py-2 text-[13px] font-medium hover:text-accent">
+                {y}
+                {g && !g.final && <span className="ml-1.5 text-xs font-normal text-muted">so far</span>}
+              </summary>
+              <ul className="space-y-1.5 pb-2.5 text-[13px]">
+                {shown
+                  .filter((f) => f.tax_year === y)
+                  .map((f) => (
+                    <li key={f.id}>
+                      <a className="hover:underline" href={`/api/documents/${f.document_id}/file`} target="_blank" rel="noreferrer">
+                        {formName(f)}
+                      </a>
+                      <span className="block text-xs text-muted">{formFigures(f)}</span>
+                    </li>
+                  ))}
+              </ul>
+              {g && (g.short_term_cents !== 0 || g.long_term_cents !== 0 || g.carry_in) && (
+                <p className="pb-2.5 text-xs text-muted">
+                  Sales {g.final ? "for the year" : "so far"}: {sales(g.short_term_cents, g.long_term_cents)}.
+                  {g.carry_in && (g.carry_in.short_term_cents || g.carry_in.long_term_cents) ? ` Carried in from ${y - 1}: ${sales(g.carry_in.short_term_cents, g.carry_in.long_term_cents)}.` : ""}
+                  {carry && <span className="text-ink"> {sales(carry.short_term_cents, carry.long_term_cents)} carries into {y + 1}.</span>}
+                  {!g.final && g.carry_in && (g.carry_in.short_term_cents || g.carry_in.long_term_cents) ? (
+                    <span className="text-ink"> The tax estimate counts {sales(g.short_term_cents + g.carry_in.short_term_cents, g.long_term_cents + g.carry_in.long_term_cents)}.</span>
+                  ) : null}
+                </p>
+              )}
+              {notesFor(y).length > 0 && (
+                <ul className="list-disc space-y-1 pb-2.5 pl-4 text-xs text-muted">
+                  {notesFor(y).map((n) => (
+                    <li key={n}>{n}</li>
+                  ))}
+                </ul>
+              )}
+            </details>
+          );
+        })}
+      </div>
     </Card>
   );
 }

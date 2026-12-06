@@ -11,6 +11,8 @@ import { paystubParser } from "./paystub.ts";
 import { ssStatementParser } from "./ssa.ts";
 import { retirementStatementParser } from "./retirementStatement.ts";
 import { stockAwardsParser } from "./stockAwards.ts";
+import { taxFormParser, yearEndStatementParser } from "./taxForms.ts";
+import { saveTaxForm } from "../taxForms.ts";
 import { latestPlanStatements, saveRetirementStatement, splitOf } from "../retirementPlan.ts";
 import { setTaxSplit } from "../mutations.ts";
 import { parseTaxSplit } from "../wealth.ts";
@@ -19,7 +21,7 @@ import { isXlsx } from "../util/xlsx.ts";
 import { type DocumentKind, DocumentParseError, type DocumentParser, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
 
 /** In detection order. Anything no parser reads may still be recognized by `classifyDocument`. */
-export const DOCUMENT_PARSERS: DocumentParser[] = [stockAwardsParser, retirementStatementParser, paystubParser, ssStatementParser, benefitsParser];
+export const DOCUMENT_PARSERS: DocumentParser[] = [stockAwardsParser, retirementStatementParser, taxFormParser, yearEndStatementParser, paystubParser, ssStatementParser, benefitsParser];
 
 export interface DocumentFile {
   name: string;
@@ -47,6 +49,8 @@ export type DocumentOutcome =
       stock_awards?: { awards_added: number; vests_added: number };
       /** For a retirement plan statement: the account it was matched to, and whether it set that account's Roth and pre-tax split. */
       plan_statement?: { account_id: string | null; split_set: boolean };
+      /** For a tax form: the account it was matched to. */
+      tax_form?: { account_id: string | null };
       stored_path: string;
       similar_to?: SimilarDocument;
     }
@@ -110,6 +114,11 @@ function safePart(s: string): string {
   return s.replace(/[/\\:*?"<>|]+/g, "-").replace(/\s+/g, " ").trim().slice(0, 120) || "document";
 }
 
+/** A broker's tax summary export: a CSV the documents store keeps, rather than a transaction file. */
+export function isTaxSummaryCsv(name: string): boolean {
+  return /\.csv$/i.test(name) && /tax[_ -]?summary/i.test(name);
+}
+
 export function isPdf(bytes: Uint8Array): boolean {
   return bytes.length > 4 && bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
 }
@@ -136,7 +145,16 @@ export async function resolvePerson(deps: Pick<CoreDeps, "db" | "now">, name: st
   if (!name) return DEFAULT_OWNER_ID;
   const key = normalizeName(name);
   const map = await getSetting<Record<string, string>>(db, PEOPLE_MAP, {});
-  let id = map[key];
+  // The same first and last name is the same person: "Alex Sample" and "Alex Quinn Sample".
+  const words = key.split(" ");
+  let id = map[key] ?? Object.entries(map).find(([k]) => {
+    const w = k.split(" ");
+    return words.length > 1 && w.length > 1 && w[0] === words[0] && w.at(-1) === words.at(-1);
+  })?.[1];
+  if (id && !map[key]) {
+    map[key] = id;
+    await setSetting(db, PEOPLE_MAP, map);
+  }
   if (!id) {
     const owners = await db.all<{ id: string; name: string }>("SELECT id, name FROM owners ORDER BY id = ? DESC, id", [DEFAULT_OWNER_ID]);
     const firstName = key.split(" ")[0];
@@ -248,11 +266,14 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
         ? { awards: parsed.stock_awards.awards.length, vests: parsed.stock_awards.vests.length, as_of: parsed.stock_awards.as_of }
         : parsed.retirement_statement
           ? { period_start: parsed.retirement_statement.period_start, period_end: parsed.retirement_statement.period_end, ending_cents: parsed.retirement_statement.summary.ending ?? null }
-          : (parsed.data ?? null);
+          : parsed.tax_form
+            ? { form: parsed.tax_form.form, tax_year: parsed.tax_form.tax_year, boxes: parsed.tax_form.boxes, codes: parsed.tax_form.codes }
+            : (parsed.data ?? null);
 
   let added = 0;
   let equity: { awards_added: number; vests_added: number } | null = null;
   let planStatement: { account_id: string | null; split_set: boolean } | null = null;
+  let taxForm: { account_id: string | null } | null = null;
   await db.transaction(async () => {
     await db.run(
       `INSERT INTO documents (id, sha256, kind, parser, person, issuer, doc_date, year, title, original_name, source, stored_path,
@@ -267,6 +288,7 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     if (parsed.paychecks && !read.error) added = await savePaychecks(deps, id, person ?? DEFAULT_OWNER_ID, parsed.paychecks);
     if (parsed.ss_statement && !read.error) await saveSsStatement(deps, id, person ?? DEFAULT_OWNER_ID, parsed.ss_statement);
     if (parsed.stock_awards && !read.error) equity = await saveStockAwards(deps, id, person ?? DEFAULT_OWNER_ID, parsed.stock_awards);
+    if (parsed.tax_form && !read.error) taxForm = await saveTaxForm(deps, id, person, parsed.tax_form);
     if (parsed.retirement_statement && !read.error) planStatement = { ...(await saveRetirementStatement(deps, id, person ?? DEFAULT_OWNER_ID, parsed.retirement_statement)), split_set: false };
   });
   // Assigned inside the transaction's callback, which TypeScript can't follow.
@@ -291,6 +313,7 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     paychecks_in_file: parsed.paychecks?.length ?? 0,
     ...(equity ? { stock_awards: equity } : {}),
     ...(plan ? { plan_statement: plan } : {}),
+    ...(taxForm ? { tax_form: taxForm as { account_id: string | null } } : {}),
     stored_path: stored,
     ...(similar ? { similar_to: similar } : {}),
   };

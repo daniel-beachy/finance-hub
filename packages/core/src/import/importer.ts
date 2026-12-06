@@ -1,4 +1,4 @@
-import { importDocument, isPdf, type DocumentOutcome } from "../documents/importer.ts";
+import { importDocument, isPdf, isTaxSummaryCsv, type DocumentOutcome } from "../documents/importer.ts";
 import { isXlsx } from "../util/xlsx.ts";
 import { settleQuietly } from "../categorize/settle.ts";
 import { first } from "../db/driver.ts";
@@ -361,7 +361,7 @@ export async function processInbox(deps: CoreDeps): Promise<ImportOutcome[]> {
   const inbox = requireInbox(deps);
   const outcomes: ImportOutcome[] = [];
   for (const file of await inbox.list()) {
-    if (deps.documents && (isPdf(file.bytes) || isXlsx(file.bytes, file.name))) {
+    if (deps.documents && (isPdf(file.bytes) || isXlsx(file.bytes, file.name) || isTaxSummaryCsv(file.name))) {
       // The documents store keeps the original, so the inbox copy can go.
       const document = await importDocument(deps, { name: file.name, bytes: file.bytes, source: "inbox" });
       if (document.status === "error") await raiseImportAlert(deps, file.name, await sha256Hex(file.bytes), document.message);

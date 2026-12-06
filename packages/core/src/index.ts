@@ -61,3 +61,5 @@ export * from "./benefits.ts";
 export * from "./documents/benefits.ts";
 export * from "./documents/retirementStatement.ts";
 export * from "./retirementPlan.ts";
+export * from "./documents/taxForms.ts";
+export * from "./taxForms.ts";
