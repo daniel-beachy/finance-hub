@@ -52,6 +52,12 @@ const EMPTY: Record<Tab, string> = {
   recent: "Nothing reviewed yet.",
 };
 
+/** A timestamp's calendar day where Dan is, not in UTC. */
+function localDay(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 interface AlwaysMerchant {
   key: string;
   label: string;
@@ -206,12 +212,12 @@ export function Review() {
                   <button type="button" className="flex w-full cursor-pointer items-center gap-3 px-4 py-2.5 text-left" onClick={() => setIndex(i)}>
                     <span className="num w-12 shrink-0 text-xs text-faint">{shortDate(t.posted_date, today)}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium">{t.label}</span>
+                      <span className="line-clamp-2 block break-words font-medium sm:truncate" title={t.label}>{t.label}</span>
                       {t.note && <span className="block text-xs text-muted">{t.note}</span>}
                       {!active && t.claude_note && !done && <span className="block truncate text-xs text-accent">Claude: {t.claude_note}</span>}
                       <span className="mt-0.5 flex flex-wrap gap-1">
                         {done ? (
-                          t.reviewed_at && <span className="chip">Done {shortDate(t.reviewed_at.slice(0, 10), today)}</span>
+                          t.reviewed_at && <span className="chip">Done {shortDate(localDay(t.reviewed_at), today)}</span>
                         ) : handedOver ? (
                           <span className="chip">Waiting for Claude</span>
                         ) : (
@@ -264,7 +270,7 @@ export function Review() {
                         <NoteField
                           ref={noteRef}
                           value={t.note}
-                          placeholder={done ? "Remembered something? Add it and press Enter" : "What was this? Press Enter and Claude files it"}
+                          placeholder={done ? "Add to it, then Enter" : "What was it? Enter sends to Claude"}
                           onSave={(note) => patch({ note })}
                           onEnter={handedOver ? undefined : sendNote}
                         />
@@ -295,9 +301,10 @@ export function Review() {
                         </div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
                           {t.merchant_key && (
-                            <label className="flex cursor-pointer items-center gap-1.5">
+                            <label className="flex min-h-8 cursor-pointer items-center gap-1.5 py-1">
                               <input
                                 type="checkbox"
+                                className="accent-[var(--accent)]"
                                 checked={isAlways(t.merchant_key)}
                                 disabled={always.isPending}
                                 onChange={actions.toggleAlways}
@@ -306,13 +313,25 @@ export function Review() {
                             </label>
                           )}
                           {!picking && (
-                            <button type="button" className="underline decoration-line underline-offset-2 hover:text-ink" onClick={actions.pick}>
+                            <button type="button" className="min-h-8 py-1 underline decoration-line underline-offset-2 hover:text-ink" onClick={actions.pick}>
                               {t.category_name ? `${t.category_name} · change` : "Pick a category myself"}
                             </button>
                           )}
                         </div>
                         {picking && (
-                          <CategorySelect ref={categoryRef} value={t.category_id} categories={categories} onChange={(id) => patch({ category_id: id })} />
+                          <div
+                            onKeyDown={(e) => {
+                              if (e.key === "Escape") setPicking(false);
+                            }}
+                          >
+                            <CategorySelect
+                              ref={categoryRef}
+                              value={t.category_id}
+                              categories={categories}
+                              className="!py-[5px] !text-ink"
+                              onChange={(id) => patch({ category_id: id })}
+                            />
+                          </div>
                         )}
                         {handedOver && <p className="text-xs text-muted">Claude files these on its next run and tidies the note.</p>}
                         {isFlagged && <p className="text-xs text-muted">Flagged charges stay here until you mark them resolved.</p>}

@@ -4,7 +4,7 @@ import type { AccountView, TransactionPage, TransactionView } from "../api.ts";
 import { FlagIcon, SearchIcon } from "../components/icons.tsx";
 import { RuleEditor } from "../components/rules.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { accountLabel, Amount, CategorySelect, Marks, NoteField } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, Marks, NoteField } from "../components/tx.tsx";
 import { money, shortDate } from "../lib/format.ts";
 import { useCategories, useCategorizeMany, useDebounced, useGet, useStatus, useTransferEdit, useUpdateTransaction } from "../lib/hooks.ts";
 
@@ -151,8 +151,11 @@ export function Transactions() {
           <option value="amount">Largest first</option>
           <option value="amount_asc">Smallest first</option>
         </select>
-        <input type="date" className="field" aria-label="From date" value={params.get("from") ?? ""} max={params.get("to") ?? undefined} onChange={(e) => set({ from: e.target.value || null })} />
-        <input type="date" className="field" aria-label="To date" value={params.get("to") ?? ""} min={params.get("from") ?? undefined} onChange={(e) => set({ to: e.target.value || null })} />
+        <div className="col-span-2 flex items-center gap-2 md:col-span-1">
+        <input type="date" className="field min-w-0 flex-1" aria-label="From date" title="From" value={params.get("from") ?? ""} max={params.get("to") ?? undefined} onChange={(e) => set({ from: e.target.value || null })} />
+        <span className="text-xs text-muted">to</span>
+        <input type="date" className="field min-w-0 flex-1" aria-label="To date" title="To" value={params.get("to") ?? ""} min={params.get("from") ?? undefined} onChange={(e) => set({ to: e.target.value || null })} />
+        </div>
         {filtered && (
           <button type="button" className="btn col-span-2 justify-center" onClick={() => setParams({}, { replace: true })}>
             Clear filters
@@ -198,7 +201,7 @@ export function Transactions() {
           <Empty>{filtered ? "No transactions match these filters." : "No transactions yet."}</Empty>
         ) : (
           <ul>
-            <li className="hidden grid-cols-[18px_64px_minmax(0,1fr)_150px_184px_104px] items-center gap-x-3 px-4 py-2 md:grid">
+            <li className="hidden grid-cols-[18px_64px_minmax(0,1fr)_150px_184px_104px] items-center gap-x-3 px-4 py-2 lg:grid">
               <input
                 type="checkbox"
                 aria-label="Select all on this page"
@@ -280,30 +283,30 @@ function Row({
   }, [open]);
   return (
     <li
-      className={`grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line-soft px-4 py-2 md:grid-cols-[18px_64px_minmax(0,1fr)_150px_184px_104px] ${checked ? "bg-accent-wash" : ""}`}
+      className={`grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line-soft px-4 py-2 lg:grid-cols-[18px_64px_minmax(0,1fr)_150px_184px_104px] ${checked ? "bg-accent-wash" : ""}`}
     >
       <input type="checkbox" className="accent-(--accent)" aria-label={`Select ${tx.label}`} checked={checked} onChange={onCheck} />
-      <span className="num hidden text-[13px] text-muted md:block">{shortDate(tx.posted_date, today)}</span>
+      <span className="num hidden text-[13px] text-muted lg:block">{shortDate(tx.posted_date, today)}</span>
       <button type="button" className="min-w-0 cursor-pointer text-left" onClick={onOpen} aria-expanded={open}>
         <span className="block truncate">
           {tx.label} <Marks tx={tx} />
         </span>
         {tx.note && <span className="block truncate text-xs text-muted">{tx.note}</span>}
       </button>
-      <span className="hidden truncate text-[13px] text-muted md:block">{accountLabel(tx)}</span>
-      <div className="col-start-2 row-start-2 flex items-center gap-2 md:col-start-auto md:row-start-auto">
-        <span className="num shrink-0 text-xs text-faint md:hidden">{shortDate(tx.posted_date, today)}</span>
+      <span className="hidden truncate text-[13px] text-muted lg:block">{accountLabel(tx)}</span>
+      <div className="col-start-2 row-start-2 flex items-center gap-2 lg:col-start-auto lg:row-start-auto">
+        <span className="num shrink-0 text-xs text-faint lg:hidden">{shortDate(tx.posted_date, today)}</span>
         <CategorySelect value={tx.category_id} categories={categories} label={`Category for ${tx.label}`} onChange={(id) => onPatch({ category_id: id })} />
       </div>
-      <Amount cents={tx.amount_cents} className="col-start-3 row-start-1 text-right md:col-start-auto md:row-start-auto" />
+      <Amount cents={tx.amount_cents} className="col-start-3 row-start-1 text-right lg:col-start-auto lg:row-start-auto" />
       {open && (
-        <div className="col-span-full mt-1 mb-1 grid gap-2 rounded-md bg-raised p-3 md:col-start-3 md:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="col-span-full mt-1 mb-1 grid gap-2 rounded-md bg-raised p-3 lg:col-start-3 lg:grid-cols-[minmax(0,1fr)_auto]">
           <NoteField value={tx.note} onSave={(note) => onPatch({ note })} />
           <button type="button" className="btn justify-center" onClick={() => onPatch(flagged ? { flag: "resolved" } : { flag: "suspicious" })}>
             <FlagIcon /> {flagged ? "Mark resolved" : "Flag as suspicious"}
           </button>
           {tx.transfer_peer_id && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] md:col-span-2">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] lg:col-span-2">
               <span className="min-w-0 flex-1">
                 {TRANSFER_LABEL[tx.transfer_kind ?? ""] ?? "Transfer"}: the other side is{" "}
                 <span className="num">{money(Math.abs(tx.transfer_peer_amount_cents ?? 0))}</span>{" "}
@@ -316,7 +319,7 @@ function Row({
             </div>
           )}
           {ruling ? (
-            <div className="rounded-md border border-line-soft bg-panel p-3 md:col-span-2">
+            <div className="rounded-md border border-line-soft bg-panel p-3 lg:col-span-2">
               <p className="eyebrow mb-2">Make this a rule</p>
               <RuleEditor
                 initialMatch={tx.merchant_key ? { merchant_key: tx.merchant_key } : { description_contains: tx.description_raw }}
@@ -327,11 +330,11 @@ function Row({
               />
             </div>
           ) : (
-            <button type="button" className="btn justify-center md:col-start-2" onClick={() => setRuling(true)}>
+            <button type="button" className="btn justify-center lg:col-start-2" onClick={() => setRuling(true)}>
               Make this a rule
             </button>
           )}
-          <p className="text-xs text-muted md:col-span-2">
+          <p className="text-xs text-muted lg:col-span-2">
             {tx.description_raw} · {accountLabel(tx)}
             {tx.category_source && ` · categorized by ${SOURCE_LABEL[tx.category_source] ?? tx.category_source}`}
             {tx.merchant_key && ` · merchant ${tx.merchant_key}`}
