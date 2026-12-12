@@ -80,6 +80,10 @@ export interface TransactionView {
   category_source: string | null;
   plaid_pfc_detailed: string | null;
   note: string | null;
+  /** What Claude says about it: a question for Dan, or what it did. */
+  claude_note: string | null;
+  /** When Dan handed it to Claude to file from his note; null once Claude has. */
+  for_claude_at: string | null;
   flag: string | null;
   reviewed_at: string | null;
   review_reasons: string[];
@@ -97,7 +101,18 @@ export interface TransactionView {
   tags: string[];
 }
 
-export type ReviewTab = "all" | "large" | "unfamiliar" | "uncategorized" | "flagged";
+export type ReviewTab = "all" | "large" | "unfamiliar" | "uncategorized" | "flagged" | "claude" | "recent";
+
+/** How a transaction list is ordered. Amount orders go by size, ignoring sign. */
+export type TransactionSort = "date" | "date_asc" | "amount" | "amount_asc" | "reviewed";
+
+const SORT_SQL: Record<TransactionSort, string> = {
+  date: "t.posted_date DESC, t.id DESC",
+  date_asc: "t.posted_date ASC, t.id ASC",
+  amount: "ABS(t.amount_cents) DESC, t.posted_date DESC, t.id DESC",
+  amount_asc: "ABS(t.amount_cents) ASC, t.posted_date DESC, t.id DESC",
+  reviewed: "t.reviewed_at DESC, t.id DESC",
+};
 
 export interface TransactionFilter {
   limit?: number;
@@ -120,6 +135,7 @@ export interface TransactionFilter {
   minCents?: number;
   maxCents?: number;
   direction?: "in" | "out";
+  sort?: TransactionSort;
 }
 
 /**
@@ -146,12 +162,14 @@ const REVIEW_TAB_SQL: Record<ReviewTab, string> = {
   unfamiliar: `(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"unfamiliar"%' OR t.review_reasons LIKE '%"duplicate"%'))`,
   uncategorized: `(t.reviewed_at IS NULL AND t.review_reasons LIKE '%"uncategorized"%')`,
   flagged: "t.flag IN ('suspicious', 'disputed')",
+  claude: "t.for_claude_at IS NOT NULL",
+  recent: "t.reviewed_at IS NOT NULL",
 };
 
 const TRANSACTION_SELECT = `SELECT t.id, t.account_id, a.name AS account_name, a.mask AS account_mask, t.posted_date,
        t.amount_cents, t.description_raw, t.merchant_raw, ${LABEL_SQL} AS label, t.pending, t.category_id,
        c.name AS category_name, c.kind AS category_kind, g.name AS group_name, t.category_source,
-       t.plaid_pfc_detailed, t.note, t.flag, t.reviewed_at, t.review_reasons, t.rule_id, t.excluded,
+       t.plaid_pfc_detailed, t.note, t.claude_note, t.for_claude_at, t.flag, t.reviewed_at, t.review_reasons, t.rule_id, t.excluded,
        m.normalized_key AS merchant_key, t.transfer_group_id, tg.kind AS transfer_kind,
        p.id AS transfer_peer_id, pa.name AS transfer_peer_account, p.posted_date AS transfer_peer_date,
        p.amount_cents AS transfer_peer_amount_cents,
@@ -229,7 +247,7 @@ export async function listTransactions(
     params,
   );
   const rows = await db.all<TransactionRow>(
-    `${TRANSACTION_SELECT} WHERE ${clause} ORDER BY t.posted_date DESC, t.id DESC LIMIT ? OFFSET ?`,
+    `${TRANSACTION_SELECT} WHERE ${clause} ORDER BY ${SORT_SQL[opts.sort ?? "date"] ?? SORT_SQL.date} LIMIT ? OFFSET ?`,
     [...params, limit, opts.offset ?? 0],
   );
   return { total: totals[0]?.n ?? 0, sum_cents: totals[0]?.sum_cents ?? 0, rows: rows.map(toView) };

@@ -189,10 +189,12 @@ export interface ReviewCounts {
   unfamiliar: number;
   uncategorized: number;
   flagged: number;
+  /** Answered by Dan, waiting for Claude to file. Not part of `all`. */
+  claude: number;
 }
 
 export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
-  const rows = await db.all<ReviewCounts>(
+  const rows = await db.all<Omit<ReviewCounts, "claude">>(
     `SELECT COUNT(*) AS "all",
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"large"%' OR t.review_reasons LIKE '%"unusual"%')), 0) AS large,
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"unfamiliar"%' OR t.review_reasons LIKE '%"duplicate"%')), 0) AS unfamiliar,
@@ -200,7 +202,11 @@ export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
        COALESCE(SUM(t.flag IN ('suspicious', 'disputed')), 0) AS flagged
      FROM transactions t WHERE t.removed_at IS NULL AND ${IN_REVIEW_SQL}`,
   );
-  return rows[0] ?? { all: 0, large: 0, unfamiliar: 0, uncategorized: 0, flagged: 0 };
+  const claude = await db.all<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM transactions t WHERE t.removed_at IS NULL AND t.for_claude_at IS NOT NULL",
+  );
+  const counts = rows[0] ?? { all: 0, large: 0, unfamiliar: 0, uncategorized: 0, flagged: 0 };
+  return { ...counts, claude: claude[0]?.n ?? 0 };
 }
 
 export interface MerchantHistory {

@@ -1,4 +1,4 @@
-import { type Ref, useEffect, useState } from "react";
+import { type Ref, useEffect, useRef, useState } from "react";
 import type { CategoryView, TransactionView } from "../api.ts";
 import { money } from "../lib/format.ts";
 
@@ -60,15 +60,25 @@ export function CategorySelect({
 export function NoteField({
   value,
   onSave,
+  onEnter,
+  placeholder = "Add a note: what was this?",
   ref,
 }: {
   value: string | null;
   onSave: (note: string | null) => void;
+  /** Enter calls this with the text instead of only saving it. */
+  onEnter?: (note: string | null) => void;
+  placeholder?: string;
   ref?: Ref<HTMLInputElement>;
 }) {
   const [text, setText] = useState(value ?? "");
+  const entered = useRef(false);
   useEffect(() => setText(value ?? ""), [value]);
   const commit = () => {
+    if (entered.current) {
+      entered.current = false;
+      return;
+    }
     const next = text.trim() || null;
     if (next !== (value ?? null)) onSave(next);
   };
@@ -76,17 +86,38 @@ export function NoteField({
     <input
       ref={ref}
       className="field w-full"
-      placeholder="Add a note: what was this?"
+      placeholder={placeholder}
       aria-label="Note"
       value={text}
       maxLength={500}
+      enterKeyHint={onEnter ? "send" : "done"}
       onChange={(e) => setText(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => {
-        if (e.key === "Enter") e.currentTarget.blur();
+        // Mid-composition Enter (autocorrect, inline predictions, other input methods) only finishes the word.
+        if (e.key !== "Enter" || e.nativeEvent.isComposing || e.keyCode === 229) return;
+        // Handled here: no system beep, and the page's own Enter shortcut never sees it.
+        e.preventDefault();
+        e.stopPropagation();
+        markFieldKey();
+        if (onEnter) {
+          entered.current = true;
+          onEnter(text.trim() || null);
+        }
+        e.currentTarget.blur();
       }}
     />
   );
+}
+
+let fieldKeyAt = 0;
+/** Note that a key was just handled inside a text field. */
+export function markFieldKey() {
+  fieldKeyAt = Date.now();
+}
+/** True just after a field handled a key, so a page shortcut doesn't act on the same press twice. */
+export function fieldJustHandledKey() {
+  return Date.now() - fieldKeyAt < 400;
 }
 
 const REASONS: Record<string, string> = {
@@ -95,6 +126,8 @@ const REASONS: Record<string, string> = {
   unfamiliar: "New merchant",
   unusual: "Unusual amount",
   duplicate: "Possible duplicate",
+  asked: "Always ask",
+  question: "Claude has a question",
 };
 
 /** Why a transaction is waiting, plus its flag. Only flags wear the alert colour. */

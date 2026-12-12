@@ -65,6 +65,8 @@ export function Transactions() {
     if (v) query.set(key, v);
   }
   const filterKey = query.toString();
+  const sort = params.get("sort") ?? "date";
+  if (sort !== "date") query.set("sort", sort);
   query.set("limit", String(PAGE));
   query.set("offset", String(page * PAGE));
   const { data, error } = useGet<TransactionPage>(`/api/transactions?${query}`);
@@ -143,6 +145,12 @@ export function Transactions() {
             onChange={(id) => set({ category_id: id })}
           />
         </div>
+        <select className="field md:w-40" aria-label="Sort" value={sort} onChange={(e) => set({ sort: e.target.value === "date" ? null : e.target.value })}>
+          <option value="date">Newest first</option>
+          <option value="date_asc">Oldest first</option>
+          <option value="amount">Largest first</option>
+          <option value="amount_asc">Smallest first</option>
+        </select>
         <input type="date" className="field" aria-label="From date" value={params.get("from") ?? ""} max={params.get("to") ?? undefined} onChange={(e) => set({ from: e.target.value || null })} />
         <input type="date" className="field" aria-label="To date" value={params.get("to") ?? ""} min={params.get("from") ?? undefined} onChange={(e) => set({ to: e.target.value || null })} />
         {filtered && (

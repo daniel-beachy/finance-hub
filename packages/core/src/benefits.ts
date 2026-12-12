@@ -313,6 +313,8 @@ interface BenefitRow {
   period: "calendar_year" | "lifetime";
   starts_on: string | null;
   ends_on: string | null;
+  /** "MM-DD": the benefit year starts on this day instead of January 1. */
+  resets_on: string | null;
   claim_days: number | null;
   match: string | null;
   source: string;
@@ -327,12 +329,24 @@ const plusDays = (d: string, n: number) => new Date((dayNumber(d) + n) * 86_400_
 const maxDate = (a: string, b: string | null) => (b && b > a ? b : a);
 const minDate = (a: string, b: string | null) => (b && b < a ? b : a);
 
+/** A yearly period that starts on `resets` (MM-DD), clipped by starts_on and ends_on. */
+function anniversaryPeriod(b: BenefitRow, today: string, resets: string): { status: BenefitStatus; start: string; end: string | null } {
+  const y = Number(today.slice(0, 4));
+  const thisYear = `${y}-${resets}`;
+  const start = today >= thisYear ? thisYear : `${y - 1}-${resets}`;
+  const end = plusDays(`${Number(start.slice(0, 4)) + 1}-${resets}`, -1);
+  if (b.starts_on && b.starts_on > today) return { status: "upcoming", start: b.starts_on, end };
+  if (b.ends_on && b.ends_on < today) return { status: "ended", start: maxDate(start, b.starts_on), end: b.ends_on };
+  return { status: "active", start: maxDate(start, b.starts_on), end: minDate(end, b.ends_on) };
+}
+
 /** The period a benefit's numbers are for on `today`. */
 function periodOf(b: BenefitRow, today: string): { status: BenefitStatus; start: string; end: string | null } {
   if (b.period === "lifetime") {
     const start = b.starts_on ?? "1900-01-01";
     return { status: b.starts_on && b.starts_on > today ? "upcoming" : b.ends_on && b.ends_on < today ? "ended" : "active", start, end: b.ends_on };
   }
+  if (b.resets_on && /^\d{2}-\d{2}$/.test(b.resets_on)) return anniversaryPeriod(b, today, b.resets_on);
   if (b.starts_on && b.starts_on > today) {
     return { status: "upcoming", start: b.starts_on, end: minDate(`${b.starts_on.slice(0, 4)}-12-31`, b.ends_on) };
   }
@@ -353,7 +367,7 @@ export async function listBenefits(db: SqlDriver, today: string, filter: { perso
   }
   const rows = await db.all<BenefitRow>(
     `SELECT b.id, b.person, COALESCE(pe.name, o.name) AS person_name, b.plan, b.provider, b.name, b.kind, b.amount_cents,
-       b.out_of_network_cents, b.visits, b.carryover_cents, b.period, b.starts_on, b.ends_on, b.claim_days, b.match, b.source,
+       b.out_of_network_cents, b.visits, b.carryover_cents, b.period, b.starts_on, b.ends_on, b.resets_on, b.claim_days, b.match, b.source,
        b.document_id, d.title AS document_title, b.note
      FROM benefits b
      LEFT JOIN people pe ON pe.id = b.person

@@ -103,6 +103,8 @@ interface Snapshot {
   rule_id: string | null;
   needs_review: number;
   note: string | null;
+  claude_note: string | null;
+  for_claude_at: string | null;
   flag: string | null;
   reviewed_at: string | null;
   review_reasons: string[] | null;
@@ -153,7 +155,7 @@ async function writeTags(deps: Deps, id: string, tags: string[]): Promise<void> 
 async function snapshot(db: SqlDriver, id: string): Promise<Snapshot | undefined> {
   const row = await first<Omit<Snapshot, "review_reasons" | "tags"> & { review_reasons: string | null }>(
     db,
-    `SELECT t.category_id, t.category_source, t.rule_id, t.needs_review, t.note, t.flag, t.reviewed_at,
+    `SELECT t.category_id, t.category_source, t.rule_id, t.needs_review, t.note, t.claude_note, t.for_claude_at, t.flag, t.reviewed_at,
        t.review_reasons, t.excluded, t.transfer_group_id, g.kind AS transfer_kind
      FROM transactions t LEFT JOIN transfer_groups g ON g.id = t.transfer_group_id WHERE t.id = ?`,
     [id],
@@ -171,6 +173,10 @@ export interface TransactionPatch {
   note?: string | null;
   /** true marks it reviewed; false puts it back in the queue. */
   reviewed?: boolean;
+  /** What Claude says about it: a question for Dan, or what it did. */
+  claude_note?: string | null;
+  /** true hands it to Claude to file from Dan's note; false means Claude has. */
+  for_claude?: boolean;
   flag?: "suspicious" | "disputed" | "resolved" | null;
   /** Leave it out of every total. */
   excluded?: boolean;
@@ -206,6 +212,12 @@ async function patchTransaction(deps: Deps, batch: Batch, id: string, patch: Tra
     assign("note", note);
   }
   if (patch.reviewed !== undefined) assign("reviewed_at", patch.reviewed ? now : null);
+  if (patch.claude_note !== undefined) {
+    const text = patch.claude_note?.trim() || null;
+    if (text && text.length > 2000) throw new InvalidInput("A note can be at most 2,000 characters");
+    assign("claude_note", text);
+  }
+  if (patch.for_claude !== undefined) assign("for_claude_at", patch.for_claude ? now : null);
   if (patch.flag !== undefined) {
     if (patch.flag !== null && !FLAGS.has(patch.flag)) throw new InvalidInput("Unknown flag");
     assign("flag", patch.flag);
@@ -917,13 +929,26 @@ interface ChangeRow {
 }
 
 /** Fields that show a person's intent. If one moved since the change, undoing would clobber newer work. */
-const INTENT: (keyof Snapshot)[] = ["category_id", "category_source", "note", "flag", "excluded", "reviewed_at", "transfer_group_id", "tags"];
+const INTENT: (keyof Snapshot)[] = [
+  "category_id",
+  "category_source",
+  "note",
+  "claude_note",
+  "for_claude_at",
+  "flag",
+  "excluded",
+  "reviewed_at",
+  "transfer_group_id",
+  "tags",
+];
 const RESTORABLE: (keyof Snapshot)[] = [
   "category_id",
   "category_source",
   "rule_id",
   "needs_review",
   "note",
+  "claude_note",
+  "for_claude_at",
   "flag",
   "reviewed_at",
   "review_reasons",
@@ -1574,7 +1599,7 @@ export async function deleteScenario(deps: Deps, id: string, options: { actor?: 
 
 const BENEFIT_COLUMNS = [
   "key", "person", "plan", "provider", "name", "kind", "amount_cents", "out_of_network_cents", "visits", "carryover_cents", "period",
-  "starts_on", "ends_on", "claim_days", "match", "active", "source", "document_id", "note", "created_at", "updated_at",
+  "starts_on", "ends_on", "resets_on", "claim_days", "match", "active", "source", "document_id", "note", "created_at", "updated_at",
 ];
 const BENEFIT_USE_COLUMNS = ["benefit_id", "used_on", "amount_cents", "visits", "transaction_id", "note", "source", "created_at"];
 const BENEFIT_KINDS = new Set(["allowance", "visits", "lifetime", "account"]);
@@ -1606,6 +1631,8 @@ export interface BenefitInput {
   period?: "calendar_year" | "lifetime";
   starts_on?: string | null;
   ends_on?: string | null;
+  /** "MM-DD": the benefit year starts on this day instead of January 1 (a card anniversary). */
+  resets_on?: string | null;
   claim_days?: number | null;
   match?: string[] | null;
   active?: boolean;
@@ -1636,6 +1663,8 @@ export async function saveBenefit(deps: Deps, input: BenefitInput, options: { ac
     const v = pick<string | null>(k, null);
     if (v !== null && !DATE.test(v)) throw new InvalidInput(`${k} must look like 2027-01-01`);
   }
+  const resetsOn = pick<string | null>("resets_on", null);
+  if (resetsOn !== null && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(resetsOn)) throw new InvalidInput("resets_on must look like 04-25");
   const period = pick<string>("period", kind === "lifetime" ? "lifetime" : "calendar_year");
   if (period !== "calendar_year" && period !== "lifetime") throw new InvalidInput("period must be calendar_year or lifetime");
   const person = input.person_name !== undefined ? await personNamed(deps.db, input.person_name) : ((existing?.person as string | undefined) ?? DEFAULT_OWNER_ID);
@@ -1663,6 +1692,7 @@ export async function saveBenefit(deps: Deps, input: BenefitInput, options: { ac
       period,
       starts_on: startsOn,
       ends_on: pick("ends_on", null),
+      resets_on: resetsOn,
       claim_days: pick("claim_days", null),
       match,
       active: input.active !== undefined ? (input.active ? 1 : 0) : ((existing?.active as number | undefined) ?? 1),

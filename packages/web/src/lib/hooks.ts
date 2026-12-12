@@ -23,6 +23,9 @@ export interface TransactionPatch {
   category_id?: string;
   note?: string | null;
   reviewed?: boolean;
+  /** Hand it to Claude to file from the note (true), or take it back (false). */
+  for_claude?: boolean;
+  claude_note?: string | null;
   flag?: "suspicious" | "disputed" | "resolved" | null;
   excluded?: boolean;
 }
@@ -30,6 +33,8 @@ export interface TransactionPatch {
 /** What the undo toast says about a patch. */
 function describePatch(patch: TransactionPatch, categories: CategoryView[]): string {
   if (patch.category_id) return `Moved to ${categories.find((c) => c.id === patch.category_id)?.name ?? "category"}`;
+  if (patch.for_claude === true) return "Sent to Claude";
+  if (patch.for_claude === false && patch.reviewed === false) return "Back in Review";
   if (patch.reviewed === true) return "Marked reviewed";
   if (patch.reviewed === false) return "Back in Review";
   if (patch.flag === "suspicious") return "Flagged";

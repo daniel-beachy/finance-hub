@@ -1,5 +1,6 @@
 import type { SqlDriver } from "./db/driver.ts";
-import { getSetting } from "./db/seed.ts";
+import { getSetting, setSetting } from "./db/seed.ts";
+import { InvalidInput } from "./errors.ts";
 import { LABEL_SQL } from "./queries.ts";
 
 /**
@@ -9,7 +10,13 @@ import { LABEL_SQL } from "./queries.ts";
  */
 
 /** Duplicate charges are an M6 alert, not a reason here. */
-export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual";
+export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual" | "asked" | "question";
+
+/** Merchants Dan always wants to see, by normalized key (setting `review_always`). */
+export interface AlwaysReviewMerchant {
+  key: string;
+  label: string;
+}
 
 export const REVIEW_DEFAULTS = { largeCents: 20_000, newMerchantCents: 2_500 } as const;
 
@@ -17,12 +24,14 @@ interface Row {
   id: string;
   account_id: string;
   merchant: string;
+  merchant_key: string | null;
   posted_date: string;
   amount_cents: number;
   category_id: string | null;
   kind: string | null;
   reviewed_at: string | null;
   review_reasons: string | null;
+  claude_note: string | null;
   account_since: string;
 }
 
@@ -37,12 +46,14 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
   const largeCents = await getSetting(db, "review_large_cents", REVIEW_DEFAULTS.largeCents);
   const newMerchantCents = await getSetting(db, "review_new_merchant_cents", REVIEW_DEFAULTS.newMerchantCents);
   const fixedSince = since ?? (await getSetting<string | null>(db, "review_since", null));
+  const always = new Set((await getSetting<AlwaysReviewMerchant[]>(db, "review_always", [])).map((m) => m.key));
   const rows = await db.all<Row>(
-    `SELECT t.id, t.account_id, COALESCE(t.merchant_id, ${LABEL_SQL}) AS merchant, t.posted_date, t.amount_cents,
-       t.category_id, c.kind, t.reviewed_at, t.review_reasons, substr(a.created_at, 1, 10) AS account_since
+    `SELECT t.id, t.account_id, COALESCE(t.merchant_id, ${LABEL_SQL}) AS merchant, m.normalized_key AS merchant_key, t.posted_date, t.amount_cents,
+       t.category_id, c.kind, t.reviewed_at, t.review_reasons, t.claude_note, substr(a.created_at, 1, 10) AS account_since
      FROM transactions t
      JOIN accounts a ON a.id = t.account_id
      LEFT JOIN categories c ON c.id = t.category_id
+     LEFT JOIN merchants m ON m.id = t.merchant_id
      WHERE t.removed_at IS NULL AND t.is_split_parent = 0
      ORDER BY t.posted_date, t.id`,
   );
@@ -62,6 +73,7 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
       // A missing category always needs an answer; the rest only apply to recent charges.
       if (!row.category_id || row.category_id === "uncategorized.uncategorized") why.push("uncategorized");
       if (outflow && row.posted_date >= (fixedSince ?? row.account_since)) {
+        if (row.merchant_key && always.has(row.merchant_key)) why.push("asked");
         if (-row.amount_cents >= largeCents) why.push("large");
         if (earlier.length === 0 && -row.amount_cents >= newMerchantCents) why.push("unfamiliar");
         if (earlier.length >= 4) {
@@ -71,6 +83,8 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
         }
       }
     }
+    // Claude put it back with a question for Dan.
+    if (row.claude_note) why.push("question");
     const next = why.length ? JSON.stringify(why) : null;
     if (next) queued++;
     if (next !== row.review_reasons) updates.push([row.id, next]);
@@ -87,4 +101,25 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
     });
   }
   return queued;
+}
+
+/** Merchants Dan has asked to always see in Review. */
+export async function listAlwaysReview(db: SqlDriver): Promise<AlwaysReviewMerchant[]> {
+  return getSetting<AlwaysReviewMerchant[]>(db, "review_always", []);
+}
+
+/**
+ * Turn "always ask me" on or off for a merchant. New charges from it then wait
+ * in Review for Dan's note even when Claude could file them, so he can say
+ * what was bought (Amazon, Costco). Charges already reviewed stay reviewed.
+ */
+export async function setAlwaysReview(db: SqlDriver, key: string, label: string, on: boolean): Promise<AlwaysReviewMerchant[]> {
+  const clean = key.trim();
+  if (!clean) throw new InvalidInput("A merchant key is required");
+  const list = (await listAlwaysReview(db)).filter((m) => m.key !== clean);
+  if (on) list.push({ key: clean, label: label.trim() || clean });
+  list.sort((a, b) => a.label.localeCompare(b.label));
+  await setSetting(db, "review_always", list);
+  await refreshReviewQueue(db);
+  return list;
 }

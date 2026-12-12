@@ -11,6 +11,8 @@ import { benefits } from "./0010_benefits.ts";
 import { equity } from "./0011_equity.ts";
 import { retirementStatements } from "./0012_retirement_statements.ts";
 import { taxForms } from "./0013_tax_forms.ts";
+import { reviewHandoff } from "./0014_review_handoff.ts";
+import { benefitResetsOn } from "./0015_benefit_resets_on.ts";
 
 export interface Migration {
   id: number;
@@ -37,4 +39,6 @@ export const migrations: Migration[] = [
   { id: 11, name: "0011_equity", sql: equity },
   { id: 12, name: "0012_retirement_statements", sql: retirementStatements },
   { id: 13, name: "0013_tax_forms", sql: taxForms },
+  { id: 14, name: "0014_review_handoff", sql: reviewHandoff },
+  { id: 15, name: "0015_benefit_resets_on", sql: benefitResetsOn },
 ];

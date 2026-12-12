@@ -52,7 +52,8 @@ import { listScenarios, PROJECTION_KINDS, type ProjectionKind, planInputs, runPr
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
 import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
 import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
-import { holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
+import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
+import { listAlwaysReview, setAlwaysReview } from "../review.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
 
 /** What the tools run against. */
@@ -375,12 +376,38 @@ const READ: ToolDef[] = [
     description:
       "What is waiting in Review, grouped by merchant, biggest groups first. Each group carries the merchant key, Plaid's category and confidence, how this merchant was categorized before, a suggested category when its history agrees, any rule already on it, and `varies` (true for merchants like Amazon or Venmo whose charges mean different things). Enough to decide a group without more calls.",
     inputSchema: object({
-      reason: { type: "string", enum: ["uncategorized", "large", "unfamiliar", "unusual", "flagged"], description: "Only this reason" },
+      reason: { type: "string", enum: ["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "flagged"], description: "Only this reason" },
       limit: S.int("Most merchant groups, 1 to 100 (default 30)"),
       per_merchant: S.int("Most transactions listed per group (default 8)"),
     }),
     readOnly: true,
     run: async (ctx, a) => reviewQueue(ctx.read, { reason: str(a, "reason"), limit: int(a, "limit"), perMerchant: int(a, "per_merchant") }),
+  },
+  {
+    name: "claude_inbox",
+    description:
+      "What Dan has asked Claude to handle: transactions he answered in Review with a note and handed over, plus any note of his mentioning @claude. File each with handle_transaction. Check this at the start of every run and whenever Dan mentions his notes.",
+    inputSchema: object({}),
+    readOnly: true,
+    run: async (ctx) => claudeInbox(ctx.read),
+  },
+  {
+    name: "always_review",
+    description:
+      "Merchants Dan always wants to see in Review so he can say what was bought (for example Amazon or Costco). Without merchant_key, lists them. With merchant_key and on, turns it on or off. Use it when Dan asks to always see a merchant.",
+    inputSchema: object({
+      merchant_key: S.text("The merchant's normalized key, as review_queue or query_transactions give it"),
+      label: S.text("How to show the merchant (defaults to the key)"),
+      on: S.bool("true to always ask Dan about this merchant, false to stop"),
+    }),
+    readOnly: false,
+    async run(ctx, a) {
+      const key = str(a, "merchant_key");
+      if (!key) return { always: await listAlwaysReview(ctx.read) };
+      const on = bool(a, "on");
+      if (on === undefined) throw new InvalidInput("Give on: true or false");
+      return { always: await setAlwaysReview(ctx.deps.db, key, str(a, "label") ?? key, on) };
+    },
   },
   {
     name: "list_categories",
@@ -641,6 +668,55 @@ const WRITE: ToolDef[] = [
       if (flag !== undefined) patch.flag = flag as TransactionPatch["flag"];
       const r = await patchTransactions(ctx.deps, ids(a, "ids"), patch, "claude", { tool: "review_transactions", remember: bool(a, "remember") });
       return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids, updated: r.updated };
+    },
+  },
+  {
+    name: "handle_transaction",
+    description:
+      "Claude's one tool for managing a transaction from Review or claude_inbox. Only the fields given change. category_id files it (locked, like a hand edit). note replaces Dan's note: tidy it, keep his meaning, and drop @claude requests once you have dealt with them. claude_note is your own line beside it (what you did, or why it's odd); null clears it. done true clears Dan's hand-over and marks it reviewed. reviewed true takes it out of Review when you understand it fully. ask_dan puts it back in Dan's Review with one short question (it clears done and reviewed).",
+    inputSchema: object(
+      {
+        id: S.text("Transaction id"),
+        category_id: S.text("Category id"),
+        note: { type: ["string", "null"], description: "Dan's note, tidied; null clears it" },
+        claude_note: { type: ["string", "null"], description: "Claude's own note; null clears it" },
+        done: S.bool("Finished with Dan's hand-over"),
+        reviewed: S.bool("Mark it reviewed (true) or put it back in Review (false)"),
+        ask_dan: S.text("One short question for Dan; puts it back in his Review"),
+        tags: { type: "array", items: { type: "string" }, description: "Full list of tag names" },
+        remember: S.bool("With category_id: let it become the merchant's default (default true)"),
+      },
+      ["id"],
+    ),
+    readOnly: false,
+    async run(ctx, a) {
+      const patch: TransactionPatch = {};
+      const category = str(a, "category_id");
+      if (category) patch.category_id = category;
+      for (const key of ["note", "claude_note"] as const) {
+        if (a[key] === undefined) continue;
+        if (a[key] !== null && typeof a[key] !== "string") throw new InvalidInput(`${key} must be text or null`);
+        patch[key] = a[key] as string | null;
+      }
+      if (a.tags !== undefined) patch.tags = cleanTags(a.tags);
+      const reviewed = bool(a, "reviewed");
+      if (reviewed !== undefined) patch.reviewed = reviewed;
+      if (bool(a, "done")) {
+        patch.for_claude = false;
+        patch.reviewed = true;
+      }
+      const question = str(a, "ask_dan")?.trim();
+      if (question) {
+        patch.claude_note = question;
+        patch.for_claude = false;
+        patch.reviewed = false;
+      }
+      if (Object.keys(patch).length === 0) throw new InvalidInput("Nothing to change");
+      const r = await patchTransactions(ctx.deps, [str(a, "id", true)!], patch, "claude", {
+        tool: "handle_transaction",
+        remember: bool(a, "remember"),
+      });
+      return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids };
     },
   },
   {
@@ -944,12 +1020,12 @@ const WRITE: ToolDef[] = [
   {
     name: "save_benefit",
     description:
-      "Add a benefit the documents don't give, or correct one: id (to change; leave out to add), person_name, plan ('EyeMed vision', 'Limited-purpose FSA'), provider, name ('Glasses and contacts'), kind (allowance: money that resets; visits: free visits that reset; lifetime: a once-only credit; account: an FSA, where money above carryover_cents is lost), amount_cents, out_of_network_cents, visits, carryover_cents, period (calendar_year or lifetime), starts_on/ends_on (for a one-year FSA), claim_days (days after the year to file claims), match (words in a charge's description that hint at a use), active (false stops tracking it), note. A benefit read from a document and changed here keeps the change. Returns batch_id for undo.",
+      "Add a benefit the documents don't give, or correct one: id (to change; leave out to add), person_name, plan ('EyeMed vision', 'Limited-purpose FSA'), provider, name ('Glasses and contacts'), kind (allowance: money that resets; visits: free visits that reset; lifetime: a once-only credit; account: an FSA, where money above carryover_cents is lost), amount_cents, out_of_network_cents, visits, carryover_cents, period (calendar_year or lifetime), resets_on ('04-25': the year starts on that day instead of January 1, for card credits that renew on the card anniversary), starts_on/ends_on (for a one-year FSA), claim_days (days after the year to file claims), match (words in a charge's description that hint at a use), active (false stops tracking it), note. A benefit read from a document and changed here keeps the change. Returns batch_id for undo.",
     inputSchema: { type: "object", properties: {}, additionalProperties: true },
     readOnly: false,
     async run(ctx, a) {
       const input: BenefitInput = {};
-      for (const k of ["id", "person_name", "plan", "provider", "name", "kind", "period", "note"] as const) if (a[k] !== undefined) (input as Record<string, unknown>)[k] = a[k] === null ? null : str(a, k);
+      for (const k of ["id", "person_name", "plan", "provider", "name", "kind", "period", "resets_on", "note"] as const) if (a[k] !== undefined) (input as Record<string, unknown>)[k] = a[k] === null ? null : str(a, k);
       for (const k of ["amount_cents", "out_of_network_cents", "visits", "carryover_cents", "claim_days"] as const) if (a[k] !== undefined) input[k] = a[k] === null ? null : int(a, k);
       for (const k of ["starts_on", "ends_on"] as const) if (a[k] !== undefined) input[k] = a[k] === null ? null : date(a, k);
       if (a.active !== undefined) input.active = bool(a, "active");

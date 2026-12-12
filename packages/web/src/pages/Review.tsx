@@ -1,53 +1,107 @@
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import type { ReviewCounts, ReviewItem } from "../api.ts";
+import { api, type ReviewCounts, type ReviewItem } from "../api.ts";
 import { CheckIcon, FlagIcon } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { accountLabel, Amount, CategorySelect, Marks, NoteField } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField } from "../components/tx.tsx";
 import { money, shortDate, txLink } from "../lib/format.ts";
 import { type TransactionPatch, useCategories, useGet, useStatus, useUpdateTransaction } from "../lib/hooks.ts";
 
-const TABS: { key: keyof ReviewCounts; label: string }[] = [
-  { key: "all", label: "All" },
-  { key: "large", label: "Large" },
-  { key: "unfamiliar", label: "Unfamiliar" },
-  { key: "uncategorized", label: "Uncategorized" },
-  { key: "flagged", label: "Flagged" },
+type Tab = "all" | "claude" | "flagged" | "recent";
+
+const TABS: { key: Tab; label: string; count?: keyof ReviewCounts }[] = [
+  { key: "all", label: "For you", count: "all" },
+  { key: "claude", label: "With Claude", count: "claude" },
+  { key: "flagged", label: "Flagged", count: "flagged" },
+  { key: "recent", label: "Recently done" },
 ];
 
-const KEYS: [string, string][] = [
-  ["j k", "move"],
-  ["e", "looks right"],
-  ["c", "category"],
-  ["n", "note"],
-  ["f", "flag"],
-  ["d", "disputed"],
-  ["r", "resolved"],
-];
+const KEYS: Record<Tab, [string, string][]> = {
+  all: [
+    ["j k", "move"],
+    ["n", "note"],
+    ["↵", "send note to Claude"],
+    ["e", "looks right"],
+    ["f", "flag"],
+    ["a", "always ask me"],
+    ["c", "pick a category"],
+  ],
+  claude: [
+    ["j k", "move"],
+    ["n", "edit note"],
+    ["u", "take back"],
+  ],
+  flagged: [
+    ["j k", "move"],
+    ["n", "note"],
+    ["r", "resolved"],
+    ["d", "disputed"],
+  ],
+  recent: [
+    ["j k", "move"],
+    ["n", "add to the note"],
+    ["u", "put back in Review"],
+  ],
+};
+
+const EMPTY: Record<Tab, string> = {
+  all: "All clear. Nothing needs you right now.",
+  claude: "Nothing waiting. Claude has filed everything you answered.",
+  flagged: "Nothing flagged.",
+  recent: "Nothing reviewed yet.",
+};
+
+interface AlwaysMerchant {
+  key: string;
+  label: string;
+}
 
 export function Review() {
   const [params, setParams] = useSearchParams();
   const tab = TABS.find((t) => t.key === params.get("tab"))?.key ?? "all";
-  const { data, error } = useGet<{ counts: ReviewCounts; items: ReviewItem[] }>(`/api/review?tab=${tab}`);
+  const { data, error } = useGet<{ counts: ReviewCounts; items: ReviewItem[]; always: AlwaysMerchant[] }>(`/api/review?tab=${tab}`);
   const today = useStatus().data?.today;
   const categories = useCategories();
   const update = useUpdateTransaction();
+  const client = useQueryClient();
+  const always = useMutation({
+    mutationFn: (body: { key: string; label: string; on: boolean }) => api<{ always: AlwaysMerchant[] }>("/api/review/always", body),
+    onSettled: () => client.invalidateQueries(),
+  });
   const [index, setIndex] = useState(0);
+  const [picking, setPicking] = useState(false);
   const categoryRef = useRef<HTMLSelectElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
   const currentRef = useRef<HTMLLIElement>(null);
 
   const items = data?.items ?? [];
+  const alwaysList = data?.always ?? [];
   const at = Math.min(index, Math.max(items.length - 1, 0));
   const current = items[at];
   const flagged = current?.transaction.flag === "suspicious" || current?.transaction.flag === "disputed";
+  const isAlways = (key: string | null) => !!key && alwaysList.some((m) => m.key === key);
 
   const patch = (p: TransactionPatch) => current && update.mutate({ id: current.transaction.id, patch: p });
   const actions = {
-    confirm: () => patch(flagged ? { flag: "resolved", reviewed: true } : { reviewed: true }),
+    confirm: () => tab !== "claude" && tab !== "recent" && patch(flagged ? { flag: "resolved", reviewed: true } : { reviewed: true }),
     flag: () => patch({ flag: "suspicious" }),
     dispute: () => patch({ flag: "disputed" }),
     resolve: () => patch({ flag: "resolved", reviewed: true }),
+    putBack: () => (tab === "claude" || tab === "recent") && patch({ reviewed: false, for_claude: false }),
+    toggleAlways: () => {
+      const t = current?.transaction;
+      if (t?.merchant_key) always.mutate({ key: t.merchant_key, label: t.label, on: !isAlways(t.merchant_key) });
+    },
+    pick: () => {
+      setPicking(true);
+      requestAnimationFrame(() => categoryRef.current?.focus());
+    },
+  };
+  /** Dan's note goes to Claude, who files it; the row leaves this list. An empty Enter does nothing. */
+  const sendNote = (note: string | null) => {
+    if (!note) return;
+    patch({ note, for_claude: true, reviewed: true });
   };
   const live = useRef({ actions, count: items.length });
   live.current = { actions, count: items.length };
@@ -57,28 +111,34 @@ export function Review() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: follows the selection
   useEffect(() => {
     currentRef.current?.scrollIntoView({ block: "nearest" });
-  }, [at]);
+    setPicking(false);
+  }, [at, current?.transaction.id]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || e.defaultPrevented || e.isComposing) return;
       if (["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName)) {
         if (e.key === "Escape") el.blur();
         return;
       }
+      // The same press that just saved a note (some input methods send Enter twice).
+      if (fieldJustHandledKey()) return;
       const { actions: act, count } = live.current;
       const handlers: Record<string, () => void> = {
         j: () => setIndex((i) => Math.min(i + 1, count - 1)),
         k: () => setIndex((i) => Math.max(Math.min(i, count - 1) - 1, 0)),
         e: act.confirm,
-        c: () => categoryRef.current?.focus(),
+        c: act.pick,
         n: () => noteRef.current?.focus(),
         f: act.flag,
         d: act.dispute,
         r: act.resolve,
+        u: act.putBack,
+        a: act.toggleAlways,
       };
-      const alias: Record<string, string> = { ArrowDown: "j", ArrowUp: "k", Enter: "e" };
+      // Enter outside a field only opens the note, so it can never mark anything by accident.
+      const alias: Record<string, string> = { ArrowDown: "j", ArrowUp: "k", Enter: "n" };
       const run = handlers[alias[e.key] ?? e.key];
       if (!run || (e.key === "Enter" && el.tagName === "BUTTON")) return;
       e.preventDefault();
@@ -90,7 +150,10 @@ export function Review() {
 
   return (
     <>
-      <PageHeader title="Review" sub="Large, unfamiliar and uncategorized charges wait here until you've had a look." />
+      <PageHeader
+        title="Review"
+        sub="Claude files what it can and leaves you only what it can't tell. Say what it was in a note and press Enter: Claude picks the category and does the rest."
+      />
 
       <div className="mb-3 flex flex-wrap gap-1" role="tablist">
         {TABS.map((t) => (
@@ -103,13 +166,13 @@ export function Review() {
             className={`btn ${tab === t.key ? "!border-accent bg-accent-wash text-accent" : "text-muted"}`}
           >
             {t.label}
-            <span className="num text-xs opacity-80">{data?.counts[t.key] ?? ""}</span>
+            {t.count && <span className="num text-xs opacity-80">{data?.counts[t.count] ?? ""}</span>}
           </button>
         ))}
       </div>
 
       <p className="mb-3 hidden flex-wrap gap-x-4 gap-y-1 text-xs text-muted md:flex">
-        {KEYS.map(([key, what]) => (
+        {KEYS[tab].map(([key, what]) => (
           <span key={key}>
             {key.split(" ").map((k) => (
               <kbd key={k} className="kbd mr-1">
@@ -125,12 +188,14 @@ export function Review() {
 
       <Card>
         {data && items.length === 0 ? (
-          <Empty>{tab === "all" ? "All clear. Nothing is waiting for a look." : "Nothing in this tab."}</Empty>
+          <Empty>{EMPTY[tab]}</Empty>
         ) : (
           <ul>
             {items.map(({ transaction: t, history }, i) => {
               const active = i === at;
               const isFlagged = t.flag === "suspicious" || t.flag === "disputed";
+              const handedOver = tab === "claude";
+              const done = tab === "recent";
               return (
                 <li
                   key={t.id}
@@ -143,8 +208,15 @@ export function Review() {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium">{t.label}</span>
                       {t.note && <span className="block text-xs text-muted">{t.note}</span>}
+                      {!active && t.claude_note && !done && <span className="block truncate text-xs text-accent">Claude: {t.claude_note}</span>}
                       <span className="mt-0.5 flex flex-wrap gap-1">
-                        <Marks tx={t} reasons />
+                        {done ? (
+                          t.reviewed_at && <span className="chip">Done {shortDate(t.reviewed_at.slice(0, 10), today)}</span>
+                        ) : handedOver ? (
+                          <span className="chip">Waiting for Claude</span>
+                        ) : (
+                          <Marks tx={t} reasons />
+                        )}
                       </span>
                     </span>
                     <span className="hidden w-36 truncate text-[13px] text-muted sm:block">{t.category_name ?? "Uncategorized"}</span>
@@ -183,10 +255,25 @@ export function Review() {
                         )}
                       </div>
                       <div className="grid content-start gap-2">
-                        <CategorySelect ref={categoryRef} value={t.category_id} categories={categories} onChange={(id) => patch({ category_id: id })} />
-                        <NoteField ref={noteRef} value={t.note} onSave={(note) => patch({ note })} />
+                        {t.claude_note && (
+                          <p className="rounded-md border border-line-soft bg-accent-wash px-3 py-2 text-[13px] text-ink">
+                            <span className="font-medium text-accent">Claude: </span>
+                            {t.claude_note}
+                          </p>
+                        )}
+                        <NoteField
+                          ref={noteRef}
+                          value={t.note}
+                          placeholder={done ? "Remembered something? Add it and press Enter" : "What was this? Press Enter and Claude files it"}
+                          onSave={(note) => patch({ note })}
+                          onEnter={handedOver ? undefined : sendNote}
+                        />
                         <div className="flex flex-wrap gap-2">
-                          {isFlagged ? (
+                          {handedOver || done ? (
+                            <button type="button" className="btn" onClick={() => patch({ reviewed: false, for_claude: false })}>
+                              {handedOver ? "Take back" : "Put back in Review"}
+                            </button>
+                          ) : isFlagged ? (
                             <button type="button" className="btn btn-primary" onClick={actions.resolve}>
                               <CheckIcon /> Resolved
                             </button>
@@ -195,17 +282,39 @@ export function Review() {
                               <CheckIcon /> Looks right
                             </button>
                           )}
-                          {t.flag !== "suspicious" && (
+                          {!handedOver && !done && t.flag !== "suspicious" && (
                             <button type="button" className="btn" onClick={actions.flag}>
                               <FlagIcon /> Flag
                             </button>
                           )}
-                          {t.flag !== "disputed" && (
+                          {!handedOver && !done && t.flag !== "disputed" && (
                             <button type="button" className="btn" onClick={actions.dispute}>
                               Disputed
                             </button>
                           )}
                         </div>
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+                          {t.merchant_key && (
+                            <label className="flex cursor-pointer items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={isAlways(t.merchant_key)}
+                                disabled={always.isPending}
+                                onChange={actions.toggleAlways}
+                              />
+                              Always ask me about {t.label}
+                            </label>
+                          )}
+                          {!picking && (
+                            <button type="button" className="underline decoration-line underline-offset-2 hover:text-ink" onClick={actions.pick}>
+                              {t.category_name ? `${t.category_name} · change` : "Pick a category myself"}
+                            </button>
+                          )}
+                        </div>
+                        {picking && (
+                          <CategorySelect ref={categoryRef} value={t.category_id} categories={categories} onChange={(id) => patch({ category_id: id })} />
+                        )}
+                        {handedOver && <p className="text-xs text-muted">Claude files these on its next run and tidies the note.</p>}
                         {isFlagged && <p className="text-xs text-muted">Flagged charges stay here until you mark them resolved.</p>}
                       </div>
                     </div>

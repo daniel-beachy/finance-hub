@@ -164,6 +164,7 @@ interface QueueRow {
   review_reasons: string | null;
   flag: string | null;
   note: string | null;
+  claude_note: string | null;
   pending: number;
   merchant_id: string | null;
   merchant_key: string | null;
@@ -171,7 +172,7 @@ interface QueueRow {
   merchant_default: string | null;
 }
 
-const REASONS = new Set(["uncategorized", "large", "unfamiliar", "unusual", "flagged"]);
+const REASONS = new Set(["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "flagged"]);
 
 /**
  * Everything in Review, grouped by merchant, with what Claude needs to
@@ -180,7 +181,7 @@ const REASONS = new Set(["uncategorized", "large", "unfamiliar", "unusual", "fla
  */
 export async function reviewQueue(db: SqlDriver, opts: ReviewQueueOptions = {}) {
   if (opts.reason !== undefined && !REASONS.has(opts.reason)) {
-    throw new InvalidInput("reason must be uncategorized, large, unfamiliar, unusual or flagged");
+    throw new InvalidInput("reason must be uncategorized, large, unfamiliar, unusual, asked, question or flagged");
   }
   const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
   const perMerchant = Math.min(Math.max(opts.perMerchant ?? 8, 1), 50);
@@ -193,7 +194,7 @@ export async function reviewQueue(db: SqlDriver, opts: ReviewQueueOptions = {}) 
   const rows = await db.all<QueueRow>(
     `SELECT t.id, t.posted_date, t.amount_cents, t.description_raw, t.merchant_raw, a.name AS account_name,
        a.type AS account_type, t.category_id, c.name AS category_name, t.category_source, t.plaid_pfc_detailed,
-       t.plaid_pfc_confidence, t.review_reasons, t.flag, t.note, t.pending, t.merchant_id,
+       t.plaid_pfc_confidence, t.review_reasons, t.flag, t.note, t.claude_note, t.pending, t.merchant_id,
        m.normalized_key AS merchant_key, m.name AS merchant_name, m.default_category_id AS merchant_default
      FROM transactions t
      JOIN accounts a ON a.id = t.account_id
@@ -280,6 +281,7 @@ export async function reviewQueue(db: SqlDriver, opts: ReviewQueueOptions = {}) 
         reasons: r.review_reasons ? (JSON.parse(r.review_reasons) as string[]) : [],
         flag: r.flag,
         note: r.note,
+        claude_note: r.claude_note,
         pending: r.pending === 1,
       })),
       more_transactions: Math.max(items.length - perMerchant, 0),
@@ -399,4 +401,52 @@ export async function listReviewRuns(db: SqlDriver, limit = 20): Promise<ReviewR
     [Math.min(Math.max(limit, 1), 200)],
   );
   return rows.map((r) => ({ ...r, batch_ids: JSON.parse(r.batch_ids) as string[] }));
+}
+
+/**
+ * What Dan has asked Claude to do: transactions he answered in Review and
+ * handed over (`for_claude_at`), and any other note of his that mentions
+ * @claude and hasn't been dealt with. Claude files each one with
+ * `handle_transaction`, which can tidy his note and clear the request.
+ */
+export async function claudeInbox(db: SqlDriver) {
+  const rows = await db.all<{
+    id: string;
+    posted_date: string;
+    amount_cents: number;
+    label: string;
+    description_raw: string;
+    account_name: string;
+    account_mask: string | null;
+    category_id: string | null;
+    category_name: string | null;
+    category_source: string | null;
+    merchant_key: string | null;
+    note: string | null;
+    claude_note: string | null;
+    for_claude_at: string | null;
+    reviewed_at: string | null;
+    review_reasons: string | null;
+    flag: string | null;
+  }>(
+    `SELECT t.id, t.posted_date, t.amount_cents, ${LABEL_SQL} AS label, t.description_raw, a.name AS account_name,
+       a.mask AS account_mask, t.category_id, c.name AS category_name, t.category_source, m.normalized_key AS merchant_key,
+       t.note, t.claude_note, t.for_claude_at, t.reviewed_at, t.review_reasons, t.flag
+     FROM transactions t
+     JOIN accounts a ON a.id = t.account_id
+     LEFT JOIN categories c ON c.id = t.category_id
+     LEFT JOIN merchants m ON m.id = t.merchant_id
+     WHERE t.removed_at IS NULL AND (t.for_claude_at IS NOT NULL OR lower(t.note) LIKE '%@cla%')
+     ORDER BY t.for_claude_at IS NULL, t.for_claude_at, t.posted_date`,
+  );
+  return {
+    count: rows.length,
+    how:
+      "For each item: work out what it was from Dan's note (search the merchant if needed), then call handle_transaction once with category_id, a tidy note in Dan's words (drop @claude requests you have dealt with), claude_note saying briefly what you did if useful, and done true. Do any follow-up the note asks for (a rule, a new category, linking a refund in both notes). If you still can't tell, use ask_dan with one short question.",
+    items: rows.map((r) => ({
+      ...r,
+      review_reasons: r.review_reasons ? (JSON.parse(r.review_reasons) as string[]) : [],
+      handed_over: r.for_claude_at !== null,
+    })),
+  };
 }

@@ -1,9 +1,11 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useLocation } from "react-router";
 import { api, type CategoryView, type RuleEditResult, type RuleMatch } from "../api.ts";
 import { money, shortDate } from "../lib/format.ts";
 import { type RuleBody, useDebounced, useRuleEdit, useUndo } from "../lib/hooks.ts";
-import { holdUndo, useUndoOffer } from "../lib/undo.ts";
+import { dismissUndo, holdUndo, useUndoOffer } from "../lib/undo.ts";
+import { CloseIcon } from "./icons.tsx";
 import { CategorySelect } from "./tx.tsx";
 
 /** A rule's match, as a sentence fragment: `merchant is BLUE DOOR PIZZA, money out`. */
@@ -219,6 +221,10 @@ export function RuleEditor({
 export function UndoToast() {
   const offer = useUndoOffer();
   const undo = useUndo();
+  const { pathname } = useLocation();
+  // A new page starts without the last page's toast.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs on navigation only
+  useEffect(() => dismissUndo(), [pathname]);
   if (!offer) return null;
   return (
     <div
@@ -234,6 +240,9 @@ export function UndoToast() {
       </span>
       <button type="button" className="btn shrink-0 !py-1" disabled={undo.isPending} onClick={() => undo.mutate(offer.batchId)}>
         Undo
+      </button>
+      <button type="button" className="-mr-2 shrink-0 rounded p-1 text-muted hover:text-ink" aria-label="Close" onClick={dismissUndo}>
+        <CloseIcon />
       </button>
     </div>
   );

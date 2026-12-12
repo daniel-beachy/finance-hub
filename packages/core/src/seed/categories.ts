@@ -22,6 +22,7 @@ export const SEED_GROUPS: SeedGroup[] = [
       ["dividends", "Dividends"],
       ["refunds", "Refunds and reimbursements"],
       ["other", "Other income"],
+      ["rewards", "Credit card rewards"],
     ],
   },
   {

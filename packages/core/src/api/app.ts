@@ -73,7 +73,9 @@ import {
   listTransactions,
   netWorth,
   type ReviewTab,
+  type TransactionSort,
 } from "../queries.ts";
+import { listAlwaysReview, setAlwaysReview } from "../review.ts";
 import { syncAll, syncConnection } from "../sync/sync.ts";
 import { listAlerts, refreshAlerts } from "../alerts.ts";
 import { listBenefits } from "../benefits.ts";
@@ -219,6 +221,7 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
         from: q("from"),
         to: q("to"),
         review: q("review") as ReviewTab | undefined,
+        sort: q("sort") as TransactionSort | undefined,
       }),
     );
   });
@@ -229,6 +232,8 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
     if (typeof body.category_id === "string") patch.category_id = body.category_id;
     if (typeof body.note === "string" || body.note === null) patch.note = body.note;
     if (typeof body.reviewed === "boolean") patch.reviewed = body.reviewed;
+    if (typeof body.for_claude === "boolean") patch.for_claude = body.for_claude;
+    if (typeof body.claude_note === "string" || body.claude_note === null) patch.claude_note = body.claude_note;
     if (typeof body.flag === "string" || body.flag === null) patch.flag = body.flag as TransactionPatch["flag"];
     if (typeof body.excluded === "boolean") patch.excluded = body.excluded;
     const remember = typeof body.remember === "boolean" ? body.remember : undefined;
@@ -502,10 +507,18 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
 
   app.get("/api/review", async (c) => {
     const tab = (c.req.query("tab") || "all") as ReviewTab;
-    const { rows } = await listTransactions(deps.db, { review: tab, limit: 200 });
+    const recent = tab === "recent";
+    const { rows } = await listTransactions(deps.db, { review: tab, limit: recent ? 15 : 200, sort: recent ? "reviewed" : "date" });
     const items = [];
     for (const transaction of rows) items.push({ transaction, history: await merchantHistory(deps.db, transaction) });
-    return c.json({ counts: await reviewCounts(deps.db), items });
+    return c.json({ counts: await reviewCounts(deps.db), items, always: await listAlwaysReview(deps.db) });
+  });
+
+  app.post("/api/review/always", async (c) => {
+    const body = await readJson(c.req.raw);
+    if (typeof body.key !== "string" || typeof body.on !== "boolean") return c.json({ error: "key and on are required" }, 400);
+    const label = typeof body.label === "string" ? body.label : body.key;
+    return c.json({ always: await setAlwaysReview(deps.db, body.key, label, body.on) });
   });
 
   app.get("/api/budgets", async (c) => {

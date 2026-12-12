@@ -886,6 +886,27 @@ Added after M8: brokerage and plan tax forms (Opus, 2026-12-05). Tax forms were 
 - **Where it shows:** a Tax forms card on Docs (each year's forms in a line each, the sales, what carries over, and notes such as an in-plan Roth conversion's taxable earnings), MCP `tax_forms`, and `GET /api/tax-forms`. Tests: `test/taxForms.test.ts`, on synthetic forms.
 - **On real data:** a broker's tax summary CSV can disagree with the final 1099 for the same account and year; the 1099 is what's filed, so it wins.
 
+Added after M8: Claude runs Review (Opus, 2026-12-11). Dan doesn't want to pick categories. He wants to say what something was and have Claude do the rest, and he wants to see only what Claude can't tell.
+
+- **Two voices:** migration 0014 adds `transactions.claude_note` (Claude's question or what it did) beside Dan's `note`, and `for_claude_at` (Dan answered in Review and handed it over). The weekly run's old "Weekly run: …" notes moved into `claude_note`.
+- **Review page:** tabs For you, With Claude, Flagged and Recently done.
+  - **Enter:** in a note, Enter saves it, hands the charge to Claude and moves on. An empty Enter does nothing. Outside a field, Enter only opens the note.
+  - **The double-Enter bug:** one keypress used to save the note and also press "Looks right", which marked about 30 charges reviewed by accident on 2026-12-11, and made the system beep in the Mac app. The note field now handles Enter itself, and the page ignores a key that a field handled within the last 400 ms.
+  - **Category:** the picker hides behind "Pick a category myself".
+  - **Always ask me:** a checkbox per merchant. It's stored as setting `review_always`; new charges from the merchant get the reason `asked` and wait for Dan even when Claude could file them.
+  - **Put back:** With Claude and Recently done (the last 15 reviewed) can put a charge back in Review.
+  - **Undo toast:** it has a close button, and it goes away on a page change.
+- **Claude's tools:**
+  - `claude_inbox`: hand-overs, plus any note that mentions @claude.
+  - `handle_transaction`: one call to set the category, tidy Dan's note, write its own line, finish the hand-over (`done`), clear it (`reviewed`), or `ask_dan`, which puts the charge back with a question (reason `question`).
+  - `always_review`.
+- **The weekly run** became a manager run. It files Dan's notes first, searches merchants it doesn't know, clears large, unfamiliar or unusual charges that are plainly ordinary, asks one short question about the rest, and sends Mac Hub at most one alert: urgent items (money at risk soon, possible fraud, a bank not syncing, a bill due) or a summary of what waits for Dan.
+- **Also:**
+  - A Credit card rewards category (`income.rewards`).
+  - Transactions sort by size (`sort=amount|amount_asc|date_asc`).
+  - Benefits that renew on a card anniversary: migration 0015 adds `benefits.resets_on`, given as "MM-DD".
+- Tests: `test/reviewHandoff.test.ts`.
+
 ## When the plan is wrong
 
 - If a fact in section 2 has changed, or an acceptance criterion can't be met as written, stop and tell Dan what changed and what you'd do instead. Don't quietly pick a different approach.
