@@ -426,11 +426,13 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   const missing: string[] = [];
   if (!TAX_YEARS.includes(year)) missing.push(`tax parameters for ${year}`);
   let tax: TaxProfile | null = p.tax && p.tax.earners.length ? p.tax : null;
+  let esppSold = 0;
   if (tax) sources.earners = "Entered in the profile from pay stubs.";
   else if (facts.payroll.length) {
     const birthYear = p.birth_year ?? facts.birth_year;
     const built = facts.payroll.map((x) => ({ x, ...earnerFromPayroll(x, x.person === DEFAULT_OWNER_ID ? birthYear : null) }));
     const espp = built.reduce((n, b) => n + b.esppIncomeCents, 0);
+    esppSold = espp;
     tax = { earners: built.map((b) => b.earner), ...(espp ? { otherOrdinaryIncomeCents: espp } : {}) };
     sources.earners = built
       .map((b) => `${b.earner.label}: ${b.x.stubs} pay stubs through ${shortDay(b.x.latest_pay_date)}; the rest of the year is ${b.x.remaining_pay_dates.length} more ${b.x.frequency} paychecks like ${b.x.per_period_from ? `the one on ${shortDay(b.x.per_period_from)}` : "the latest"}${b.x.rsu_rest_of_year_cents ? ", plus RSU vests left this year" : ""}. ${b.check}`)
@@ -449,7 +451,7 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   // Gains realized this year and any loss carried in, from the broker's forms, unless entered in the profile.
   if (tax.shortTermGainsCents === undefined && tax.longTermGainsCents === undefined) {
     const limit = taxParams(TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS)).capitalLossLimit[p.filing_status] * 100;
-    const gains = await capitalGainsForTax(db, year, limit);
+    const gains = await capitalGainsForTax(db, year, limit, esppSold);
     if (gains) {
       tax = { ...tax, shortTermGainsCents: gains.short_term_cents, longTermGainsCents: gains.long_term_cents };
       sources.capitalGains = gains.source;

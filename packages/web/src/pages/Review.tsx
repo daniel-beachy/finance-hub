@@ -90,7 +90,16 @@ export function Review() {
 
   const patch = (p: TransactionPatch) => current && update.mutate({ id: current.transaction.id, patch: p });
   const actions = {
-    confirm: () => tab !== "claude" && tab !== "recent" && patch(flagged ? { flag: "resolved", reviewed: true } : { reviewed: true }),
+    confirm: () => {
+      if (tab === "claude" || tab === "recent") return;
+      const t = current?.transaction;
+      // A charge with no category and nothing said about it would only come back: ask what it was instead.
+      if (!flagged && t && (!t.category_id || t.category_id === "uncategorized.uncategorized") && !t.note?.trim()) {
+        noteRef.current?.focus();
+        return;
+      }
+      patch(flagged ? { flag: "resolved", reviewed: true } : { reviewed: true });
+    },
     flag: () => patch({ flag: "suspicious" }),
     dispute: () => patch({ flag: "disputed" }),
     resolve: () => patch({ flag: "resolved", reviewed: true }),
@@ -320,6 +329,7 @@ export function Review() {
                         </div>
                         {picking && (
                           <div
+                            role="group"
                             onKeyDown={(e) => {
                               if (e.key === "Escape") setPicking(false);
                             }}

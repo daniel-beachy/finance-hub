@@ -177,9 +177,20 @@ const signed = (g: Gains) =>
  * tax summary) plus any loss carried in from last year's forms. Null when no
  * form says anything about either.
  */
-export async function capitalGainsForTax(db: SqlDriver, year: number, limitCents: number): Promise<(Gains & { source: string }) | null> {
+export async function capitalGainsForTax(
+  db: SqlDriver,
+  year: number,
+  limitCents: number,
+  /** ESPP sale income on this year's pay stubs: the discount already taxed as pay. */
+  esppIncomeCents = 0,
+): Promise<(Gains & { source: string }) | null> {
   const all = await capitalGainsByYear(db, limitCents);
-  const thisYear = all.find((y) => y.year === year);
+  const found = all.find((y) => y.year === year);
+  // A broker's tax summary uses the ESPP purchase price as basis, so its gain repeats the discount the
+  // pay stubs already taxed. A final 1099 gives the adjusted basis instead; until then, take it out here.
+  const summaries = found ? found.from.filter((f) => f.year_to_date) : [];
+  const esppAdjust = summaries.length && esppIncomeCents > 0 ? esppIncomeCents : 0;
+  const thisYear = found && esppAdjust ? { ...found, short_term_cents: found.short_term_cents - esppAdjust } : found;
   const last = all.find((y) => y.year === year - 1);
   const carry = last?.carry_out ?? null;
   const hasCarry = !!carry && (carry.short_term_cents !== 0 || carry.long_term_cents !== 0);
@@ -190,6 +201,10 @@ export async function capitalGainsForTax(db: SqlDriver, year: number, limitCents
       .map((f) => `${signed(f) || "no gain or loss"} in ${f.account}${f.year_to_date && f.as_of ? ` (tax summary to ${day(f.as_of)})` : ""}`)
       .join("; ");
     parts.push(`Sales so far this year: ${sold}. Accounts without a ${year} tax summary aren't counted.`);
+    if (esppAdjust)
+      parts.push(
+        `Less ${dollars(esppAdjust)} of ESPP discount already taxed as pay: the tax summary uses the purchase price as basis, so its gain counts the discount twice. The 1099's adjusted basis replaces this in February.`,
+      );
   }
   if (hasCarry) parts.push(`Carried in from ${year - 1}: a ${signed(carry!)}, from that year's 1099s after the ${dollars(limitCents)} deduction.`);
   else if (last?.final) parts.push(`Nothing carried in from ${year - 1}.`);

@@ -1601,7 +1601,7 @@ const BENEFIT_COLUMNS = [
   "key", "person", "plan", "provider", "name", "kind", "amount_cents", "out_of_network_cents", "visits", "carryover_cents", "period",
   "starts_on", "ends_on", "resets_on", "claim_days", "match", "active", "source", "document_id", "note", "created_at", "updated_at",
 ];
-const BENEFIT_USE_COLUMNS = ["benefit_id", "used_on", "amount_cents", "visits", "transaction_id", "note", "source", "created_at"];
+const BENEFIT_USE_COLUMNS = ["benefit_id", "used_on", "amount_cents", "visits", "transaction_id", "note", "out_of_network", "source", "created_at"];
 const BENEFIT_KINDS = new Set(["allowance", "visits", "lifetime", "account"]);
 
 /** A household member by name: an owner, or a person a document named ("Alex", "Alex Q Sample", "me"). */
@@ -1715,6 +1715,8 @@ export interface BenefitUseInput {
   visits?: number | null;
   transaction_id?: string | null;
   note?: string | null;
+  /** Bought or seen out of network, where the plan pays up to its lower out-of-network amount. */
+  out_of_network?: boolean;
 }
 
 /** Record that a benefit was used. */
@@ -1740,6 +1742,7 @@ export async function recordBenefitUse(deps: Deps, input: BenefitUseInput, optio
       visits,
       transaction_id: input.transaction_id ?? null,
       note: input.note?.trim() || null,
+      out_of_network: input.out_of_network ? 1 : 0,
       source: actor,
       created_at: deps.now().toISOString(),
     });

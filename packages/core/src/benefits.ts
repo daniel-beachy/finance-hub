@@ -253,6 +253,7 @@ export interface BenefitUseView {
   visits: number | null;
   transaction_id: string | null;
   note: string | null;
+  out_of_network: number;
   source: string;
 }
 
@@ -286,6 +287,8 @@ export interface BenefitView {
   used_cents: number;
   used_visits: number;
   left_cents: number | null;
+  /** What's left if the rest is spent out of network, for an allowance with a lower out-of-network amount. */
+  left_out_of_network_cents: number | null;
   left_visits: number | null;
   /** What's lost at `period_end` if nothing more is used: money (after any carryover) or visits. */
   at_risk_cents: number;
@@ -381,7 +384,7 @@ export async function listBenefits(db: SqlDriver, today: string, filter: { perso
   for (const b of rows) {
     const p = periodOf(b, today);
     const uses = await db.all<BenefitUseView>(
-      `SELECT id, used_on, amount_cents, visits, transaction_id, note, source FROM benefit_uses
+      `SELECT id, used_on, amount_cents, visits, transaction_id, note, out_of_network, source FROM benefit_uses
        WHERE benefit_id = ? AND used_on >= ? AND (? IS NULL OR used_on <= ?) ORDER BY used_on, id`,
       [b.id, p.start, p.end, p.end],
     );
@@ -389,6 +392,10 @@ export async function listBenefits(db: SqlDriver, today: string, filter: { perso
     const usedVisits = uses.reduce((n, u) => n + (u.visits ?? 0), 0);
     const money = b.kind !== "visits" && b.amount_cents !== null;
     const leftCents = money ? Math.max(0, b.amount_cents! - usedCents) : null;
+    // Out of network the plan pays only up to its lower amount, counting what was already spent there.
+    const usedOutCents = uses.filter((u) => u.out_of_network).reduce((n, u) => n + (u.amount_cents ?? 0), 0);
+    const leftOutCents =
+      money && b.out_of_network_cents !== null && b.kind === "allowance" ? Math.max(0, Math.min(leftCents!, b.out_of_network_cents - usedOutCents)) : null;
     const leftVisits = b.kind === "visits" && b.visits !== null ? Math.max(0, b.visits - usedVisits) : null;
     const resets = b.kind !== "lifetime" && p.status === "active" && p.end !== null;
     const atRiskCents = resets && leftCents !== null ? Math.max(0, leftCents - (b.carryover_cents ?? 0)) : 0;
@@ -414,6 +421,7 @@ export async function listBenefits(db: SqlDriver, today: string, filter: { perso
       used_cents: usedCents,
       used_visits: usedVisits,
       left_cents: leftCents,
+      left_out_of_network_cents: leftOutCents,
       left_visits: leftVisits,
       at_risk_cents: atRiskCents,
       at_risk_visits: atRiskVisits,

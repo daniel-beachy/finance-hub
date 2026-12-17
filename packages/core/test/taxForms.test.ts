@@ -232,6 +232,11 @@ describe("tax forms", () => {
       expect(g).toMatchObject({ short_term_cents: 250000 - 277000, long_term_cents: -400000 });
       expect(g!.source).toContain("Carried in from 2025: a $2,770 short-term loss");
 
+      // ESPP discount on the stubs comes out of the summary's gain, which used the purchase price as basis.
+      const adjusted = await capitalGainsForTax(deps.db, 2026, 300000, 120000);
+      expect(adjusted).toMatchObject({ short_term_cents: 250000 - 120000 - 277000, long_term_cents: -400000 });
+      expect(adjusted!.source).toContain("Less $1,200 of ESPP discount already taxed as pay");
+
       const overview = await taxFormsOverview(deps.db, "2026-11-25");
       expect(overview.forms).toHaveLength(3);
       expect(overview.capital_gains.map((y) => [y.year, y.final])).toEqual([[2026, false], [2025, true]]);

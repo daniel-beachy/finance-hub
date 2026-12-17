@@ -1001,16 +1001,16 @@ const WRITE: ToolDef[] = [
   {
     name: "record_benefit_use",
     description:
-      "Record that a benefit was used: benefit_id (from benefits), used_on (date of service or order), amount_cents (how much of an allowance, LASIK credit or FSA it used; required for those), visits (for visit benefits like an exam or cleaning; default 1), transaction_id (the charge, if any), note (what it was: 'Ray-Ban Meta, glasses.com'). Lowers what's left and clears the reset alert when nothing is left. Returns batch_id for undo.",
+      "Record that a benefit was used: benefit_id (from benefits), used_on (date of service or order), amount_cents (how much of an allowance, LASIK credit or FSA it used; required for those), visits (for visit benefits like an exam or cleaning; default 1), transaction_id (the charge, if any), note (what it was: 'Ray-Ban Meta, glasses.com'), out_of_network (true when bought or seen out of network, where the plan pays only up to its lower out-of-network amount). Lowers what's left and clears the reset alert when nothing is left. Returns batch_id for undo.",
     inputSchema: object(
-      { benefit_id: { type: "string" }, used_on: { type: "string" }, amount_cents: { type: "integer" }, visits: { type: "integer" }, transaction_id: { type: "string" }, note: { type: "string" } },
+      { benefit_id: { type: "string" }, used_on: { type: "string" }, amount_cents: { type: "integer" }, visits: { type: "integer" }, transaction_id: { type: "string" }, note: { type: "string" }, out_of_network: { type: "boolean" } },
       ["benefit_id", "used_on"],
     ),
     readOnly: false,
     async run(ctx, a) {
       const r = await recordBenefitUse(
         ctx.deps,
-        { benefit_id: str(a, "benefit_id", true)!, used_on: date(a, "used_on", true)!, amount_cents: int(a, "amount_cents"), visits: int(a, "visits"), transaction_id: str(a, "transaction_id"), note: str(a, "note") },
+        { benefit_id: str(a, "benefit_id", true)!, used_on: date(a, "used_on", true)!, amount_cents: int(a, "amount_cents"), visits: int(a, "visits"), transaction_id: str(a, "transaction_id"), note: str(a, "note"), out_of_network: a.out_of_network === true },
         { actor: "claude" },
       );
       await refreshAlerts(ctx.deps);

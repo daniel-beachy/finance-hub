@@ -13,6 +13,7 @@ import { retirementStatements } from "./0012_retirement_statements.ts";
 import { taxForms } from "./0013_tax_forms.ts";
 import { reviewHandoff } from "./0014_review_handoff.ts";
 import { benefitResetsOn } from "./0015_benefit_resets_on.ts";
+import { benefitUseNetwork } from "./0016_benefit_use_network.ts";
 
 export interface Migration {
   id: number;
@@ -41,4 +42,5 @@ export const migrations: Migration[] = [
   { id: 13, name: "0013_tax_forms", sql: taxForms },
   { id: 14, name: "0014_review_handoff", sql: reviewHandoff },
   { id: 15, name: "0015_benefit_resets_on", sql: benefitResetsOn },
+  { id: 16, name: "0016_benefit_use_network", sql: benefitUseNetwork },
 ];

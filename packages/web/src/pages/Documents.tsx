@@ -76,6 +76,7 @@ interface Benefit {
   days_left: number | null;
   claims_by: string | null;
   left_cents: number | null;
+  left_out_of_network_cents: number | null;
   left_visits: number | null;
   at_risk_cents: number;
   at_risk_visits: number;
@@ -360,7 +361,11 @@ function BenefitsCard({ rows, today }: { rows: Benefit[]; today: string }) {
 function left(b: Benefit): string {
   if (b.kind === "visits") return `${b.left_visits ?? 0} of ${b.visits ?? 0} left`;
   if (b.amount_cents === null) return "";
-  return b.left_cents === b.amount_cents ? `${money(b.amount_cents, { whole: true })} unused` : `${money(b.left_cents, { whole: true })} of ${money(b.amount_cents, { whole: true })} left`;
+  const base =
+    b.left_cents === b.amount_cents ? `${money(b.amount_cents, { whole: true })} unused` : `${money(b.left_cents, { whole: true })} of ${money(b.amount_cents, { whole: true })} left`;
+  // Out of network the plan pays less; say so when that would leave less than in network.
+  const out = b.left_out_of_network_cents;
+  return out !== null && b.left_cents !== null && out < b.left_cents ? `${base} (${money(out, { whole: true })} out of network)` : base;
 }
 
 function when(b: Benefit, today: string): string {

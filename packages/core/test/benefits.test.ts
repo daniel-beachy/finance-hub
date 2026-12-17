@@ -193,6 +193,14 @@ describe("benefits", () => {
     expect((await benefitAlerts(deps.db, "2026-12-10")).some(isMine)).toBe(true);
   });
 
+  it("caps what's left out of network at the plan's lower out-of-network amount", async () => {
+    await deps.db.run("UPDATE benefits SET out_of_network_cents = 20000 WHERE name = 'Glasses and contacts'");
+    const glasses = await find(me, "Glasses and contacts");
+    await recordBenefitUse(deps, { benefit_id: glasses.id, used_on: "2026-11-05", amount_cents: 15000, out_of_network: true });
+    // $300 allowance, $150 used out of network: $150 left in network, but only $50 more out of network.
+    expect(await find(me, "Glasses and contacts")).toMatchObject({ left_cents: 15000, left_out_of_network_cents: 5000 });
+  });
+
   it("starts a calendar-year allowance over in January", async () => {
     const glasses = await find(me, "Glasses and contacts");
     await recordBenefitUse(deps, { benefit_id: glasses.id, used_on: "2026-11-05", amount_cents: 30000 });
