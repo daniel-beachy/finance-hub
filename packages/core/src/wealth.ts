@@ -352,7 +352,8 @@ const KIND_LABEL: Record<LimitKind, string> = { "401k": "401(k)", ira: "IRAs", h
 /**
  * Money put into retirement accounts and HSAs in a year, by owner and kind,
  * against that year's limits. Counts the cash contributions and deposits the
- * institution reports, which can't tell employee from employer money, so a
+ * institution reports (not rollovers, recharacterizations, or conversions
+ * between accounts, which aren't new money), which can't tell employee from employer money, so a
  * 401(k) is measured against the limit on all additions. A plan statement
  * for the year adds the split: the person's own deferrals against their
  * lower limit.
@@ -366,6 +367,9 @@ export async function contributions(db: SqlDriver, year: number): Promise<Contri
      JOIN owners o ON o.id = a.owner_id
      WHERE i.type = 'cash' AND i.subtype IN ('contribution', 'deposit') AND i.amount_cents > 0
        AND i.date BETWEEN ? AND ?
+       AND upper(COALESCE(i.description, '')) NOT LIKE '%ROLLOVER%'
+       AND upper(COALESCE(i.description, '')) NOT LIKE '%RECHARACTER%'
+       AND upper(COALESCE(i.description, '')) NOT LIKE '%CONVERSION%'
      GROUP BY a.id
      ORDER BY a.name`,
     [`${year}-01-01`, `${year}-12-31`],

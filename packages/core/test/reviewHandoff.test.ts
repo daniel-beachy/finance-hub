@@ -8,6 +8,7 @@ import {
   listBenefits,
   listTransactions,
   recordBenefitUse,
+  refreshReviewQueue,
   type SqlDriver,
   saveBenefit,
   setAlwaysReview,
@@ -99,6 +100,21 @@ describe("Dan's notes go to Claude", () => {
     await updateTransaction(deps, id, { claude_note: "Was this a gift?", reviewed: false, for_claude: false }, "claude");
     expect(await reasons(id)).toEqual(["question"]);
     expect(await inReview()).toContain(id);
+  });
+});
+
+describe("nothing slips through", () => {
+  it("brings back a charge marked done with no category and no note, and gives Claude a noted one", async () => {
+    const bare = await tx(-1500, "POS 4471 MISC");
+    const noted = await tx(-1600, "POS 4472 MISC", "2026-11-05", "birthday card for a friend");
+    const filed = await tx(-1700, "POS 4473 MISC");
+    await db.run("UPDATE transactions SET reviewed_at = 'x'");
+    await db.run("UPDATE transactions SET category_id = 'shopping.general' WHERE id = ?", [filed]);
+    await refreshReviewQueue(db);
+    expect(await inReview()).toEqual([bare]);
+    expect(await reasons(bare)).toContain("uncategorized");
+    const inbox = await claudeInbox(db);
+    expect(inbox.items.map((i) => [i.id, i.handed_over])).toEqual([[noted, false]]);
   });
 });
 

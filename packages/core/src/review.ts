@@ -32,6 +32,8 @@ interface Row {
   reviewed_at: string | null;
   review_reasons: string | null;
   claude_note: string | null;
+  note: string | null;
+  for_claude_at: string | null;
   account_since: string;
 }
 
@@ -49,7 +51,7 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
   const always = new Set((await getSetting<AlwaysReviewMerchant[]>(db, "review_always", [])).map((m) => m.key));
   const rows = await db.all<Row>(
     `SELECT t.id, t.account_id, COALESCE(t.merchant_id, ${LABEL_SQL}) AS merchant, m.normalized_key AS merchant_key, t.posted_date, t.amount_cents,
-       t.category_id, c.kind, t.reviewed_at, t.review_reasons, t.claude_note, substr(a.created_at, 1, 10) AS account_since
+       t.category_id, c.kind, t.reviewed_at, t.review_reasons, t.claude_note, t.note, t.for_claude_at, substr(a.created_at, 1, 10) AS account_since
      FROM transactions t
      JOIN accounts a ON a.id = t.account_id
      LEFT JOIN categories c ON c.id = t.category_id
@@ -60,18 +62,26 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
 
   const seen = new Map<string, number[]>();
   const updates: [string, string | null][] = [];
+  const reopen: string[] = [];
   let queued = 0;
   for (const row of rows) {
     const earlier = seen.get(row.merchant) ?? [];
     const outflow = row.amount_cents < 0;
     if (outflow) seen.set(row.merchant, [...earlier, -row.amount_cents]);
-    if (row.reviewed_at) continue;
-    const why: ReviewReason[] = [];
     // Card payments and transfers between Dan's accounts are never queued.
     const transfer = row.kind === "transfer" || row.kind === "investment";
+    const uncategorized = !row.category_id || row.category_id === "uncategorized.uncategorized";
+    if (row.reviewed_at) {
+      // Nothing slips through: a charge marked done with no category and nothing said about it
+      // comes back to Dan. One with a note is Claude's to file (claude_inbox lists it).
+      const unexplained = !transfer && uncategorized && !row.note?.trim() && !row.claude_note && !row.for_claude_at;
+      if (!unexplained) continue;
+      reopen.push(row.id);
+    }
+    const why: ReviewReason[] = [];
     if (!transfer) {
       // A missing category always needs an answer; the rest only apply to recent charges.
-      if (!row.category_id || row.category_id === "uncategorized.uncategorized") why.push("uncategorized");
+      if (uncategorized) why.push("uncategorized");
       if (outflow && row.posted_date >= (fixedSince ?? row.account_since)) {
         if (row.merchant_key && always.has(row.merchant_key)) why.push("asked");
         if (-row.amount_cents >= largeCents) why.push("large");
@@ -93,11 +103,12 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
   // A split original is replaced by its parts and never waits in Review itself.
   await db.run("UPDATE transactions SET review_reasons = NULL WHERE is_split_parent = 1 AND review_reasons IS NOT NULL");
 
-  if (updates.length) {
+  if (updates.length || reopen.length) {
     await db.transaction(async () => {
       for (const [id, reasons] of updates) {
         await db.run("UPDATE transactions SET review_reasons = ? WHERE id = ?", [reasons, id]);
       }
+      for (const id of reopen) await db.run("UPDATE transactions SET reviewed_at = NULL WHERE id = ?", [id]);
     });
   }
   return queued;

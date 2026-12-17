@@ -78,6 +78,44 @@ html[data-shell="mac"]::-webkit-scrollbar {
   display: none;
 }
 
+/*
+ * The app's title bar is see-through and the page runs up under it
+ * (packages/server/macos/FinanceHub.swift sets --titlebar). The rail's color
+ * reaches under the traffic lights, a strip of page color keeps scrolled
+ * content out from under the bar, and nothing clickable sits in it.
+ */
+html[data-shell="mac"] body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: var(--titlebar, 0px);
+  background: var(--panel);
+  z-index: 40;
+}
+html[data-shell="mac"] .fh-top {
+  padding-top: calc(10px + var(--titlebar, 0px));
+}
+@media (min-width: 48rem) {
+  html[data-shell="mac"] body::before {
+    left: 13rem;
+    background: var(--page);
+  }
+  html[data-shell="mac"] .fh-rail > :first-child {
+    padding-top: calc(16px + var(--titlebar, 0px));
+  }
+  html[data-shell="mac"] .fh-main {
+    margin-top: calc(var(--titlebar, 0px) - 12px);
+  }
+}
+
+/*
+ * Privacy mode (the eye in the sidebar): figures on wealth pages blur until
+ * it's switched off. Charts keep their shape; their labels blur too.
+ */
+html[data-private="on"] .fh-private :is(.num, svg text, input) {
+  filter: blur(7px);
+}
+
 body {
   background: var(--page);
   color: var(--ink);

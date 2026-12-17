@@ -2,7 +2,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import { DEMO, type ReviewCounts } from "../api.ts";
 import { useGet } from "../lib/hooks.ts";
-import { BankIcon, ChartPieIcon, CompassIcon, DocumentIcon, HomeIcon, InboxIcon, ListIcon, MoonIcon, PieIcon, RepeatIcon, RuleIcon, SunIcon, TrendIcon, WalletIcon } from "./icons.tsx";
+import { BankIcon, ChartPieIcon, CompassIcon, DocumentIcon, EyeIcon, EyeOffIcon, HomeIcon, InboxIcon, ListIcon, MoonIcon, PieIcon, RepeatIcon, RuleIcon, SunIcon, TrendIcon, WalletIcon } from "./icons.tsx";
 import { UndoToast } from "./rules.tsx";
 
 const NAV = [
@@ -46,8 +46,45 @@ function useTheme(): [string, () => void] {
   return [theme, () => setTheme((t) => (t === "dark" ? "light" : "dark"))];
 }
 
+/** Pages whose figures privacy mode hides: what someone looking over Dan's shoulder shouldn't see. */
+const PRIVATE_PATHS = ["/net-worth", "/investments", "/plan", "/accounts", "/documents"];
+
+/**
+ * Privacy mode blurs net worth, balances, investments and the plan, so the hub can be shown to
+ * someone. Spending, transactions, budget and Review stay as they are. Remembered on this device.
+ */
+function usePrivacy(): [boolean, () => void] {
+  const [on, setOn] = useState(() => document.documentElement.dataset.private === "on");
+  useEffect(() => {
+    if (on) document.documentElement.dataset.private = "on";
+    else delete document.documentElement.dataset.private;
+    try {
+      localStorage.setItem("fh-private", on ? "on" : "off");
+    } catch {
+      // Private browsing: the choice just lasts for this visit.
+    }
+  }, [on]);
+  return [on, () => setOn((v) => !v)];
+}
+
+function PrivacyButton({ on, toggle, className }: { on: boolean; toggle: () => void; className: string }) {
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      className={className}
+      aria-pressed={on}
+      aria-label={on ? "Show balances" : "Hide balances"}
+      title={on ? "Show balances" : "Hide balances (privacy mode)"}
+    >
+      {on ? <EyeOffIcon /> : <EyeIcon />}
+    </button>
+  );
+}
+
 export function Shell({ children }: { children: ReactNode }) {
   const [theme, toggleTheme] = useTheme();
+  const [hidden, togglePrivacy] = usePrivacy();
   const waiting = useGet<{ counts: ReviewCounts }>("/api/review?tab=flagged").data?.counts.all ?? 0;
   const [more, setMore] = useState(false);
   const { pathname } = useLocation();
@@ -58,7 +95,7 @@ export function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-dvh md:pl-52">
       {/* Desktop: a fixed rail. */}
-      <aside className="fixed inset-y-0 left-0 hidden w-52 flex-col border-r border-line bg-panel md:flex">
+      <aside className="fh-rail fixed inset-y-0 left-0 hidden w-52 flex-col border-r border-line bg-panel md:flex">
         <div className="px-5 pt-6 pb-5">
           <div className="font-serif text-[19px] leading-none tracking-tight">Finance Hub</div>
           <div className="mt-1.5 text-xs text-faint">{DEMO ? "Demo household" : "Your ledger"}</div>
@@ -85,24 +122,32 @@ export function Shell({ children }: { children: ReactNode }) {
             </NavLink>
           ))}
         </nav>
-        <div className="border-t border-line p-2.5">
+        <div className="flex items-center gap-1 border-t border-line p-2.5">
           <button
             type="button"
             onClick={toggleTheme}
-            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted hover:bg-raised hover:text-ink"
+            className="flex flex-1 items-center gap-2.5 rounded-md px-2.5 py-1.5 text-[13px] text-muted hover:bg-raised hover:text-ink"
           >
             {theme === "dark" ? <SunIcon /> : <MoonIcon />}
             {theme === "dark" ? "Light mode" : "Dark mode"}
           </button>
+          <PrivacyButton
+            on={hidden}
+            toggle={togglePrivacy}
+            className={`rounded-md p-1.5 hover:bg-raised hover:text-ink ${hidden ? "text-accent" : "text-faint"}`}
+          />
         </div>
       </aside>
 
       {/* Phone: a slim header and a tab bar. */}
-      <header className="flex items-center justify-between border-b border-line bg-panel px-4 py-2.5 md:hidden">
+      <header className="fh-top flex items-center justify-between border-b border-line bg-panel px-4 py-2.5 md:hidden">
         <div className="font-serif text-[17px] tracking-tight">Finance Hub</div>
-        <button type="button" onClick={toggleTheme} className="-mr-1.5 rounded-md p-1.5 text-muted" aria-label="Switch theme">
-          {theme === "dark" ? <SunIcon /> : <MoonIcon />}
-        </button>
+        <div className="-mr-1.5 flex items-center">
+          <PrivacyButton on={hidden} toggle={togglePrivacy} className={`rounded-md p-1.5 ${hidden ? "text-accent" : "text-faint"}`} />
+          <button type="button" onClick={toggleTheme} className="rounded-md p-1.5 text-muted" aria-label="Switch theme">
+            {theme === "dark" ? <SunIcon /> : <MoonIcon />}
+          </button>
+        </div>
       </header>
 
       {DEMO && (
@@ -118,7 +163,7 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <main className="mx-auto max-w-[1080px] px-4 pt-5 pb-24 md:px-8 md:pt-8 md:pb-12">{children}</main>
+      <main className={`fh-main ${PRIVATE_PATHS.some((p) => pathname.startsWith(p)) ? "fh-private" : ""} mx-auto max-w-[1080px] px-4 pt-5 pb-24 md:px-8 md:pt-8 md:pb-12`}>{children}</main>
 
       <UndoToast />
 

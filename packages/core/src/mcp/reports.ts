@@ -436,7 +436,9 @@ export async function claudeInbox(db: SqlDriver) {
      JOIN accounts a ON a.id = t.account_id
      LEFT JOIN categories c ON c.id = t.category_id
      LEFT JOIN merchants m ON m.id = t.merchant_id
-     WHERE t.removed_at IS NULL AND (t.for_claude_at IS NOT NULL OR lower(t.note) LIKE '%@cla%')
+     WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND (t.for_claude_at IS NOT NULL OR lower(t.note) LIKE '%@cla%'
+       OR (t.reviewed_at IS NOT NULL AND trim(COALESCE(t.note, '')) <> '' AND (t.category_id IS NULL OR t.category_id = 'uncategorized.uncategorized')
+           AND COALESCE(c.kind, '') NOT IN ('transfer', 'investment')))
      ORDER BY t.for_claude_at IS NULL, t.for_claude_at, t.posted_date`,
   );
   return {

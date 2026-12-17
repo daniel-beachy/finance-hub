@@ -63,12 +63,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     buildMenu()
+    // The title bar is see-through and the page runs to the top edge, so the window reads as one surface.
+    // The page keeps the strip under the traffic lights clear (--titlebar) and a drag strip moves the window.
+    window = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
+      styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+      backing: .buffered, defer: false)
+    window.title = "Finance Hub"
+    window.titleVisibility = .hidden
+    window.titlebarAppearsTransparent = true
+    window.titlebarSeparatorStyle = .none
+    window.minSize = NSSize(width: 380, height: 480)
+    window.tabbingMode = .disallowed
+    window.backgroundColor = NSColor(srgbRed: 0x0e / 255, green: 0x10 / 255, blue: 0x13 / 255, alpha: 1)
+    let titlebar = max(28, window.frame.height - window.contentLayoutRect.height)
+
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .default()
-    // Tell the page it is inside the app, so it can drop the page scroll bar.
+    // Tell the page it is inside the app, so it can drop the page scroll bar and leave room for the title bar.
     configuration.userContentController.addUserScript(
       WKUserScript(
-        source: "document.documentElement.dataset.shell = 'mac';",
+        source: "document.documentElement.dataset.shell = 'mac';"
+          + "document.documentElement.style.setProperty('--titlebar', '\(Int(titlebar))px');",
         injectionTime: .atDocumentStart, forMainFrameOnly: true))
     webView = WKWebView(frame: .zero, configuration: configuration)
     webView.navigationDelegate = self
@@ -76,15 +92,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     webView.allowsBackForwardNavigationGestures = true
     webView.allowsMagnification = true
 
-    window = NSWindow(
-      contentRect: NSRect(x: 0, y: 0, width: 1280, height: 860),
-      styleMask: [.titled, .closable, .miniaturizable, .resizable],
-      backing: .buffered, defer: false)
-    window.title = "Finance Hub"
-    window.minSize = NSSize(width: 380, height: 480)
-    window.tabbingMode = .disallowed
-    window.backgroundColor = NSColor(srgbRed: 0x0e / 255, green: 0x10 / 255, blue: 0x13 / 255, alpha: 1)
-    window.contentView = webView
+    // A plain view holds the page so the window's rounded corners clip it.
+    let content = NSView(frame: NSRect(origin: .zero, size: window.frame.size))
+    content.wantsLayer = true
+    webView.frame = content.bounds
+    webView.autoresizingMask = [.width, .height]
+    content.addSubview(webView)
+    let drag = TitlebarDrag(frame: NSRect(x: 0, y: content.bounds.height - titlebar, width: content.bounds.width, height: titlebar))
+    drag.autoresizingMask = [.width, .minYMargin]
+    content.addSubview(drag)
+    window.contentView = content
     window.center()
     window.setFrameAutosaveName("FinanceHubMain")
     window.makeKeyAndOrderFront(nil)
@@ -347,12 +364,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
 // MARK: Icon
 
-func drawIcon(_ size: CGFloat) {
-  // The macOS icon grid: an 824-point body centered on a 1024 canvas.
-  let inset = size * 100 / 1024
+/// The app icon. `glyphOnly` draws just the bars on a clear 1024 canvas: the foreground layer of the
+/// macOS 26 icon (AppIcon.icon), where the system draws the shape, glass, dark and tinted looks itself.
+func drawIcon(_ size: CGFloat, glyphOnly: Bool = false) {
+  // The macOS icon grid: an 824-point body centered on a 1024 canvas (the whole canvas for a layer).
+  let inset = glyphOnly ? 0 : size * 100 / 1024
   let body = NSRect(x: inset, y: inset, width: size - 2 * inset, height: size - 2 * inset)
   let radius = body.width * 0.225
   let shape = NSBezierPath(roundedRect: body, xRadius: radius, yRadius: radius)
+  if !glyphOnly { drawIconBody(size, shape) }
+  drawIconBars(body)
+}
+
+func drawIconBody(_ size: CGFloat, _ shape: NSBezierPath) {
   NSGraphicsContext.saveGraphicsState()
   let shadow = NSShadow()
   shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
@@ -366,7 +390,9 @@ func drawIcon(_ size: CGFloat) {
     starting: NSColor(srgbRed: 0x0e / 255, green: 0x10 / 255, blue: 0x13 / 255, alpha: 1),
     ending: NSColor(srgbRed: 0x1c / 255, green: 0x20 / 255, blue: 0x27 / 255, alpha: 1))!
     .draw(in: shape, angle: 90)
+}
 
+func drawIconBars(_ body: NSRect) {
   // Four bars on a baseline, the last one in the accent: a ledger going up.
   let accent = NSColor(srgbRed: 0x5a / 255, green: 0xd1 / 255, blue: 0xb3 / 255, alpha: 1)
   let w = body.width
@@ -416,11 +442,35 @@ func makeIcon(_ dir: String) -> Int32 {
   }
 }
 
+/// The foreground layer of AppIcon.icon: the bars alone, 1024 points square.
+func makeIconLayer(_ path: String) -> Int32 {
+  guard
+    let rep = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 1024, pixelsHigh: 1024, bitsPerSample: 8, samplesPerPixel: 4,
+      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)
+  else { return 1 }
+  NSGraphicsContext.saveGraphicsState()
+  NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+  drawIcon(1024, glyphOnly: true)
+  NSGraphicsContext.restoreGraphicsState()
+  guard let png = rep.representation(using: .png, properties: [:]) else { return 1 }
+  do {
+    try png.write(to: URL(fileURLWithPath: path))
+    return 0
+  } catch {
+    FileHandle.standardError.write(Data("\(error)\n".utf8))
+    return 1
+  }
+}
+
 // MARK: Main
 
 let args = CommandLine.arguments
 if args.count >= 3 && args[1] == "--make-icon" {
   exit(makeIcon(args[2]))
+}
+if args.count >= 3 && args[1] == "--make-icon-layer" {
+  exit(makeIconLayer(args[2]))
 }
 
 let app = NSApplication.shared
@@ -428,3 +478,18 @@ let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(.regular)
 app.run()
+
+/// The see-through title bar's strip: drags the window, and a double-click zooms or minimizes it as System Settings says.
+final class TitlebarDrag: NSView {
+  override func mouseDown(with event: NSEvent) {
+    if event.clickCount == 2 {
+      switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
+      case "Minimize": window?.performMiniaturize(nil)
+      case "None": break
+      default: window?.performZoom(nil)
+      }
+      return
+    }
+    window?.performDrag(with: event)
+  }
+}

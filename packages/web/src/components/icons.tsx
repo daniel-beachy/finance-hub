@@ -69,6 +69,17 @@ export const MoonIcon = () => (
     <path d="M15.5 11.8A6 6 0 0 1 8.2 4.5a6 6 0 1 0 7.3 7.3z" />
   </Icon>
 );
+export const EyeIcon = () => (
+  <Icon>
+    <path d="M2.5 10s2.7-5 7.5-5 7.5 5 7.5 5-2.7 5-7.5 5-7.5-5-7.5-5z" />
+    <circle cx="10" cy="10" r="2.2" />
+  </Icon>
+);
+export const EyeOffIcon = () => (
+  <Icon>
+    <path d="M4.6 6.3C3.2 7.6 2.5 10 2.5 10s2.7 5 7.5 5c1.3 0 2.4-.4 3.4-.9M8 5.3c.6-.2 1.3-.3 2-.3 4.8 0 7.5 5 7.5 5s-.6 1.2-1.8 2.4M3.5 3.5l13 13" />
+  </Icon>
+);
 export const ChevronLeft = () => (
   <Icon>
     <path d="m12 5-5 5 5 5" />

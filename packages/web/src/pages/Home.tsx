@@ -1,11 +1,11 @@
 import { Link } from "react-router";
 import type { AlertView, Overview, WeeklyDigest } from "../api.ts";
 import { BarList, ColumnChart, Sparkline } from "../components/charts.tsx";
+import { CloseIcon } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { Amount, Marks } from "../components/tx.tsx";
 import { money, monthEnd, monthLabel, percent, shortDate, txLink } from "../lib/format.ts";
 import { useDismissAlerts, useGet } from "../lib/hooks.ts";
-import { CloseIcon } from "../components/icons.tsx";
 
 export function Home() {
   const { data, error } = useGet<Overview>("/api/overview");
@@ -35,7 +35,7 @@ export function Home() {
       {digest && digest.alerts.length > 0 && <Alerts alerts={digest.alerts} today={today} />}
 
       <div className="grid gap-4 md:grid-cols-2">
-        <Card title="Net worth" action={<Link to="/net-worth" className="hover:text-ink">Details</Link>}>
+        <Card className="fh-private" title="Net worth" action={<Link to="/net-worth" className="hover:text-ink">Details</Link>}>
           <div className="px-4 pt-1.5 pb-4">
             <Link to="/net-worth" className="num block font-serif text-[34px] leading-tight tracking-tight">
               {money(worth.net_cents, { whole: true })}

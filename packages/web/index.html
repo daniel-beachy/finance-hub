@@ -14,6 +14,8 @@
           theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
         }
         document.documentElement.dataset.theme = theme;
+        // Privacy mode too, so balances never show for a moment before it applies.
+        try { if (localStorage.getItem("fh-private") === "on") document.documentElement.dataset.private = "on"; } catch {}
       })();
     </script>
   </head>

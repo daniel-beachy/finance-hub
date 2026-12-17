@@ -119,6 +119,14 @@ describe("M7 on the demo household", () => {
     const k401 = lines.find((l) => l.kind === "401k")!;
     expect(k401).toMatchObject({ owner_name: "Me", cents: 10 * 190_000, limit_cents: p.retirementPlans.annualAdditions * 100 });
     expect(lines.find((l) => l.kind === "ira")).toMatchObject({ owner_name: "Jordan", cents: 600_000, limit_cents: 750_000, room_cents: 150_000 });
+    // A rollover between IRAs isn't new money.
+    const iraTotal = (ls: typeof lines) => ls.filter((l) => l.kind === "ira").reduce((n, l) => n + l.cents, 0);
+    await deps.db.run(
+      `INSERT INTO investment_transactions (id, account_id, external_id, date, type, subtype, quantity, price, amount_cents, fees_cents, description, source)
+       VALUES ('rollover-1', ?, 'rollover-1', '2026-04-06', 'cash', 'deposit', 0, 0, 137, 0, 'ROLLOVER CASH VS 000-000000-1 (Cash)', 'plaid')`,
+      [await accountId("Roth IRA")],
+    );
+    expect(iraTotal(await contributions(deps.db, 2026))).toBe(iraTotal(lines));
     expect(lines.find((l) => l.kind === "hsa")).toMatchObject({ cents: 300_000, limit_cents: p.hsa.family * 100 });
     await deps.db.run("UPDATE investment_transactions SET date = '2031' || substr(date, 5) WHERE date LIKE '2026-%'");
     expect((await contributions(deps.db, 2031))[0]).toMatchObject({ limit_cents: null, room_cents: null, note: "No 2031 limits on file." });
