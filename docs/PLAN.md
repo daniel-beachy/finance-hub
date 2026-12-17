@@ -125,7 +125,7 @@ The web client picks its transport from `import.meta.env.VITE_MODE` (`local` or 
 
 | What | Where |
 |---|---|
-| Repo | `~/AI_PROJECTS/finance-hub` (public, no personal data) |
+| Repo | `~/projects/finance-hub` (public, no personal data) |
 | Data directory | `~/Library/Application Support/finance-hub/`, overridable with `FH_DATA_DIR` |
 | Database | `<data>/finance.db` (WAL mode) |
 | Import inbox | `<data>/inbox/`, processed files move to `<data>/imported/` |
@@ -134,7 +134,7 @@ The web client picks its transport from `import.meta.env.VITE_MODE` (`local` or 
 | iCloud backups | `~/Library/Mobile Documents/com~apple~CloudDocs/Backups/finance-hub/` (`settings.backup_dir`): the same dated database copies, 30 daily plus the first of every month kept forever, and a mirror of `raw/` and `imported/` |
 | Logs | `<data>/logs/sync.log` |
 | Plaid credentials and access tokens | Keychain, service `finance-hub`. Accounts: `plaid-client-id`, `plaid-secret-sandbox`, `plaid-secret-production`, and `plaid-token-<connection id>` per connection |
-| Dev ports | Vite on 5201, API on 5202 (add to `~/AI_PROJECTS/.claude/launch.json`) |
+| Dev ports | Vite on 5201, API on 5202 (add to `~/projects/.claude/launch.json`) |
 
 The live data directory is deliberately outside iCloud and outside the repo, because iCloud can corrupt a SQLite file that's being written. Only finished, closed files are copied into the iCloud backup folder. Disk encryption is FileVault's job; the database is not separately encrypted. The iCloud copy means Dan's financial history is stored in his iCloud account, which he asked for.
 
