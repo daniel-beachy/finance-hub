@@ -20,6 +20,7 @@ import {
 } from "../advisor.ts";
 import { localDate } from "../deps.ts";
 import { InvalidInput } from "../errors.ts";
+import { PROMPTS } from "./prompts.ts";
 import type { ToolDef } from "./tools.ts";
 
 /**
@@ -43,7 +44,21 @@ const id = (a: Record<string, unknown>, key: string): string => {
   return v;
 };
 
+/** The runs a schedule can start. */
+const ADVISOR_RUNS = ["advisor-morning", "advisor-weekly"];
+
 export const ADVISOR_TOOLS: ToolDef[] = [
+  {
+    name: "run_instructions",
+    description: "The step-by-step instructions for a scheduled advisor run (advisor-morning or advisor-weekly), the same text as the prompt of that name. A scheduled run calls this first and follows it.",
+    inputSchema: object({ run: e(ADVISOR_RUNS, "Which run") }, ["run"]),
+    readOnly: true,
+    run: async (_ctx, a) => {
+      const prompt = PROMPTS.find((p) => p.name === a.run && ADVISOR_RUNS.includes(p.name));
+      if (!prompt) throw new InvalidInput(`run must be one of ${ADVISOR_RUNS.join(", ")}`);
+      return { run: prompt.name, instructions: prompt.text({}) };
+    },
+  },
   {
     name: "advisor_context",
     description:

@@ -123,6 +123,8 @@ describe("MCP protocol", () => {
     ]);
     const morning = await rpc("prompts/get", { name: "advisor-morning" });
     expect(morning.messages[0].content.text).toContain("advisor_context");
+    const run = await tool("run_instructions", { run: "advisor-morning" });
+    expect(run.instructions).toBe(morning.messages[0].content.text);
     const got = await rpc("prompts/get", { name: "month-close", arguments: { month: "2026-05" } });
     expect(got.messages[0].content.text).toContain("2026-05");
     expect(got.messages[0].content.text).toContain("spending_summary");
