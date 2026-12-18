@@ -1,9 +1,9 @@
-import type { SqlDriver } from "../db/driver.ts";
-import { DEFAULT_OWNER_ID, setSetting } from "../db/seed.ts";
-import { DEFAULT_PLAN_PROFILE, PLAN_PROFILE_SETTING, type PlanProfile } from "../plan.ts";
 import { normalizeMerchant } from "../categorize/normalize.ts";
 import type { RuleMatch } from "../categorize/rules.ts";
 import { settle } from "../categorize/settle.ts";
+import type { SqlDriver } from "../db/driver.ts";
+import { DEFAULT_OWNER_ID, setSetting } from "../db/seed.ts";
+import { DEFAULT_PLAN_PROFILE, PLAN_PROFILE_SETTING, type PlanProfile } from "../plan.ts";
 import { addMonths } from "../recurring.ts";
 import { UNCATEGORIZED } from "../seed/categories.ts";
 import { createIdFactory } from "../util/ids.ts";
@@ -307,6 +307,7 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   // Size and familiarity are judged over the last 45 days of the data.
   await setSetting(db, "review_since", addDays(asOf, -45));
   await settle({ db, now: () => new Date(stamp), newId });
+  await buildAdvisor(db, asOf, newId);
 
   return { accounts: ACCOUNTS.length + 2, transactions: txs.length, from: start, to: asOf };
 }
@@ -623,4 +624,182 @@ function buildBalances(rng: Rng, txs: Tx[], start: string, asOf: string): [Accou
     }
   }
   return out;
+}
+
+// ---------------------------------------------------------------------------
+// The advisor's office (M10): what a few weeks of made-up runs would leave behind.
+
+async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): Promise<void> {
+  const at = (days: number, time = "13:05:00") => `${addDays(asOf, days)}T${time}.000Z`;
+  const facts: [string, string, string, string, number][] = [
+    ["routine", "Payday", "Paid on the 15th and the last business day of the month.", "dan_said", 1],
+    ["preference", "Briefs", "Only on days something needs me; keep them to five lines.", "dan_said", 1],
+    ["preference", "Gas", "Always on the Harbor card for the 3% back.", "dan_said", 1],
+    ["merchant", "Pine Street Market", "Groceries, but the deli counter is lunch out.", "learned", 0],
+    ["goal", "House fund", "Build the down payment to $60,000 by the end of 2027.", "dan_said", 1],
+    ["person", "Jordan", "Handles the utilities and the internet bill.", "learned", 1],
+  ];
+  for (const [i, [kind, subject, value, source, confirmed]] of facts.entries()) {
+    await db.run(
+      "INSERT INTO facts (id, kind, subject, value, source, confirmed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+      [newId(), kind, subject, value, source, confirmed, at(-30 + i * 3), at(-30 + i * 3)],
+    );
+  }
+
+  const runs: [string, number, string, number, number, string][] = [
+    ["weekly", -9, "ok", 31.2, 33.0, "Filed 23 charges, asked about 2. Raised the FSA balance before the year ends."],
+    ["morning", -6, "quiet", 38.4, 38.9, "Filed 4 charges. Nothing needed you."],
+    ["morning", -5, "quiet", 40.1, 40.5, "Filed 2 charges. Nothing needed you."],
+    ["morning", -4, "ok", 41.0, 41.8, "Filed 6 charges and found a possible double charge at Clearwave Mobile. Wrote a brief."],
+    ["morning", -3, "quiet", 43.2, 43.6, "Filed 3 charges. Nothing needed you."],
+    ["weekly", -2, "ok", 46.0, 47.9, "Filed 18 charges. Weekly brief: spending under pace, cash building up in checking, the FSA deadline is close."],
+    ["morning", -1, "quiet", 49.3, 49.7, "Filed 5 charges. Nothing needed you."],
+  ];
+  const runIds: string[] = [];
+  for (const [kind, day, status, from, to, summary] of runs) {
+    const id = newId();
+    runIds.push(id);
+    await db.run(
+      `INSERT INTO agent_runs (id, kind, started_at, finished_at, status, trigger, usage_start_pct, usage_end_pct, counts, summary)
+       VALUES (?, ?, ?, ?, ?, 'schedule', ?, ?, ?, ?)`,
+      [id, kind, at(day), at(day, "13:11:00"), status, from, to, JSON.stringify({ filed: 4 }), summary],
+    );
+  }
+
+  const year = asOf.slice(0, 4);
+  const findings: { key: string; kind: string; title: string; detail: string; action: string; priority: string; due_on?: string; value_cents?: number; owner?: string; status: string; sources?: string[]; day: number }[] = [
+    {
+      key: `benefit:fsa:${year}`,
+      kind: "use_it_or_lose_it",
+      title: "$410 left in the health FSA",
+      detail: `The plan keeps only $640 past December 31, and the balance is $1,050. Glasses or a dental cleaning before then would use it.`,
+      action: "Book the eye exam this month, or buy contacts with the FSA card.",
+      priority: "high",
+      due_on: `${year}-12-31`,
+      value_cents: 41_000,
+      status: "briefed",
+      sources: ["Benefits summary 2026", "FSA balance on the last pay stub"],
+      day: -9,
+    },
+    {
+      key: "fraud:clearwave:dup",
+      kind: "fraud",
+      title: "Clearwave Mobile charged twice this month",
+      detail: "Two $45.00 charges three days apart; every other month has one.",
+      action: "Check the Clearwave account; if it's a mistake, ask for a refund.",
+      priority: "normal",
+      value_cents: 4_500,
+      status: "briefed",
+      sources: ["Harbor card, two charges"],
+      day: -4,
+    },
+    {
+      key: "cash:checking-buffer",
+      kind: "cash",
+      title: "$3,900 more in checking than a month of bills",
+      detail: "Checking has averaged $3,900 above a month of spending for three months, earning nothing.",
+      action: "Move $3,000 to the house fund, which earns 4%.",
+      priority: "low",
+      value_cents: 12_000,
+      status: "new",
+      sources: ["Everyday Checking balances", "Spending, last 3 months"],
+      day: -2,
+    },
+    {
+      key: `tax:roth:${year}`,
+      kind: "tax",
+      title: "Room left in Jordan's Roth IRA for this year",
+      detail: "Jordan has put in $4,500 of the $7,000 limit; contributions for this year are allowed until mid-April.",
+      action: "Decide by April whether to add the last $2,500.",
+      priority: "low",
+      due_on: `${Number(year) + 1}-04-15`,
+      value_cents: 250_000,
+      status: "new",
+      day: -2,
+    },
+    {
+      key: "idea:car-insurance",
+      kind: "idea",
+      title: "Compare car insurance before the renewal",
+      detail: "The policy renews in February; the premium rose 11% last year.",
+      action: "Claude will pull quotes in January.",
+      priority: "low",
+      owner: "agent",
+      status: "new",
+      day: -2,
+    },
+  ];
+  const findingIds = new Map<string, string>();
+  for (const f of findings) {
+    const id = newId();
+    findingIds.set(f.key, id);
+    await db.run(
+      `INSERT INTO findings (id, key, kind, title, detail, action, sources, priority, due_on, owner, status, value_cents, created_by, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'agent', ?, ?)`,
+      [
+        id,
+        f.key,
+        f.kind,
+        f.title,
+        f.detail,
+        f.action,
+        f.sources ? JSON.stringify(f.sources) : null,
+        f.priority,
+        f.due_on ?? null,
+        f.owner ?? "dan",
+        f.status,
+        f.value_cents ?? null,
+        at(f.day),
+        at(f.day),
+      ],
+    );
+  }
+
+  const briefs: [string, number, string, string[], number][] = [
+    [
+      "weekly",
+      -2,
+      `## Needs you
+- **$410 left in the health FSA** by December 31. An eye exam or contacts would use it.
+- **Clearwave charged twice** this month ($45). Worth a call.
+
+## The week
+- Spending is **$180 under** the usual pace for this point in the month; groceries are the only group running high.
+- Streamly went up $2.00 a month.
+- Cash in checking is $3,900 above a month of bills; the house fund could take $3,000 of it.
+
+## Next
+- I'll compare car insurance quotes in January, before the February renewal.`,
+      [`benefit:fsa:${year}`, "fraud:clearwave:dup"],
+      5,
+    ],
+    [
+      "morning",
+      -4,
+      `- **Clearwave Mobile charged twice** this month: two $45.00 charges three days apart. Check the account and ask for a refund if it's a mistake.
+- Still open: **$410 in the health FSA** by December 31.`,
+      ["fraud:clearwave:dup"],
+      3,
+    ],
+  ];
+  for (const [kind, day, text, keys, run] of briefs) {
+    await db.run("INSERT INTO briefs (id, kind, date, text, finding_ids, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [
+      newId(),
+      kind,
+      addDays(asOf, day),
+      text,
+      JSON.stringify(keys.map((k) => findingIds.get(k))),
+      runIds[run] ?? null,
+      at(day, "13:10:00"),
+    ]);
+  }
+
+  await db.run("INSERT INTO hub_notes (id, text, created_at, handled_at, run_id, reply) VALUES (?, ?, ?, ?, ?, ?)", [
+    newId(),
+    "Jordan pays the internet and the phone bill now",
+    at(-7, "02:30:00"),
+    at(-6),
+    runIds[1] ?? null,
+    "Saved: Jordan handles the utilities and the internet bill.",
+  ]);
 }

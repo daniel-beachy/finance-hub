@@ -1,3 +1,4 @@
+import type { NeedsYouItem } from "@finance-hub/core";
 import { Link } from "react-router";
 import type { AlertView, Overview, WeeklyDigest } from "../api.ts";
 import { BarList, ColumnChart, Sparkline } from "../components/charts.tsx";
@@ -10,6 +11,7 @@ import { useDismissAlerts, useGet } from "../lib/hooks.ts";
 export function Home() {
   const { data, error } = useGet<Overview>("/api/overview");
   const digest = useGet<WeeklyDigest>("/api/digest").data;
+  const advisor = useGet<{ needs_you: NeedsYouItem[] }>("/api/advisor").data;
   if (error) return <ErrorNote error={error} />;
   if (!data) return null;
 
@@ -32,6 +34,8 @@ export function Home() {
         </Card>
       )}
 
+      {/* Alerts have their own card below. */}
+      {advisor?.needs_you.some((i) => i.source !== "alert") && <NeedsYou items={advisor.needs_you.filter((i) => i.source !== "alert")} total={advisor.needs_you.length} today={today} />}
       {digest && digest.alerts.length > 0 && <Alerts alerts={digest.alerts} today={today} />}
 
       <div className="grid gap-4 md:grid-cols-2">
@@ -295,6 +299,26 @@ function Alerts({ alerts, today }: { alerts: AlertView[]; today: string }) {
         ))}
       </ul>
       {alerts.length > 8 && <p className="px-4 pb-3 text-xs text-muted">And {alerts.length - 8} more. Ask Claude for a weekly review to go through them.</p>}
+    </Card>
+  );
+}
+
+/** The top of the Advisor's Needs you list; the rest is on the Advisor page. */
+function NeedsYou({ items, total, today }: { items: NeedsYouItem[]; total: number; today: string }) {
+  const shown = items.slice(0, 4);
+  return (
+    <Card title="Needs you" action={<Link to="/advisor" className="hover:text-ink">{total > shown.length ? `All ${total}` : "Advisor"}</Link>} className="mb-4">
+      <ul className="mt-1.5 pb-1">
+        {shown.map((i) => (
+          <li key={i.id} className="flex items-baseline justify-between gap-3 border-t border-line-soft px-4 py-2 first:border-t-0">
+            <Link to={i.link} className="min-w-0 hover:underline">
+              {i.priority === "urgent" && <span className="mr-1.5 font-medium text-alert">Urgent</span>}
+              {i.title}
+            </Link>
+            {i.due_on && <span className="shrink-0 text-xs text-muted">by {shortDate(i.due_on, today)}</span>}
+          </li>
+        ))}
+      </ul>
     </Card>
   );
 }

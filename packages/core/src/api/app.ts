@@ -1,4 +1,10 @@
 import { Hono } from "hono";
+import { addNote, advisorView, remember, updateFinding } from "../advisor.ts";
+import { listAlerts, refreshAlerts } from "../alerts.ts";
+import { listBenefits } from "../benefits.ts";
+import { budgetStatus } from "../budgets.ts";
+import { listRules } from "../categorize/rules.ts";
+import type { TransferKind } from "../categorize/settle.ts";
 import {
   completeLink,
   createLinkToken,
@@ -9,8 +15,12 @@ import {
   SlotConfirmationRequired,
   slotsUsed,
 } from "../connections.ts";
+import { getSetting } from "../db/seed.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
-import { merchantHistory, netWorthHistory, overview, reviewCounts, spendingBreakdown, cashFlowByMonth, monthOf, shiftMonth } from "../insights.ts";
+import { weeklyDigest } from "../digest.ts";
+import { listDocuments } from "../documents/importer.ts";
+import { stockRoutine } from "../equity.ts";
+import { InvalidInput, NotFound } from "../errors.ts";
 import {
   type AccountChoice,
   assignImportAccount,
@@ -20,68 +30,59 @@ import {
   processInbox,
   uploadFiles,
 } from "../import/importer.ts";
-import { InvalidInput, NotFound } from "../errors.ts";
-import { listRules } from "../categorize/rules.ts";
-import type { TransferKind } from "../categorize/settle.ts";
+import { cashFlowByMonth, merchantHistory, monthOf, netWorthHistory, overview, reviewCounts, shiftMonth, spendingBreakdown } from "../insights.ts";
 import {
+  type AccountPatch,
   categorizeTransactions,
+  createManualAccount,
   createRule,
+  deleteEquityGrant,
+  deleteNetWorthSnapshot,
   deleteRule,
+  deleteScenario,
   dismissAlerts,
+  type GrantInput,
+  type ManualAccountInput,
   markTransfer,
   type RecurringPatch,
+  recordBenefitUse,
+  recordNetWorthSnapshot,
+  saveEquityGrant,
+  saveScenario,
   setBudget,
+  setHsaCoverage,
+  setManualBalance,
+  setPlanProfile,
+  setSecurityClass,
+  setTaxSplit,
   type TransactionPatch,
   undo,
   unmarkTransfer,
+  updateAccount,
   updateRecurring,
   updateRule,
   updateTransaction,
-  type AccountPatch,
-  createManualAccount,
-  deleteEquityGrant,
-  deleteNetWorthSnapshot,
-  type GrantInput,
-  type ManualAccountInput,
-  recordNetWorthSnapshot,
-  saveEquityGrant,
-  setHsaCoverage,
-  setManualBalance,
-  setTaxSplit,
-  setSecurityClass,
-  updateAccount,
-  deleteScenario,
-  saveScenario,
-  setPlanProfile,
-  recordBenefitUse,
 } from "../mutations.ts";
-import { listScenarios, PROJECTION_KINDS, planInputs, type ProjectionKind, runProjection, socialSecurityView } from "../plan.ts";
-import { listDocuments } from "../documents/importer.ts";
 import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
-import { getSetting } from "../db/seed.ts";
-import { stockRoutine } from "../equity.ts";
-import { manualTasks } from "../tasks.ts";
-import { taxFormsOverview } from "../taxForms.ts";
-import { allocation, type AssetClass, contributions, equityView, listSnapshots, netWorthBreakdown } from "../wealth.ts";
 import { PlaidError } from "../plaid/client.ts";
+import { listScenarios, PROJECTION_KINDS, type ProjectionKind, planInputs, runProjection, socialSecurityView } from "../plan.ts";
 import {
   listAccounts,
   listCategories,
   listConnections,
   listSyncRuns,
-  syncHistory,
   listTransactions,
   netWorth,
   type ReviewTab,
+  syncHistory,
   type TransactionSort,
 } from "../queries.ts";
+import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
 import { listAlwaysReview, setAlwaysReview } from "../review.ts";
 import { syncAll, syncConnection } from "../sync/sync.ts";
-import { listAlerts, refreshAlerts } from "../alerts.ts";
-import { listBenefits } from "../benefits.ts";
-import { budgetStatus } from "../budgets.ts";
-import { weeklyDigest } from "../digest.ts";
-import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
+import { manualTasks } from "../tasks.ts";
+import { taxFormsOverview } from "../taxForms.ts";
+import { type AssetClass, allocation, contributions, equityView, listSnapshots, netWorthBreakdown } from "../wealth.ts";
 
 export interface AppOptions {
   /**
@@ -519,6 +520,24 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
     if (typeof body.key !== "string" || typeof body.on !== "boolean") return c.json({ error: "key and on are required" }, 400);
     const label = typeof body.label === "string" ? body.label : body.key;
     return c.json({ always: await setAlwaysReview(deps.db, body.key, label, body.on) });
+  });
+
+  // The advisor's office: Needs you, findings, briefs, About me, Dan's notes, runs.
+  app.get("/api/advisor", async (c) => c.json(await advisorView(deps.db, deps.now())));
+
+  app.post("/api/advisor/notes", async (c) => {
+    const body = await readJson(c.req.raw);
+    return c.json({ note: await addNote(deps, body) });
+  });
+
+  app.patch("/api/advisor/findings/:id", async (c) => {
+    const body = await readJson(c.req.raw);
+    return c.json(await updateFinding(deps, c.req.param("id"), body, { actor: "user", tool: "dashboard" }));
+  });
+
+  app.post("/api/advisor/facts", async (c) => {
+    const body = await readJson(c.req.raw);
+    return c.json(await remember(deps, body, { actor: "user", tool: "dashboard" }));
   });
 
   app.get("/api/budgets", async (c) => {

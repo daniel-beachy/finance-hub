@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  checkSelect,
   type CoreDeps,
+  checkSelect,
   createMcpServer,
   generateDemoData,
   listTransactions,
   type McpServer,
-  splitTransaction,
   spendingSummary,
+  splitTransaction,
   undo,
 } from "../src/index.ts";
 import { makeDeps } from "./helpers.ts";
@@ -111,9 +111,18 @@ describe("MCP protocol", () => {
     for (const t of tools) expect(t.inputSchema.type).toBe("object");
   });
 
-  it("serves the four prompts", async () => {
+  it("serves the prompts", async () => {
     const { prompts } = await rpc("prompts/list");
-    expect(prompts.map((p: any) => p.name).sort()).toEqual(["clear-review-queue", "month-close", "quarterly-update", "weekly-review"]);
+    expect(prompts.map((p: any) => p.name).sort()).toEqual([
+      "advisor-morning",
+      "advisor-weekly",
+      "clear-review-queue",
+      "month-close",
+      "quarterly-update",
+      "weekly-review",
+    ]);
+    const morning = await rpc("prompts/get", { name: "advisor-morning" });
+    expect(morning.messages[0].content.text).toContain("advisor_context");
     const got = await rpc("prompts/get", { name: "month-close", arguments: { month: "2026-05" } });
     expect(got.messages[0].content.text).toContain("2026-05");
     expect(got.messages[0].content.text).toContain("spending_summary");
@@ -401,5 +410,23 @@ describe("split_transaction", () => {
     shown = await listTransactions(deps.db, { merchantLike: "RIVERMART", limit: 500 });
     expect(shown.rows.filter((x) => first.children.includes(x.id))).toHaveLength(2);
     await expect(splitTransaction(deps, first.children[0]!, [])).rejects.toThrow(/one part of a split/);
+  });
+});
+
+describe("advisor tools", () => {
+  it("runs a morning run end to end: context, a finding, a brief, a quiet next day", async () => {
+    const { run } = await tool("start_run", { kind: "morning", usage_pct: 20 });
+    const ctx = await tool("advisor_context", { run_kind: "morning" });
+    expect(ctx).toHaveProperty("needs_you");
+    expect(ctx).toHaveProperty("brief.needed");
+    const saved = await tool("save_finding", { key: "test:fsa", kind: "use_it_or_lose_it", title: "FSA money left", run_id: run.id, value_cents: 5000 });
+    expect(saved).toMatchObject({ created: true, finding: { status: "new", created_by: run.id } });
+    expect((await tool("advisor_context", { run_kind: "morning" })).brief.needed).toBe(true);
+    await tool("save_brief", { kind: "morning", text: "- FSA money left", finding_ids: [saved.finding.id], run_id: run.id });
+    const fact = await tool("remember", { kind: "routine", subject: "Payday", value: "The 15th and the last day of the month", source: "dan_said" });
+    expect(fact.fact.confirmed).toBe(true);
+    const done = await tool("finish_run", { run_id: run.id, status: "ok", usage_pct: 21, cursors: { gmail: "x" } });
+    expect(done.run).toMatchObject({ status: "ok", usage_end_pct: 21, cursors: { gmail: "x" } });
+    expect((await tool("list_findings")).findings.find((f: any) => f.key === "test:fsa")).toMatchObject({ status: "briefed" });
   });
 });

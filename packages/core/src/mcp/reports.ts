@@ -392,6 +392,19 @@ export async function recordReviewRun(
       run.summary,
     ],
   );
+  // The advisor's run log keeps every run, review runs included.
+  await db.run(
+    `INSERT INTO agent_runs (id, kind, started_at, finished_at, status, trigger, counts, batch_ids, summary) VALUES (?, 'review', ?, ?, 'ok', ?, ?, ?, ?)`,
+    [
+      run.id,
+      run.started_at,
+      run.finished_at,
+      run.trigger,
+      JSON.stringify({ queue_after: run.queue_after, categorized: run.categorized, reviewed: run.reviewed, flagged: run.flagged, rules_created: run.rules_created }),
+      JSON.stringify(run.batch_ids),
+      run.summary,
+    ],
+  );
   return run;
 }
 

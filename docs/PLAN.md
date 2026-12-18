@@ -1017,6 +1017,8 @@ Accepted when:
 - A dismissed or snoozed finding doesn't come back before its date.
 - The `claude -p` spike result is written into this section.
 
+Status (2026-12-17): built. Migration 0017 adds the tables plus `hub_notes` (what Dan types in "Tell the hub"), and copies the old `review_runs` rows into `agent_runs`; `record_review_run` now writes both. The chief of staff, tools, both prompts, the Advisor page (with a Needs you card on Home) and the demo are done. Facts and findings are undoable like other edits. Still to do: the scheduled tasks and their `jobs.md` rows, the `claude -p` spike (both wait on Dan's OK, since they use his plan), then a week of real runs for the acceptance checks.
+
 #### M11: Tax moves and use-it-or-lose-it
 
 Watchers first, because they're free and the year ends soon.

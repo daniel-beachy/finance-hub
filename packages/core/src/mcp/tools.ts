@@ -8,11 +8,9 @@ import { getSetting } from "../db/seed.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
 import { weeklyDigest } from "../digest.ts";
 import { documentText, listDocuments } from "../documents/importer.ts";
-import { stockRoutine } from "../equity.ts";
 import { DOCUMENT_KINDS, type DocumentKind } from "../documents/types.ts";
+import { stockRoutine } from "../equity.ts";
 import { InvalidInput } from "../errors.ts";
-import { manualTasks } from "../tasks.ts";
-import { taxFormsOverview } from "../taxForms.ts";
 import { cashFlowByMonth, monthOf, netWorthHistory, overview, shiftMonth } from "../insights.ts";
 import {
   type BenefitInput,
@@ -51,9 +49,12 @@ import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
 import { listScenarios, PROJECTION_KINDS, type ProjectionKind, planInputs, runProjection, socialSecurityView } from "../plan.ts";
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
 import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
-import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
-import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { listAlwaysReview, setAlwaysReview } from "../review.ts";
+import { manualTasks } from "../tasks.ts";
+import { taxFormsOverview } from "../taxForms.ts";
+import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
+import { ADVISOR_TOOLS } from "./advisorTools.ts";
+import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
 
 /** What the tools run against. */
@@ -1273,4 +1274,4 @@ const WRITE: ToolDef[] = [
   },
 ];
 
-export const TOOLS: ToolDef[] = [...READ, ...WRITE];
+export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...ADVISOR_TOOLS];

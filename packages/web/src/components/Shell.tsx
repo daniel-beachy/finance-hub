@@ -2,11 +2,13 @@ import { type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import { DEMO, type ReviewCounts } from "../api.ts";
 import { useGet } from "../lib/hooks.ts";
-import { BankIcon, ChartPieIcon, CompassIcon, DocumentIcon, EyeIcon, EyeOffIcon, HomeIcon, InboxIcon, ListIcon, MoonIcon, PieIcon, RepeatIcon, RuleIcon, SunIcon, TrendIcon, WalletIcon } from "./icons.tsx";
+import { BankIcon, ChartPieIcon, CompassIcon, DocumentIcon, EyeIcon, EyeOffIcon, HomeIcon, InboxIcon, ListIcon, MoonIcon, PieIcon, RepeatIcon, RuleIcon, SparkIcon, SunIcon, TrendIcon, WalletIcon } from "./icons.tsx";
 import { UndoToast } from "./rules.tsx";
 
 const NAV = [
   { to: "/", label: "Home", short: "Home", icon: HomeIcon },
+  // On a phone the Advisor is in the More sheet; Home links to it.
+  { to: "/advisor", label: "Advisor", short: "Advisor", icon: SparkIcon, more: true },
   { to: "/transactions", label: "Transactions", short: "Activity", icon: ListIcon },
   { to: "/review", label: "Review", short: "Review", icon: InboxIcon },
   { to: "/spending", label: "Spending", short: "Spending", icon: PieIcon },
@@ -86,6 +88,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const [theme, toggleTheme] = useTheme();
   const [hidden, togglePrivacy] = usePrivacy();
   const waiting = useGet<{ counts: ReviewCounts }>("/api/review?tab=flagged").data?.counts.all ?? 0;
+  const urgent = useGet<{ needs_you: { priority: string }[] }>("/api/advisor").data?.needs_you.filter((i) => i.priority === "urgent").length ?? 0;
   const [more, setMore] = useState(false);
   const { pathname } = useLocation();
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new page closes the sheet
@@ -117,6 +120,11 @@ export function Shell({ children }: { children: ReactNode }) {
               {to === "/review" && waiting > 0 && (
                 <span className="num rounded-full bg-accent px-1.5 text-[11px] font-semibold leading-[18px] text-accent-ink">
                   {waiting}
+                </span>
+              )}
+              {to === "/advisor" && urgent > 0 && (
+                <span className="num rounded-full bg-alert px-1.5 text-[11px] font-semibold leading-[18px] text-white" title={`${urgent} urgent`}>
+                  {urgent}
                 </span>
               )}
             </NavLink>

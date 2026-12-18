@@ -17,13 +17,13 @@ import {
   transferKind,
 } from "./categorize/settle.ts";
 import { first, type SqlDriver, type SqlValue } from "./db/driver.ts";
+import { DEFAULT_OWNER_ID } from "./db/seed.ts";
 import { type CoreDeps, localDate } from "./deps.ts";
 import { InvalidInput, NotFound } from "./errors.ts";
-import { getTransaction, type TransactionView } from "./queries.ts";
-import { UNCATEGORIZED } from "./seed/categories.ts";
-import { DEFAULT_OWNER_ID } from "./db/seed.ts";
-import { addMonths } from "./recurring.ts";
 import { getPlanProfile, mergeProfile, PLAN_PROFILE_SETTING, type PlanProfile, PROJECTION_KINDS, type ProjectionKind, scenarioKindOf, validateProfile } from "./plan.ts";
+import { getTransaction, type TransactionView } from "./queries.ts";
+import { addMonths } from "./recurring.ts";
+import { UNCATEGORIZED } from "./seed/categories.ts";
 import { ASSET_CLASSES, type AssetClass, BUCKETS, classifySecurity, type GrantDetails, TAX_TREATMENTS, type TaxTreatment, type Vest } from "./wealth.ts";
 
 /**
@@ -1108,7 +1108,20 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
 type Row = Record<string, SqlValue>;
 
 /** Tables a row change may touch. */
-const ROW_TABLES = new Set(["accounts", "balances", "securities", "equity_grants", "net_worth_snapshots", "owners", "settings", "scenarios", "benefits", "benefit_uses"]);
+const ROW_TABLES = new Set([
+  "accounts",
+  "balances",
+  "securities",
+  "equity_grants",
+  "net_worth_snapshots",
+  "owners",
+  "settings",
+  "scenarios",
+  "benefits",
+  "benefit_uses",
+  "facts",
+  "findings",
+]);
 
 const ACCOUNT_COLUMNS = [
   "connection_id",
@@ -1168,6 +1181,17 @@ async function changeRow(deps: Deps, batch: Batch, table: string, key: Row, cols
   await writeRow(deps.db, table, key, cols, after);
   await log(deps, batch, "row", JSON.stringify({ table, key, cols }), before, after);
   return true;
+}
+
+/** One logged row change, for modules outside this file (the advisor's facts and findings). */
+export type RowChange = (table: string, key: Row, cols: string[], next: Row | null) => Promise<boolean>;
+
+/** Logged, undoable row changes in one batch, for modules outside this file. */
+export async function editRows<T extends object>(deps: Deps, actor: Actor, tool: string, work: (change: RowChange) => Promise<T>): Promise<T & EditResult> {
+  return inBatch(deps, actor, tool, async (batch) => {
+    const out = await work((table, key, cols, next) => changeRow(deps, batch, table, key, cols, next));
+    return { ...out, ...done(batch) };
+  });
 }
 
 async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
