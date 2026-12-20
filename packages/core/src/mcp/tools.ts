@@ -54,6 +54,7 @@ import { manualTasks } from "../tasks.ts";
 import { taxFormsOverview } from "../taxForms.ts";
 import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
 import { ADVISOR_TOOLS } from "./advisorTools.ts";
+import { ORDER_TOOLS } from "./orderTools.ts";
 import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
 
@@ -172,6 +173,9 @@ function compact(rows: Awaited<ReturnType<typeof listTransactions>>["rows"]) {
     category: t.category_name,
     set_by: t.category_source,
     ...(t.note ? { note: t.note } : {}),
+    ...(t.order
+      ? { order: { store: t.order.store, ordered_on: t.order.ordered_on, kind: t.order.kind, confidence: t.order.confidence, items: t.order.items.slice(0, 10).map((i) => ({ name: i.name, total_cents: i.total_cents })), ...(t.order.items.length > 10 ? { more_items: t.order.items.length - 10 } : {}) } }
+      : {}),
     ...(t.tags.length ? { tags: t.tags } : {}),
     ...(t.flag ? { flag: t.flag } : {}),
     ...(t.review_reasons.length && !t.reviewed_at ? { review_reasons: t.review_reasons } : {}),
@@ -227,7 +231,7 @@ const READ: ToolDef[] = [
   {
     name: "query_transactions",
     description:
-      "Find transactions. All filters are optional and combine. Returns up to `limit` rows (default 50, at most 200), newest first, plus the total count and net sum of everything that matched. Amounts are cents; negative is money out. Split originals are hidden; their parts are shown.",
+      "Find transactions. A row whose store order is known carries order, with the items bought. All filters are optional and combine. Returns up to `limit` rows (default 50, at most 200), newest first, plus the total count and net sum of everything that matched. Amounts are cents; negative is money out. Split originals are hidden; their parts are shown.",
     inputSchema: object({
       from: S.date("First date, inclusive"),
       to: S.date("Last date, inclusive"),
@@ -236,7 +240,7 @@ const READ: ToolDef[] = [
       group_id: S.text("One category group id"),
       kind: { type: "string", enum: ["income", "expense", "transfer", "investment"], description: "Category kind" },
       merchant: S.text("Case-insensitive text in the merchant name, merchant key or description"),
-      text: S.text("Case-insensitive text in the description, merchant, note or category name"),
+      text: S.text("Case-insensitive text in the description, merchant, note, category name or the items bought"),
       min_amount_cents: S.int("Smallest size of amount in cents, ignoring sign"),
       max_amount_cents: S.int("Largest size of amount in cents, ignoring sign"),
       direction: { type: "string", enum: ["in", "out"] },
@@ -959,7 +963,7 @@ const WRITE: ToolDef[] = [
   {
     name: "import_documents",
     description:
-      "Keep and read documents (PDFs, zips of PDFs, and a stock award export .xlsx) in the private store, filed by kind and year. Pay stubs become paychecks, a Social Security Statement fills the earnings record, benefit plan documents fill benefits, a stock award export fills equity grants and their vests; the rest is kept as text to search. " +
+      "Keep and read documents (PDFs, zips of PDFs, and a stock award export .xlsx) in the private store, filed by kind and year. Pay stubs become paychecks, a Social Security Statement fills the earnings record, benefit plan documents fill benefits, a stock award export fills equity grants and their vests, an Amazon 'Your Orders' export (the zip as downloaded) fills order history and says what each Amazon charge bought; the rest is kept as text to search. " +
       "For a folder of mixed downloads, call with preview: true first: nothing is kept, and each file comes back as duplicate (already kept, same bytes), would_import (with kind, title and recognized; similar_to names a kept document it looks like another copy of), or skipped (not recognized as financial, with text_preview so you can judge it). " +
       "Then call without preview. Files found in a folder are kept only when recognized; files named in paths are kept even if not. To keep a skipped file that matters (insurance, a loan, a receipt worth keeping for a return, warranty or FSA claim, a medical bill), pass it in files with the kind and a short title like 'Geico auto policy 2026'. Leave out what isn't about money, insurance, taxes, work or benefits. keep_all keeps every file in the folders. " +
       "With no paths or files, processes the inbox and scans the watched folders (Downloads by default), as the hourly sync does.",
@@ -1274,4 +1278,4 @@ const WRITE: ToolDef[] = [
   },
 ];
 
-export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...ADVISOR_TOOLS];
+export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...ORDER_TOOLS, ...ADVISOR_TOOLS];

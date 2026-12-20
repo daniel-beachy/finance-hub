@@ -10,6 +10,11 @@ import { fidelityActivityParser, fidelityPositionsParser, netBenefitsParser } fr
 import { ofxParser } from "./ofx.ts";
 import { type FileAccount, type FileAccountType, type FileParser, ParseError, type ParsedFile } from "./types.ts";
 import { classifySecurity } from "../wealth.ts";
+import { isAmazonOrderHistory } from "../orders/amazon.ts";
+import { importOrderExport } from "../orders/importer.ts";
+import { sha256Hex } from "../util/hash.ts";
+
+export { sha256Hex } from "../util/hash.ts";
 
 /** In detection order: the first parser whose `detect` accepts a file reads it. */
 export const PARSERS: FileParser[] = [ofxParser, fidelityPositionsParser, fidelityActivityParser, netBenefitsParser];
@@ -62,11 +67,6 @@ interface AccountRow {
   name: string;
   feed: string;
   file_backfill_before: string | null;
-}
-
-export async function sha256Hex(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** Upper case, single spaces: the description as it goes into a fingerprint. */
@@ -367,6 +367,17 @@ export async function processInbox(deps: CoreDeps): Promise<ImportOutcome[]> {
       if (document.status === "error") await raiseImportAlert(deps, file.name, await sha256Hex(file.bytes), document.message);
       else await dismissImportAlerts(deps, file.name);
       await inbox.discard(file.name);
+      outcomes.push({ file: file.name, status: "document", document });
+      continue;
+    }
+    const history = deps.documents && /\.csv$/i.test(file.name) ? new TextDecoder().decode(file.bytes) : null;
+    if (history !== null && isAmazonOrderHistory(history)) {
+      const document = await importOrderExport(deps, { name: file.name, bytes: file.bytes, source: "inbox" }, { "Order History.csv": history });
+      if (document.status === "error") await raiseImportAlert(deps, file.name, await sha256Hex(file.bytes), document.message);
+      else {
+        await dismissImportAlerts(deps, file.name);
+        await inbox.discard(file.name);
+      }
       outcomes.push({ file: file.name, status: "document", document });
       continue;
     }

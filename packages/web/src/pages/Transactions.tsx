@@ -4,7 +4,7 @@ import type { AccountView, TransactionPage, TransactionView } from "../api.ts";
 import { FlagIcon, SearchIcon } from "../components/icons.tsx";
 import { RuleEditor } from "../components/rules.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { Amount, accountLabel, CategorySelect, Marks, NoteField } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, Marks, NoteField, OrderItems, OrderLine } from "../components/tx.tsx";
 import { money, shortDate } from "../lib/format.ts";
 import { useCategories, useCategorizeMany, useDebounced, useGet, useStatus, useTransferEdit, useUpdateTransaction } from "../lib/hooks.ts";
 
@@ -291,6 +291,7 @@ function Row({
         <span className="block truncate">
           {tx.label} <Marks tx={tx} />
         </span>
+        {tx.order && <OrderLine order={tx.order} />}
         {tx.note && <span className="block truncate text-xs text-muted">{tx.note}</span>}
       </button>
       <span className="hidden truncate text-[13px] text-muted lg:block">{accountLabel(tx)}</span>
@@ -305,6 +306,7 @@ function Row({
           <button type="button" className="btn justify-center" onClick={() => onPatch(flagged ? { flag: "resolved" } : { flag: "suspicious" })}>
             <FlagIcon /> {flagged ? "Mark resolved" : "Flag as suspicious"}
           </button>
+          {tx.order && <OrderItems order={tx.order} today={today} className="lg:col-span-2" />}
           {tx.transfer_peer_id && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] lg:col-span-2">
               <span className="min-w-0 flex-1">

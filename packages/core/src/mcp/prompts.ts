@@ -19,7 +19,8 @@ const ADVISOR_STAFF_RULES = `Rules for every advisor run:
 
 const ADVISOR_BOOKKEEPING = `Bookkeeping:
    a. Call claude_inbox. For each item, work out what it was from the user's note (search the merchant if unclear) and call handle_transaction once: category_id, the note tidied in their own words (drop requests you've dealt with), claude_note only if it adds something, done true. Do the follow-up the note implies: a rule for an unambiguous merchant, a refund paired with its charge, a benefit use, always_review. If you still can't tell, ask_dan one short question.
-   b. Call review_queue and work it as in the clear-review-queue prompt: categorize what's clear (rules for unambiguous merchants, remember false for merchants that vary), mark clearly ordinary large or unfamiliar charges reviewed, and ask_dan about anything flagged, possibly fraudulent or duplicated, a new recurring charge, or anything you can't explain. Never leave a charge uncategorized and unexplained, and never clear one with the reason "asked".`;
+   b. Call review_queue and work it as in the clear-review-queue prompt: categorize what's clear (rules for unambiguous merchants, remember false for merchants that vary), mark clearly ordinary large or unfamiliar charges reviewed, and ask_dan about anything flagged, possibly fraudulent or duplicated, a new recurring charge, or anything you can't explain. Never leave a charge uncategorized and unexplained, and never clear one with the reason "asked".
+   c. Call order_charges. Each charge in it has a known store order: categorize it by what was bought, remember false; split it when an exact match's items clearly belong in different categories; give a refund the category of what came back. Leave a likely match you aren't sure of as it is. Don't write the items into the note; the hub already shows them.`;
 
 export const PROMPTS: Prompt[] = [
   {

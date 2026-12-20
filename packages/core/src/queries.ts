@@ -1,3 +1,4 @@
+import { ordersFor, type TransactionOrder } from "./orders/store.ts";
 import type { SqlDriver } from "./db/driver.ts";
 import { localDate } from "./deps.ts";
 import { addDays } from "./util/money.ts";
@@ -99,6 +100,8 @@ export interface TransactionView {
   transfer_peer_date: string | null;
   transfer_peer_amount_cents: number | null;
   tags: string[];
+  /** What was bought, when a store's order history explains it. */
+  order: TransactionOrder | null;
 }
 
 export type ReviewTab = "all" | "large" | "unfamiliar" | "uncategorized" | "flagged" | "claude" | "recent";
@@ -184,16 +187,16 @@ const TRANSACTION_SELECT = `SELECT t.id, t.account_id, a.name AS account_name, a
      LEFT JOIN transactions p ON p.transfer_group_id = t.transfer_group_id AND p.id != t.id
      LEFT JOIN accounts pa ON pa.id = p.account_id`;
 
-type TransactionRow = Omit<TransactionView, "review_reasons" | "tags"> & { review_reasons: string | null; tags: string | null };
+type TransactionRow = Omit<TransactionView, "review_reasons" | "tags" | "order"> & { review_reasons: string | null; tags: string | null };
 
-function toView(row: TransactionRow): TransactionView {
+function toView(row: TransactionRow, orders: Map<string, TransactionOrder>): TransactionView {
   const tags = row.tags ? (JSON.parse(row.tags) as (string | null)[]).filter((x): x is string => x !== null).sort() : [];
-  return { ...row, review_reasons: row.review_reasons ? (JSON.parse(row.review_reasons) as string[]) : [], tags };
+  return { ...row, review_reasons: row.review_reasons ? (JSON.parse(row.review_reasons) as string[]) : [], tags, order: orders.get(row.id) ?? null };
 }
 
 export async function getTransaction(db: SqlDriver, id: string): Promise<TransactionView | undefined> {
   const rows = await db.all<TransactionRow>(`${TRANSACTION_SELECT} WHERE t.id = ?`, [id]);
-  return rows[0] ? toView(rows[0]) : undefined;
+  return rows[0] ? toView(rows[0], await ordersFor(db, [id])) : undefined;
 }
 
 export async function listTransactions(
@@ -233,7 +236,9 @@ export async function listTransactions(
   if (q) {
     const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
     add(
-      `(t.description_raw LIKE ? ESCAPE '\\' OR t.merchant_raw LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\')`,
+      `(t.description_raw LIKE ? ESCAPE '\\' OR t.merchant_raw LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\'
+        OR COALESCE(t.parent_id, t.id) IN (SELECT om.transaction_id FROM order_matches om JOIN json_each(om.item_ids) j JOIN order_items i ON i.id = j.value WHERE i.name LIKE ? ESCAPE '\\'))`,
+      like,
       like,
       like,
       like,
@@ -250,7 +255,8 @@ export async function listTransactions(
     `${TRANSACTION_SELECT} WHERE ${clause} ORDER BY ${SORT_SQL[opts.sort ?? "date"] ?? SORT_SQL.date} LIMIT ? OFFSET ?`,
     [...params, limit, opts.offset ?? 0],
   );
-  return { total: totals[0]?.n ?? 0, sum_cents: totals[0]?.sum_cents ?? 0, rows: rows.map(toView) };
+  const orders = await ordersFor(db, rows.map((r) => r.id));
+  return { total: totals[0]?.n ?? 0, sum_cents: totals[0]?.sum_cents ?? 0, rows: rows.map((r) => toView(r, orders)) };
 }
 
 export interface SyncRunView {

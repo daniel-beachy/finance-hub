@@ -3,6 +3,8 @@ import type { RuleMatch } from "../categorize/rules.ts";
 import { settle } from "../categorize/settle.ts";
 import type { SqlDriver } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, setSetting } from "../db/seed.ts";
+import { saveOrders } from "../orders/store.ts";
+import type { ParsedOrder } from "../orders/amazon.ts";
 import { DEFAULT_PLAN_PROFILE, PLAN_PROFILE_SETTING, type PlanProfile } from "../plan.ts";
 import { addMonths } from "../recurring.ts";
 import { UNCATEGORIZED } from "../seed/categories.ts";
@@ -306,6 +308,7 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   await setSetting(db, "demo_as_of", asOf);
   // Size and familiarity are judged over the last 45 days of the data.
   await setSetting(db, "review_since", addDays(asOf, -45));
+  await buildOrders(db, seed, stamp);
   await settle({ db, now: () => new Date(stamp), newId });
   await buildAdvisor(db, asOf, newId);
 
@@ -592,6 +595,53 @@ function buildTransactions(rng: Rng, start: string, asOf: string): Tx[] {
 
   txs.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
   return txs;
+}
+
+const ORDER_GOODS: [string, string][] = [
+  ["Stoneware mug, set of 4", "Kitchen"],
+  ["LED desk lamp with dimmer", "Furniture"],
+  ["Merino hiking socks, 3 pair", "Apparel"],
+  ["USB-C charging cable, 6 ft, 2 pack", "Electronics"],
+  ["Cast iron skillet, 10 in", "Kitchen"],
+  ["Unscented laundry detergent, 96 loads", "Household"],
+  ["Cooperative board game for 2 to 4 players", "Toys"],
+  ["Indoor plant potting mix, 8 qt", "Garden"],
+  ["Resistance bands, set of 5", "Sports"],
+  ["Cotton bath towels, pair", "Home"],
+];
+
+/** Rivermart's order history: what most of its charges bought. A few stay unexplained, as in real life. */
+async function buildOrders(db: SqlDriver, seed: number, stamp: string): Promise<void> {
+  // Its own random numbers, so the rest of the demo stays as it was.
+  const rng = createRng(seed + 18);
+  const newId = createIdFactory(() => Date.parse(stamp), rng.next);
+  const charges = await db.all<{ posted_date: string; amount_cents: number; mask: string }>(
+    `SELECT t.posted_date, t.amount_cents, a.mask FROM transactions t JOIN accounts a ON a.id = t.account_id
+     WHERE t.merchant_raw = 'Rivermart' AND t.pending = 0 AND t.amount_cents < 0 ORDER BY t.posted_date, t.external_id`,
+  );
+  const orders: ParsedOrder[] = [];
+  for (const [n, c] of charges.entries()) {
+    if (rng.chance(0.1)) continue;
+    const giftCard = rng.chance(0.08);
+    const total = -c.amount_cents + (giftCard ? rng.int(300, 1200) : 0);
+    const count = total > 2500 ? rng.int(1, 3) : 1;
+    const first = rng.int(0, ORDER_GOODS.length - 1);
+    let left = total;
+    orders.push({
+      order_ref: `RM-${String(n + 1).padStart(5, "0")}`,
+      kind: "retail",
+      ordered_on: addDays(c.posted_date, -1),
+      card_mask: c.mask,
+      gift_card: giftCard,
+      items: Array.from({ length: count }, (_, i) => {
+        const cents = i === count - 1 ? left : Math.round((left * rng.int(35, 60)) / 100);
+        left -= cents;
+        const [name, department] = ORDER_GOODS[(first + i) % ORDER_GOODS.length]!;
+        return { name, product_ref: null, department, quantity: 1, total_cents: cents, shipped_on: c.posted_date, shipment: 0 };
+      }),
+    });
+  }
+  await saveOrders({ db, newId, now: () => new Date(stamp) }, { store: "Rivermart", merchant_key: "RIVERMART", orders, refunds: { retail: null, digital: null } }, null);
 }
 
 /** Month-end balances for every account, plus one on the final day. */

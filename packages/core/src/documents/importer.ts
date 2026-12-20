@@ -4,7 +4,7 @@ import { first, type SqlValue } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, getSetting, setSetting } from "../db/seed.ts";
 import type { CoreDeps } from "../deps.ts";
 import { InvalidInput } from "../errors.ts";
-import { sha256Hex } from "../import/importer.ts";
+import { sha256Hex } from "../util/hash.ts";
 import { benefitsParser } from "./benefits.ts";
 import { classifyDocument } from "./classify.ts";
 import { paystubParser } from "./paystub.ts";
@@ -51,6 +51,8 @@ export type DocumentOutcome =
       plan_statement?: { account_id: string | null; split_set: boolean };
       /** For a tax form: the account it was matched to. */
       tax_form?: { account_id: string | null };
+      /** For a store's order export: what was saved, and how many charges now say what was bought. */
+      orders?: { orders_added: number; orders_updated: number; items: number; refunds: number; charges_matched: number };
       stored_path: string;
       similar_to?: SimilarDocument;
     }
@@ -107,6 +109,7 @@ const FOLDERS: Record<DocumentKind, string> = {
   loan: "loans",
   receipt: "receipts",
   stock_awards: "equity",
+  order_history: "orders",
   other: "other",
 };
 

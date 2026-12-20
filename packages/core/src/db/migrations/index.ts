@@ -15,6 +15,7 @@ import { reviewHandoff } from "./0014_review_handoff.ts";
 import { benefitResetsOn } from "./0015_benefit_resets_on.ts";
 import { benefitUseNetwork } from "./0016_benefit_use_network.ts";
 import { advisor } from "./0017_advisor.ts";
+import { orders } from "./0018_orders.ts";
 
 export interface Migration {
   id: number;
@@ -45,4 +46,5 @@ export const migrations: Migration[] = [
   { id: 15, name: "0015_benefit_resets_on", sql: benefitResetsOn },
   { id: 16, name: "0016_benefit_use_network", sql: benefitUseNetwork },
   { id: 17, name: "0017_advisor", sql: advisor },
+  { id: 18, name: "0018_orders", sql: orders },
 ];

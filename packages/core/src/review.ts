@@ -60,6 +60,9 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
      ORDER BY t.posted_date, t.id`,
   );
 
+  // A charge whose order is known already says what was bought, so there's nothing to ask.
+  const explained = new Set((await db.all<{ transaction_id: string }>("SELECT transaction_id FROM order_matches WHERE confidence = 'exact'")).map((m) => m.transaction_id));
+
   const seen = new Map<string, number[]>();
   const updates: [string, string | null][] = [];
   const reopen: string[] = [];
@@ -83,7 +86,7 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
       // A missing category always needs an answer; the rest only apply to recent charges.
       if (uncategorized) why.push("uncategorized");
       if (outflow && row.posted_date >= (fixedSince ?? row.account_since)) {
-        if (row.merchant_key && always.has(row.merchant_key)) why.push("asked");
+        if (row.merchant_key && always.has(row.merchant_key) && !explained.has(row.id)) why.push("asked");
         if (-row.amount_cents >= largeCents) why.push("large");
         if (earlier.length === 0 && -row.amount_cents >= newMerchantCents) why.push("unfamiliar");
         if (earlier.length >= 4) {

@@ -14,7 +14,7 @@ import { MANUAL_STALE_DAYS, parseGrantDetails, parseTaxSplit } from "./wealth.ts
  * hourly scan, so "done" is just the download.
  */
 
-export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances" | "tax_forms" | "tax_summary";
+export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances" | "tax_forms" | "tax_summary" | "order_history";
 
 export interface ManualTask {
   id: TaskId;
@@ -53,6 +53,8 @@ export async function manualTasks(db: SqlDriver, today: string): Promise<ManualT
   if (forms) out.push(forms);
   const summary = await taxSummaryTask(db, today);
   if (summary) out.push(summary);
+  const history = await orderHistoryTask(db, today);
+  if (history) out.push(history);
   // Due first, longest overdue at the top; then by when each comes due.
   const when = (t: ManualTask) => (t.status === "due" ? t.due_since : t.next_due) ?? "9999";
   return out.sort((a, b) => (a.status === b.status ? when(a).localeCompare(when(b)) : a.status === "due" ? -1 : 1));
@@ -319,6 +321,45 @@ async function taxSummaryTask(db: SqlDriver, today: string): Promise<ManualTask 
     return { ...base, status: "due", due_since: sale.date, next_due: null, why: `${sale.n} sale${sale.n === 1 ? "" : "s"} in a taxable account since ${latest?.as_of ? `the summary of ${short(latest.as_of)}` : "January"}. The tax estimate counts gains from the summary.` };
   }
   return { ...base, status: "ok", due_since: null, next_due: null, why: latest?.as_of ? `Current as of ${short(latest.as_of)}; no taxable sales since.` : "No taxable sales this year." };
+}
+
+/** A store's order history is asked for at most this often: the store takes days to prepare it. */
+const ORDER_HISTORY_DAYS = 90;
+
+/**
+ * A fresh order export, once the last one is a quarter old and charges have
+ * arrived since that it can't explain. Only for a store already imported.
+ */
+async function orderHistoryTask(db: SqlDriver, today: string): Promise<ManualTask | null> {
+  const last = await first<{ issuer: string; imported_at: string; doc_date: string }>(
+    db,
+    "SELECT issuer, imported_at, doc_date FROM documents WHERE kind = 'order_history' AND status = 'parsed' ORDER BY doc_date DESC, imported_at DESC LIMIT 1",
+  );
+  if (!last) return null;
+  const lastDone = last.imported_at.slice(0, 10);
+  const due = addDays(lastDone, ORDER_HISTORY_DAYS);
+  const since = await first<{ n: number }>(
+    db,
+    `SELECT COUNT(*) AS n FROM transactions t JOIN accounts a ON a.id = t.account_id JOIN merchants m ON m.id = t.merchant_id
+     WHERE t.removed_at IS NULL AND t.parent_id IS NULL AND t.pending = 0 AND t.amount_cents < 0 AND t.posted_date > ?
+       AND t.id NOT IN (SELECT transaction_id FROM order_matches)
+       AND EXISTS (SELECT 1 FROM orders o WHERE o.store = ? AND o.card_mask = a.mask AND (m.normalized_key = o.merchant_key OR m.normalized_key LIKE o.merchant_key || ' %'))`,
+    [last.doc_date, last.issuer],
+  );
+  const waiting = since?.n ?? 0;
+  const isDue = today >= due && waiting > 0;
+  return {
+    id: "order_history",
+    title: `Request a new ${last.issuer} order history`,
+    how: `On ${last.issuer}, open Account, then Request Your Personal Information, and choose Your Orders. The email with the download can take a few days; save the zip to Downloads as it is and the hub reads it within the hour.`,
+    status: isDue ? "due" : "ok",
+    due_since: isDue ? due : null,
+    next_due: isDue || today >= due ? null : due,
+    last_done: lastDone,
+    cadence: "Each quarter, if there are new charges",
+    why: waiting ? `${waiting} ${last.issuer} charge${waiting === 1 ? "" : "s"} since the last order in it (${short(last.doc_date)}) ${waiting === 1 ? "doesn't" : "don't"} say what ${waiting === 1 ? "it was" : "they were"} for.` : `Covers orders to ${short(last.doc_date)}; every charge since is explained.`,
+    alert: false,
+  };
 }
 
 /** Alerts for due tasks that shouldn't wait for the quarterly update. A new due date raises a new alert. */

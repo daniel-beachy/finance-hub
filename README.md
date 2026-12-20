@@ -120,6 +120,16 @@ Drop files on the Accounts page, or put them in `inbox/` and run `npm run fh -- 
 
 The first time a file's account can't be matched by its last four digits, the Accounts page asks which account it is and remembers the answer. Importing the same file twice adds nothing, and a later download that overlaps an earlier one adds only the new rows. An account fed by Plaid takes file rows only from before Plaid's first date, so nothing is counted twice. A file nothing can read stays in the inbox with an alert.
 
+### Amazon orders
+
+Amazon's data export says what each charge bought. Ask for it at Amazon under Account › Request Your Personal Information › Your Orders, and save the zip to `~/Downloads` as it is (already unzipped works too); the hourly sync finds it. Each order is matched to the card charge it explains, and Transactions and Review then show the items. Searching Transactions finds charges by item name.
+
+- A match is exact when the items add up to the charge to the cent, on the card the order names, around the day it shipped.
+- "Probably" means a gift card paid part of the order, and the export doesn't say how much. It's shown only when one order fits.
+- A charge nothing fits stays unexplained, and so does a charge on a card that account never used.
+- Addresses, gift messages, serial numbers and tracking numbers are never put in the database. The original zip, which has them, is kept in the private documents folder.
+- The export is a snapshot. The Docs page asks for a new one each quarter when newer charges need it.
+
 ### Documents
 
 PDFs go to the documents store: drop them on the Accounts page, put them in the inbox, or run `npm run fh -- import <file or folder>`. Each hourly sync also looks through `~/Downloads` (two levels down, inside zips too) and keeps the financial documents it finds; other PDFs are left alone. Pay stubs are read line by line and fill the Plan's pay, withholding and savings; the Social Security Statement fills the earnings record behind the Social Security estimate. Tax returns, W-2s, 1099s and other forms are kept and searchable. An employer's stock award export (`.xlsx`) fills equity grants with each award, its schedule and every vest's price and taxes; Investments then follows each vest through the sell, reinvest and move routine. A workplace plan's statement (the year-to-date or quarterly statement PDF from the plan's site) sets the 401(k)'s Roth and pre-tax split by itself and splits the year's contributions into your own deferrals and everything else. Brokerage and plan tax forms (consolidated 1099s, 1099-R, 5498, 5498-SA, and the broker's tax summary CSV) are read box by box: last year's sales set the capital loss carried into this year, and this year's tax summary adds the gains realized so far to the tax estimate. The Docs page's **To fetch** card lists what only you can download (the stock export after award season, the next pay stub, a yearly Social Security Statement) and when each is due. The **Docs** page shows them all. The watched folders are the `document_sources` setting. For the scheduled scan to read Downloads, macOS may ask to allow `node` (or `/bin/bash`) access to the Downloads folder (System Settings › Privacy & Security › Files and Folders).

@@ -1,6 +1,6 @@
 import { type Ref, useEffect, useRef, useState } from "react";
 import type { CategoryView, TransactionView } from "../api.ts";
-import { money } from "../lib/format.ts";
+import { money, shortDate } from "../lib/format.ts";
 
 /** Money out reads plain; money in gets a plus and the accent. Never red. */
 export function Amount({ cents, className = "" }: { cents: number; className?: string }) {
@@ -118,6 +118,54 @@ export function markFieldKey() {
 /** True just after a field handled a key, so a page shortcut doesn't act on the same press twice. */
 export function fieldJustHandledKey() {
   return Date.now() - fieldKeyAt < 400;
+}
+
+type Order = NonNullable<TransactionView["order"]>;
+
+/** One line saying what was bought: "3 items: Desk lamp, Socks, Mug". The count comes first so a cut-off line still has it. */
+export function orderSummary(order: Order): string {
+  const names = order.items.map((i) => i.name);
+  if (!names.length) return order.kind === "refund" ? `Refund from the ${order.store} order` : `${order.store} order`;
+  const text = names.length > 1 ? `${names.length} items: ${names.map((n) => (n.length > 40 ? `${n.slice(0, 40).replace(/[\s,;:(|-]+\S*$/, "")}…` : n)).join(", ")}` : names[0];
+  return `${order.kind === "refund" ? "Refund: " : order.confidence === "likely" ? "Probably: " : ""}${text}`;
+}
+
+/** The summary under a charge's name in a list, at most two lines. */
+export function OrderLine({ order }: { order: Order }) {
+  const text = orderSummary(order);
+  return (
+    <span className="line-clamp-2 break-words text-xs text-muted" title={text}>
+      {text}
+    </span>
+  );
+}
+
+/** What a charge bought, from the store's order history. */
+export function OrderItems({ order, today, className = "" }: { order: Order; today: string | undefined; className?: string }) {
+  return (
+    <div className={`rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] ${className}`}>
+      <p className="text-xs text-muted">
+        {order.kind === "refund" ? "Refund from the" : order.confidence === "likely" ? "Probably the" : "The"} {order.store} order of {shortDate(order.ordered_on, today)}
+        {order.kind === "charge" && order.confidence === "likely" && order.gift_card && ", partly paid by gift card"}
+      </p>
+      {order.items.length > 0 ? (
+        <ul className="mt-1 text-ink">
+          {order.items.map((i, n) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: an order can hold the same item twice, and the list never reorders
+            <li key={n} className="flex items-baseline justify-between gap-3 py-0.5">
+              <span className="min-w-0 break-words">
+                {i.quantity > 1 && <span className="num text-muted">{i.quantity} × </span>}
+                {i.name}
+              </span>
+              <span className="num shrink-0 text-muted">{money(i.total_cents)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mt-1 text-ink">The order history doesn't say which item came back.</p>
+      )}
+    </div>
+  );
 }
 
 const REASONS: Record<string, string> = {

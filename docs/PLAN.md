@@ -915,6 +915,17 @@ Added after M8: Claude runs Review (Opus, 2026-12-11). Dan doesn't want to pick 
   - Benefits that renew on a card anniversary: migration 0015 adds `benefits.resets_on`, given as "MM-DD".
 - Tests: `test/reviewHandoff.test.ts`.
 
+Added during M10: store order history, Amazon first (Opus, 2026-12-19). "AMAZON MKTPL" says nothing about what was bought; Amazon's data export does. Built from Dan's real export, with the fixture in the same shape and every value made up.
+
+- **The export** (`orders/amazon.ts`): a zip of CSVs, four of them read. `Order History.csv` has one row per item. `Total Amount` is the item's share of the order with tax, shipping and discounts in it, so a shipment's rows add up to its charge; `Shipment Item Subtotal` repeats on every row and is no use. `Payment Method Type` names the card. Digital orders (Prime fees) have a price row and a tax row and name no card. `Refund Details.csv` has refunds by order, not by item. Times are UTC. The parser returns no addresses, gift messages, serial numbers or tracking numbers, and a test checks that.
+- **Tables.** Migration 0018 adds `orders`, `order_items`, `order_refunds` and `order_matches`. They aren't Amazon-only: `store` and `merchant_key` say whose they are. A newer export replaces the orders it covers and leaves the rest. `order_matches` is worked out again on every `settle`, so it isn't logged.
+- **Matching** (`orders/match.ts`, pure): a charge is tried against each order's shipments, then a day's shipments, then the whole order, then single items, closest date first; each item explains one charge. `exact` adds up to the cent on the order's own card. `likely` is a gift card that paid an unknown part (only when one order and one charge fit), a single item out of a bigger shipment, or two different orders that fit equally well. A charge on a card the store's orders never named belongs to someone else's account and is never matched.
+- **Where it shows:** `TransactionView.order`, so Transactions and Review list the items, and the search box finds item names. A charge with an exact match no longer gets the Review reason `asked`, because nothing needs asking.
+- **Claude's part:** `order_charges` lists charges with a known order that nobody has categorized, and unexplained ones with nearby orders as hints. `find_purchases` searches every item ever bought. The morning run's bookkeeping files what `order_charges` returns.
+- **Hands-off:** the Downloads scan recognizes the zip, or the folder if it was unzipped. The original goes to `documents/orders/`. The `order_history` task asks for a new export each quarter, only if charges since the last one need it.
+- **Left for M12:** matching emailed receipts can reuse `matchOrders` by saving them as `orders` with another `store`. A Venmo importer waits for a real file. Tests: `test/orders.test.ts` in core and server, on `fixtures/amazon-orders/`.
+- **On Dan's data:** most charges on the Amazon card are explained to the cent. Most of the rest are near orders partly paid by gift card.
+
 ## 13. The advisor (M10 to M15)
 
 Planned 2026-12-12 in a planning session with Dan. Where this section differs from anything above, this section wins.
@@ -1045,7 +1056,7 @@ Accepted when:
 Build:
 - **Money-mail queries in settings**, editable. Gmail categories (purchases, updates), the senders of Dan's own institutions and known merchants (derived from accounts and merchants), and subject words (receipt, order, invoice, statement, bill, renewal, price, 1099, W-2, EOB).
 - **`mail_items` and `calendar_items` writers**, with attachments saved through `import_documents`.
-- **Matching receipts to charges (code):** amount and date window, then merchant. An order paid in several charges matches on the sum of its shipments. Matches fill the charge's note, and an order's items let the bookkeeper propose splits by category.
+- **Matching receipts to charges (code):** built for Amazon's export on 2026-12-19 (section 12); reuse `orders/match.ts`. Amount and date window, then merchant. An order paid in several charges matches on the sum of its shipments. Matches fill the charge's note, and an order's items let the bookkeeper propose splits by category.
 - **Bills and renewals:** they become deadlines, and a price higher than last time becomes a finding.
 - **Calendar:** appointments that match a benefit record its use (undoable); trips tag their charges; the hub's deadlines go to the calendar with a marker so the hub can update or remove its own events and nobody else's.
 - **Drafts:** cancelling a subscription, disputing a charge, claiming a reimbursement (FSA or HSA, with the receipt attached).

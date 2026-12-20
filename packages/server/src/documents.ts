@@ -5,6 +5,9 @@ import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import {
+  AMAZON_FILES,
+  type AmazonFile,
+  baseName,
   type CoreDeps,
   type DocumentKind,
   type DocumentOutcome,
@@ -12,6 +15,8 @@ import {
   getSetting,
   type ImportDocumentOptions,
   importDocument,
+  importOrderExport,
+  isAmazonExport,
   isPdf,
   isTaxSummaryCsv,
   isXlsx,
@@ -143,7 +148,7 @@ async function walk(root: string, depth: number, out: Candidate[]): Promise<void
     const path = join(root, e.name);
     if (e.isDirectory()) {
       if (depth > 0 && !SKIP_DIRS.has(e.name) && !e.name.endsWith(".app")) await walk(path, depth - 1, out);
-    } else if (e.isFile() && (/\.(pdf|zip|xlsx)$/i.test(e.name) || isTaxSummaryCsv(e.name))) {
+    } else if (e.isFile() && (/\.(pdf|zip|xlsx)$/i.test(e.name) || isTaxSummaryCsv(e.name) || e.name === "Order History.csv")) {
       const s = await stat(path).catch(() => null);
       if (s) out.push({ path, size: s.size, mtimeMs: s.mtimeMs });
     }
@@ -203,7 +208,10 @@ export async function importDocumentPaths(deps: CoreDeps, paths: string[], optio
         result.outcomes.push(...(await importZip(deps, c.path, { ...o, onlyFinancial: options.keep === "financial" || (options.keep === "named" && !o.kind) })));
       } else {
         const bytes = new Uint8Array(await readFile(c.path));
-        result.outcomes.push(await importDocument(deps, { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) }, docOptions(c)));
+        if (basename(c.path) === "Order History.csv") {
+          const file = { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) };
+          result.outcomes.push(await importOrderExport(deps, file, await unzippedOrderFiles(c.path), { dryRun: options.dryRun }));
+        } else result.outcomes.push(await importDocument(deps, { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) }, docOptions(c)));
       }
       if (!options.dryRun) seen[c.path] = stamp;
     } catch (err) {
@@ -214,9 +222,36 @@ export async function importDocumentPaths(deps: CoreDeps, paths: string[], optio
   return result;
 }
 
+/** An order export someone (or Safari) already unzipped: the other files sit in the same folder or the one beside it. */
+async function unzippedOrderFiles(history: string): Promise<Partial<Record<AmazonFile, string>>> {
+  const files: Partial<Record<AmazonFile, string>> = {};
+  const here = dirname(history);
+  for (const want of AMAZON_FILES) {
+    for (const dir of [here, join(here, "..", "Your Returns & Refunds")]) {
+      const text = await readFile(join(dir, want), "utf8").catch(() => null);
+      if (text !== null) {
+        files[want] = text;
+        break;
+      }
+    }
+  }
+  return files;
+}
+
 /** A zip's PDFs, extracted to a private temporary folder that is removed afterward. */
 async function importZip(deps: CoreDeps, zip: string, options: ImportDocumentOptions): Promise<DocumentOutcome[]> {
   const { stdout } = await run("/usr/bin/unzip", ["-Z1", zip], { maxBuffer: 16 * 1024 * 1024 });
+  const names = stdout.split("\n").filter((n) => n && !n.startsWith("__MACOSX/"));
+  if (isAmazonExport(names)) {
+    const files: Partial<Record<AmazonFile, string>> = {};
+    for (const want of AMAZON_FILES) {
+      const path = names.find((n) => baseName(n) === want);
+      // unzip reads [ ] * ? in a name as a pattern; these exports have none, and a name that did is skipped.
+      if (!path || /[[\]*?\\]/.test(path)) continue;
+      files[want] = (await run("/usr/bin/unzip", ["-p", zip, path], { maxBuffer: 256 * 1024 * 1024, encoding: "utf8" })).stdout;
+    }
+    return [await importOrderExport(deps, { name: basename(zip), bytes: new Uint8Array(await readFile(zip)), source: dirname(zip) }, files, { dryRun: options.dryRun })];
+  }
   const pdfs = stdout.split("\n").filter((n) => /\.pdf$/i.test(n) && !n.startsWith("__MACOSX/"));
   if (pdfs.length === 0) return [];
   const tmp = await mkdtemp(join(tmpdir(), "fh-zip-"));
@@ -257,7 +292,7 @@ export async function scanDocumentSources(deps: CoreDeps, seenFile: string): Pro
 export function describeDocumentOutcome(o: DocumentOutcome): string | null {
   switch (o.status) {
     case "imported":
-      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""}${o.stock_awards ? ` (${o.stock_awards.awards_added} new awards, ${o.stock_awards.vests_added} new vests)` : ""} → documents/${o.stored_path}${o.similar_to ? `  (looks like another copy of "${o.similar_to.title}")` : ""}`;
+      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""}${o.stock_awards ? ` (${o.stock_awards.awards_added} new awards, ${o.stock_awards.vests_added} new vests)` : ""}${o.orders ? ` (${o.orders.orders_added} new orders, ${o.orders.charges_matched} charges explained)` : ""} → documents/${o.stored_path}${o.similar_to ? `  (looks like another copy of "${o.similar_to.title}")` : ""}`;
     case "would_import":
       return `${o.file}: would keep as ${o.kind}, "${o.title}"${o.recognized ? "" : " (not recognized; kept only because it was named)"}${o.similar_to ? `, looks like another copy of "${o.similar_to.title}"` : ""}`;
     case "duplicate":

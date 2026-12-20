@@ -240,8 +240,11 @@ export function Home() {
             <li key={t.id}>
               <Link to={txLink({ q: t.label })} className="flex items-center gap-3 px-4 py-1.5 hover:bg-raised">
                 <span className="num w-12 shrink-0 text-xs text-faint">{shortDate(t.posted_date, today)}</span>
-                <span className="min-w-0 flex-1 truncate">
-                  {t.label} <Marks tx={t} />
+                <span className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate">{t.label}</span>
+                  <span className="shrink-0">
+                    <Marks tx={t} />
+                  </span>
                 </span>
                 <span className="hidden w-40 truncate text-[13px] text-muted sm:block">{t.category_name ?? "Uncategorized"}</span>
                 <Amount cents={t.amount_cents} className="w-24 text-right" />

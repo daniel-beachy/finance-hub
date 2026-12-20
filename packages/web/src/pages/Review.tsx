@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { api, type ReviewCounts, type ReviewItem } from "../api.ts";
 import { CheckIcon, FlagIcon } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField, OrderItems, OrderLine } from "../components/tx.tsx";
 import { money, shortDate, txLink } from "../lib/format.ts";
 import { type TransactionPatch, useCategories, useGet, useStatus, useUpdateTransaction } from "../lib/hooks.ts";
 
@@ -35,6 +35,7 @@ const KEYS: Record<Tab, [string, string][]> = {
   flagged: [
     ["j k", "move"],
     ["n", "note"],
+    ["c", "pick a category"],
     ["r", "resolved"],
     ["d", "disputed"],
   ],
@@ -78,6 +79,7 @@ export function Review() {
   const [index, setIndex] = useState(0);
   const [picking, setPicking] = useState(false);
   const categoryRef = useRef<HTMLSelectElement>(null);
+  const pickRef = useRef<HTMLButtonElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
   const currentRef = useRef<HTMLLIElement>(null);
 
@@ -222,6 +224,7 @@ export function Review() {
                     <span className="num w-12 shrink-0 text-xs text-faint">{shortDate(t.posted_date, today)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2 block break-words font-medium sm:truncate" title={t.label}>{t.label}</span>
+                      {!active && t.order && <OrderLine order={t.order} />}
                       {t.note && <span className="block text-xs text-muted">{t.note}</span>}
                       {!active && t.claude_note && !done && <span className="block truncate text-xs text-accent">Claude: {t.claude_note}</span>}
                       <span className="mt-0.5 flex flex-wrap gap-1">
@@ -244,6 +247,7 @@ export function Review() {
                         <p>
                           {accountLabel(t)} · {t.description_raw}
                         </p>
+                        {t.order && <OrderItems order={t.order} today={today} className="mt-2" />}
                         <p className="mt-1.5 text-ink">
                           {history.count === 0 ? (
                             "First charge from this merchant."
@@ -322,16 +326,19 @@ export function Review() {
                             </label>
                           )}
                           {!picking && (
-                            <button type="button" className="min-h-8 py-1 underline decoration-line underline-offset-2 hover:text-ink" onClick={actions.pick}>
+                            <button ref={pickRef} type="button" className="min-h-8 py-1 underline decoration-line underline-offset-2 hover:text-ink" onClick={actions.pick}>
                               {t.category_name ? `${t.category_name} · change` : "Pick a category myself"}
                             </button>
                           )}
                         </div>
                         {picking && (
-                          <div
-                            role="group"
+                          <fieldset
+                            className="min-w-0"
                             onKeyDown={(e) => {
-                              if (e.key === "Escape") setPicking(false);
+                              if (e.key !== "Escape") return;
+                              setPicking(false);
+                              // Back to the button that opened it, so a keyboard user keeps their place.
+                              requestAnimationFrame(() => pickRef.current?.focus());
                             }}
                           >
                             <CategorySelect
@@ -341,7 +348,7 @@ export function Review() {
                               className="!py-[5px] !text-ink"
                               onChange={(id) => patch({ category_id: id })}
                             />
-                          </div>
+                          </fieldset>
                         )}
                         {handedOver && <p className="text-xs text-muted">Claude files these on its next run and tidies the note.</p>}
                         {isFlagged && <p className="text-xs text-muted">Flagged charges stay here until you mark them resolved.</p>}
