@@ -923,6 +923,7 @@ Added during M10: store order history, Amazon first (Opus, 2026-12-19). "AMAZON 
 - **Where it shows:** `TransactionView.order`, so Transactions and Review list the items, and the search box finds item names. A charge with an exact match no longer gets the Review reason `asked`, because nothing needs asking.
 - **Claude's part:** `order_charges` lists charges with a known order that nobody has categorized, and unexplained ones with nearby orders as hints. `find_purchases` searches every item ever bought. The morning run's bookkeeping files what `order_charges` returns.
 - **Hands-off:** the Downloads scan recognizes the zip, or the folder if it was unzipped. The original goes to `documents/orders/`. The `order_history` task asks for a new export each quarter, only if charges since the last one need it.
+- **Adding an importer later:** the hourly scan remembers every file it has looked at, recognized or not. A file that reached Downloads before its importer existed has to be imported by name once (`fh import <file>`).
 - **Left for M12:** matching emailed receipts can reuse `matchOrders` by saving them as `orders` with another `store`. A Venmo importer waits for a real file. Tests: `test/orders.test.ts` in core and server, on `fixtures/amazon-orders/`.
 - **On Dan's data:** most charges on the Amazon card are explained to the cent. Most of the rest are near orders partly paid by gift card.
 
