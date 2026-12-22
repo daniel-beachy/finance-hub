@@ -176,6 +176,19 @@ function compact(rows: Awaited<ReturnType<typeof listTransactions>>["rows"]) {
     ...(t.order
       ? { order: { store: t.order.store, ordered_on: t.order.ordered_on, kind: t.order.kind, confidence: t.order.confidence, items: t.order.items.slice(0, 10).map((i) => ({ name: i.name, total_cents: i.total_cents })), ...(t.order.items.length > 10 ? { more_items: t.order.items.length - 10 } : {}) } }
       : {}),
+    ...(t.app_payment
+      ? {
+          app_payment: {
+            app: t.app_payment.app,
+            type: t.app_payment.type,
+            date: t.app_payment.posted_on,
+            with: t.app_payment.counterparty,
+            memo: t.app_payment.note,
+            confidence: t.app_payment.confidence,
+            ...(t.app_payment.parts.length ? { carried: t.app_payment.parts.slice(0, 10).map((p) => ({ date: p.posted_on, with: p.counterparty, memo: p.note, amount_cents: p.amount_cents })) } : {}),
+          },
+        }
+      : {}),
     ...(t.tags.length ? { tags: t.tags } : {}),
     ...(t.flag ? { flag: t.flag } : {}),
     ...(t.review_reasons.length && !t.reviewed_at ? { review_reasons: t.review_reasons } : {}),
@@ -231,7 +244,7 @@ const READ: ToolDef[] = [
   {
     name: "query_transactions",
     description:
-      "Find transactions. A row whose store order is known carries order, with the items bought. All filters are optional and combine. Returns up to `limit` rows (default 50, at most 200), newest first, plus the total count and net sum of everything that matched. Amounts are cents; negative is money out. Split originals are hidden; their parts are shown.",
+      "Find transactions. A row whose store order is known carries order, with the items bought; a Venmo row carries app_payment, with the memo and who it was with (for a cash-out, the payments it carried). All filters are optional and combine. Returns up to `limit` rows (default 50, at most 200), newest first, plus the total count and net sum of everything that matched. Amounts are cents; negative is money out. Split originals are hidden; their parts are shown.",
     inputSchema: object({
       from: S.date("First date, inclusive"),
       to: S.date("Last date, inclusive"),

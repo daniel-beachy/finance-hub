@@ -4,6 +4,8 @@ import { settle } from "../categorize/settle.ts";
 import type { SqlDriver } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, setSetting } from "../db/seed.ts";
 import { saveOrders } from "../orders/store.ts";
+import { saveAppPayments } from "../p2p/store.ts";
+import type { ParsedAppPayment } from "../p2p/venmo.ts";
 import type { ParsedOrder } from "../orders/amazon.ts";
 import { DEFAULT_PLAN_PROFILE, PLAN_PROFILE_SETTING, type PlanProfile } from "../plan.ts";
 import { addMonths } from "../recurring.ts";
@@ -309,6 +311,7 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   // Size and familiarity are judged over the last 45 days of the data.
   await setSetting(db, "review_since", addDays(asOf, -45));
   await buildOrders(db, seed, stamp);
+  await buildVenmo(db, seed, stamp, asOf);
   await settle({ db, now: () => new Date(stamp), newId });
   await buildAdvisor(db, asOf, newId);
 
@@ -609,6 +612,64 @@ const ORDER_GOODS: [string, string][] = [
   ["Resistance bands, set of 5", "Sports"],
   ["Cotton bath towels, pair", "Home"],
 ];
+
+/**
+ * A few Venmo payments from checking, each with its memo, plus cash-outs of
+ * money people sent. One payment has no statement line yet, as when the
+ * last statement is a few weeks old.
+ */
+async function buildVenmo(db: SqlDriver, seed: number, stamp: string, asOf: string): Promise<void> {
+  const rng = createRng(seed + 19);
+  const newId = createIdFactory(() => Date.parse(stamp), rng.next);
+  const checking = await db.all<{ id: string; mask: string }>("SELECT id, mask FROM accounts WHERE name = 'Everyday Checking'");
+  const account = checking[0];
+  if (!account) return;
+  // [days before asOf, who, memo, cents from the owner's side, how]
+  const lines: [number, string, string, number, "bank" | "in" | "balance" | "cashout"][] = [
+    [96, "Maya Ortiz", "Cabin weekend, our share", -18_500, "bank"],
+    [81, "Leo Hart", "Fantasy league buy-in", -2_500, "bank"],
+    [74, "Priya Shah", "Sold the old desk", 12_000, "in"],
+    [73, "", "", -12_000, "cashout"],
+    [52, "Sam Okafor", "Concert tickets 🎶", -6_400, "bank"],
+    [37, "Nina Brooks", "Dinner 🍜", -3_150, "bank"],
+    [29, "Theo Lane", "Thanks for the ride to the airport", 2_000, "in"],
+    [28, "Theo Lane", "Coffee", -650, "balance"],
+    [27, "", "", -1_350, "cashout"],
+    [16, "Maya Ortiz", "Utilities, November", -4_820, "bank"],
+  ];
+  const payments: ParsedAppPayment[] = [];
+  let n = 0;
+  await db.transaction(async () => {
+    for (const [days, who, memo, cents, how] of lines) {
+      const on = addDays(asOf, -days);
+      payments.push({
+        ref: String(4_000_000_000_000_000_000n + BigInt(++n)),
+        happened_at: `${on}T18:00:00`,
+        posted_on: on,
+        type: how === "cashout" ? "Standard Transfer" : "Payment",
+        status: how === "cashout" ? "Issued" : "Complete",
+        note: memo || null,
+        counterparty: who || null,
+        amount_cents: cents,
+        funding_mask: how === "bank" ? account.mask : null,
+        destination_mask: how === "cashout" ? account.mask : null,
+      });
+      if (how !== "bank" && how !== "cashout") continue;
+      await db.run(
+        `INSERT INTO transactions (id, account_id, source, external_id, pending, posted_date, amount_cents, description_raw, merchant_raw, created_at, updated_at)
+         VALUES (?, ?, 'file', ?, 0, ?, ?, 'VENMO', 'Venmo', ?, ?)`,
+        [newId(), account.id, `demo-venmo-${n}`, addDays(on, 1), how === "cashout" ? -cents : cents, stamp, stamp],
+      );
+    }
+    // Paid after the last statement: the bank has it, the statement doesn't yet.
+    await db.run(
+      `INSERT INTO transactions (id, account_id, source, external_id, pending, posted_date, amount_cents, description_raw, merchant_raw, created_at, updated_at)
+       VALUES (?, ?, 'file', 'demo-venmo-late', 0, ?, -1800, 'VENMO', 'Venmo', ?, ?)`,
+      [newId(), account.id, addDays(asOf, -4), stamp, stamp],
+    );
+  });
+  await saveAppPayments({ db, newId, now: () => new Date(stamp) }, { app: "Venmo", merchant_key: "VENMO", payments }, null);
+}
 
 /** Rivermart's order history: what most of its charges bought. A few stay unexplained, as in real life. */
 async function buildOrders(db: SqlDriver, seed: number, stamp: string): Promise<void> {

@@ -4,6 +4,7 @@ import { closeQuarter, refreshSecurityClasses } from "../wealth.ts";
 import { refreshAlerts } from "../alerts.ts";
 import { refreshRecurring } from "../recurring.ts";
 import { refreshOrderMatches } from "../orders/store.ts";
+import { refreshAppPaymentMatches } from "../p2p/store.ts";
 import { refreshReviewQueue } from "../review.ts";
 import { UNCATEGORIZED } from "../seed/categories.ts";
 import { normalizeMerchant } from "./normalize.ts";
@@ -271,6 +272,7 @@ export interface SettleResult {
   changed: number;
   /** Charges and refunds whose store order is known. */
   orders_matched: number;
+  app_payments_matched: number;
   /** Transactions now waiting in Review. */
   queued: number;
   /** Recurring series stored. */
@@ -319,6 +321,7 @@ export async function settle(deps: Pick<CoreDeps, "db" | "now" | "newId">): Prom
     );
     // Which order explains which charge; Review leaves explained charges to Claude.
     const orders_matched = await refreshOrderMatches(db);
+    const app_payments_matched = await refreshAppPaymentMatches(db);
     const queued = await refreshReviewQueue(db);
     // Recurring series depend on categories (transfers are left out), and alerts on both.
     const recurring = await refreshRecurring(deps);
@@ -326,7 +329,7 @@ export async function settle(deps: Pick<CoreDeps, "db" | "now" | "newId">): Prom
     // Investments: classify new securities, and keep a net worth snapshot per quarter end.
     const classified = await refreshSecurityClasses(db);
     const quarter_closed = await closeQuarter(deps, localDate(deps.now()));
-    return { merchants_created, pairs_made: pairs.length, pairs_dissolved, changed, orders_matched, queued, recurring, alerts, classified, quarter_closed };
+    return { merchants_created, pairs_made: pairs.length, pairs_dissolved, changed, orders_matched, app_payments_matched, queued, recurring, alerts, classified, quarter_closed };
   });
 }
 

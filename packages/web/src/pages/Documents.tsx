@@ -114,6 +114,7 @@ const KINDS: Record<string, string> = {
   "3922": "ESPP (3922)",
   stock_awards: "Stock awards",
   order_history: "Order history",
+  payment_history: "Venmo statements",
   tax_form: "Other tax forms",
   tax_return: "Tax returns",
   brokerage_statement: "Investment statements",

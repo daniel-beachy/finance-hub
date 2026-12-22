@@ -927,6 +927,16 @@ Added during M10: store order history, Amazon first (Opus, 2026-12-19). "AMAZON 
 - **Left for M12:** matching emailed receipts can reuse `matchOrders` by saving them as `orders` with another `store`. A Venmo importer waits for a real file. Tests: `test/orders.test.ts` in core and server, on `fixtures/amazon-orders/`.
 - **On Dan's data:** most charges on the Amazon card are explained to the cent. Most of the rest are near orders partly paid by gift card.
 
+Added during M10: Venmo statements (Opus, 2026-12-22). Built from Dan's real statement (Jan 2023 to Dec 2026, 397 lines); the fixture copies its layout with made-up rows.
+
+- **The statement** (`p2p/venmo.ts`): a title line, "Account Activity", a header that starts with an empty column, a balance row, the activity, then summary lines. Lines without an ID are skipped; most IDs are digits, a few are letters and digits. `Amount (total)` is from the owner's side ("- $1,600.00"); a Charge is someone requesting money, so the owner sits in To and still pays. `Funding Source` and `Destination` name a bank or card by its last four digits, or "Venmo balance". `Datetime` has no zone and is UTC. The owner is the one name in From or To of every payment; it isn't stored, nor is the handle.
+- **Tables.** Migration 0019 adds `app_payments` (one row per line, updated when a later statement repeats it) and `app_payment_matches`, worked out again on every settle. They have an `app` column so PayPal or Cash App could use them. They aren't the order tables: a cash-out is a deposit made of several payments, which orders can't express.
+- **Matching** (`p2p/store.ts`): a line paid from a bank or card explains a bank row on the account with those last four digits, the same amount, posted from a day before to five days after. Closest first; equally close pairs that share a line or a row are `likely`. A transfer to the bank carries every balance line since the one before (`cashout_id`).
+- **Where it shows:** `TransactionView.app_payment`; Transactions and Review show the memo, a cash-out lists what it carried, and search finds memos and names. Claude sees it in `query_transactions`, and the morning bookkeeping step d files Venmo rows by memo.
+- **Hands-off:** Downloads files named like `VenmoStatement*.csv` are read when their first lines are a Venmo statement; the inbox takes them too. The original goes to `documents/payments/`. The `payment_history` task asks for a new statement monthly, only when Venmo rows since need one.
+- **On Dan's data:** 10 of the 15 Venmo rows since the savings account was linked match to the cent. Three aren't in his statement (probably another household member's Venmo, paid from savings) and one is newer than the statement. Venmo payments from the balance or the old Mastercard predate the linked accounts.
+- Tests: `test/venmo.test.ts` in core, and the Downloads scan in `server/test/orders.test.ts`. The demo has a few Venmo rows (`buildVenmo`).
+
 ## 13. The advisor (M10 to M15)
 
 Planned 2026-12-12 in a planning session with Dan. Where this section differs from anything above, this section wins.

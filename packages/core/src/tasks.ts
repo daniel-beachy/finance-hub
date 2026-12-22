@@ -14,7 +14,7 @@ import { MANUAL_STALE_DAYS, parseGrantDetails, parseTaxSplit } from "./wealth.ts
  * hourly scan, so "done" is just the download.
  */
 
-export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances" | "tax_forms" | "tax_summary" | "order_history";
+export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances" | "tax_forms" | "tax_summary" | "order_history" | "payment_history";
 
 export interface ManualTask {
   id: TaskId;
@@ -55,6 +55,8 @@ export async function manualTasks(db: SqlDriver, today: string): Promise<ManualT
   if (summary) out.push(summary);
   const history = await orderHistoryTask(db, today);
   if (history) out.push(history);
+  const payments = await paymentHistoryTask(db, today);
+  if (payments) out.push(payments);
   // Due first, longest overdue at the top; then by when each comes due.
   const when = (t: ManualTask) => (t.status === "due" ? t.due_since : t.next_due) ?? "9999";
   return out.sort((a, b) => (a.status === b.status ? when(a).localeCompare(when(b)) : a.status === "due" ? -1 : 1));
@@ -358,6 +360,45 @@ async function orderHistoryTask(db: SqlDriver, today: string): Promise<ManualTas
     last_done: lastDone,
     cadence: "Each quarter, if there are new charges",
     why: waiting ? `${waiting} ${last.issuer} charge${waiting === 1 ? "" : "s"} since the last order in it (${short(last.doc_date)}) ${waiting === 1 ? "doesn't" : "don't"} say what ${waiting === 1 ? "it was" : "they were"} for.` : `Covers orders to ${short(last.doc_date)}; every charge since is explained.`,
+    alert: false,
+  };
+}
+
+/** Venmo statements are asked for at most monthly (Dan, 2026-12-17). */
+const PAYMENT_HISTORY_DAYS = 30;
+
+/**
+ * A fresh Venmo statement, once the last one is a month old and bank rows
+ * have arrived since that it can't explain. Only once one has been imported.
+ */
+async function paymentHistoryTask(db: SqlDriver, today: string): Promise<ManualTask | null> {
+  const last = await first<{ issuer: string; imported_at: string; doc_date: string }>(
+    db,
+    "SELECT issuer, imported_at, doc_date FROM documents WHERE kind = 'payment_history' AND status = 'parsed' ORDER BY doc_date DESC, imported_at DESC LIMIT 1",
+  );
+  if (!last) return null;
+  const lastDone = last.imported_at.slice(0, 10);
+  const due = addDays(lastDone, PAYMENT_HISTORY_DAYS);
+  const since = await first<{ n: number }>(
+    db,
+    `SELECT COUNT(*) AS n FROM transactions t LEFT JOIN merchants m ON m.id = t.merchant_id
+     WHERE t.removed_at IS NULL AND t.parent_id IS NULL AND t.pending = 0 AND t.posted_date > ?
+       AND (m.normalized_key = 'VENMO' OR m.normalized_key LIKE 'VENMO %' OR UPPER(t.description_raw) LIKE '%VENMO%')
+       AND t.id NOT IN (SELECT transaction_id FROM app_payment_matches)`,
+    [last.doc_date],
+  );
+  const waiting = since?.n ?? 0;
+  const isDue = today >= due && waiting > 0;
+  return {
+    id: "payment_history",
+    title: `Download a new ${last.issuer} statement`,
+    how: `On venmo.com, open Statements, pick the months since ${short(last.doc_date)} (or a longer range; overlap is fine) and choose Download CSV. Save it to Downloads and the hub reads it within the hour.`,
+    status: isDue ? "due" : "ok",
+    due_since: isDue ? due : null,
+    next_due: isDue || today >= due ? null : due,
+    last_done: lastDone,
+    cadence: "Each month, if there are new Venmo payments",
+    why: waiting ? `${waiting} Venmo payment${waiting === 1 ? "" : "s"} since ${short(last.doc_date)} ${waiting === 1 ? "has" : "have"} no memo yet.` : `Covers payments to ${short(last.doc_date)}; every Venmo payment since has its memo.`,
     alert: false,
   };
 }

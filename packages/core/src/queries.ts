@@ -1,4 +1,5 @@
 import { ordersFor, type TransactionOrder } from "./orders/store.ts";
+import { appPaymentsFor, type TransactionAppPayment } from "./p2p/store.ts";
 import type { SqlDriver } from "./db/driver.ts";
 import { localDate } from "./deps.ts";
 import { addDays } from "./util/money.ts";
@@ -102,6 +103,8 @@ export interface TransactionView {
   tags: string[];
   /** What was bought, when a store's order history explains it. */
   order: TransactionOrder | null;
+  /** What a payment app (Venmo) says it was: the memo and who it was with, or what a transfer to the bank carried. */
+  app_payment: TransactionAppPayment | null;
 }
 
 export type ReviewTab = "all" | "large" | "unfamiliar" | "uncategorized" | "flagged" | "claude" | "recent";
@@ -187,16 +190,16 @@ const TRANSACTION_SELECT = `SELECT t.id, t.account_id, a.name AS account_name, a
      LEFT JOIN transactions p ON p.transfer_group_id = t.transfer_group_id AND p.id != t.id
      LEFT JOIN accounts pa ON pa.id = p.account_id`;
 
-type TransactionRow = Omit<TransactionView, "review_reasons" | "tags" | "order"> & { review_reasons: string | null; tags: string | null };
+type TransactionRow = Omit<TransactionView, "review_reasons" | "tags" | "order" | "app_payment"> & { review_reasons: string | null; tags: string | null };
 
-function toView(row: TransactionRow, orders: Map<string, TransactionOrder>): TransactionView {
+function toView(row: TransactionRow, orders: Map<string, TransactionOrder>, apps: Map<string, TransactionAppPayment>): TransactionView {
   const tags = row.tags ? (JSON.parse(row.tags) as (string | null)[]).filter((x): x is string => x !== null).sort() : [];
-  return { ...row, review_reasons: row.review_reasons ? (JSON.parse(row.review_reasons) as string[]) : [], tags, order: orders.get(row.id) ?? null };
+  return { ...row, review_reasons: row.review_reasons ? (JSON.parse(row.review_reasons) as string[]) : [], tags, order: orders.get(row.id) ?? null, app_payment: apps.get(row.id) ?? null };
 }
 
 export async function getTransaction(db: SqlDriver, id: string): Promise<TransactionView | undefined> {
   const rows = await db.all<TransactionRow>(`${TRANSACTION_SELECT} WHERE t.id = ?`, [id]);
-  return rows[0] ? toView(rows[0], await ordersFor(db, [id])) : undefined;
+  return rows[0] ? toView(rows[0], await ordersFor(db, [id]), await appPaymentsFor(db, [id])) : undefined;
 }
 
 export async function listTransactions(
@@ -237,7 +240,14 @@ export async function listTransactions(
     const like = `%${q.replace(/[\\%_]/g, "\\$&")}%`;
     add(
       `(t.description_raw LIKE ? ESCAPE '\\' OR t.merchant_raw LIKE ? ESCAPE '\\' OR t.note LIKE ? ESCAPE '\\' OR c.name LIKE ? ESCAPE '\\'
-        OR COALESCE(t.parent_id, t.id) IN (SELECT om.transaction_id FROM order_matches om JOIN json_each(om.item_ids) j JOIN order_items i ON i.id = j.value WHERE i.name LIKE ? ESCAPE '\\'))`,
+        OR COALESCE(t.parent_id, t.id) IN (SELECT om.transaction_id FROM order_matches om JOIN json_each(om.item_ids) j JOIN order_items i ON i.id = j.value WHERE i.name LIKE ? ESCAPE '\\')
+        OR COALESCE(t.parent_id, t.id) IN (SELECT pm.transaction_id FROM app_payment_matches pm JOIN app_payments p ON p.id = pm.payment_id
+          WHERE p.note LIKE ? ESCAPE '\\' OR p.counterparty LIKE ? ESCAPE '\\'
+            OR p.id IN (SELECT cashout_id FROM app_payments WHERE note LIKE ? ESCAPE '\\' OR counterparty LIKE ? ESCAPE '\\')))`,
+      like,
+      like,
+      like,
+      like,
       like,
       like,
       like,
@@ -255,8 +265,9 @@ export async function listTransactions(
     `${TRANSACTION_SELECT} WHERE ${clause} ORDER BY ${SORT_SQL[opts.sort ?? "date"] ?? SORT_SQL.date} LIMIT ? OFFSET ?`,
     [...params, limit, opts.offset ?? 0],
   );
-  const orders = await ordersFor(db, rows.map((r) => r.id));
-  return { total: totals[0]?.n ?? 0, sum_cents: totals[0]?.sum_cents ?? 0, rows: rows.map((r) => toView(r, orders)) };
+  const ids = rows.map((r) => r.id);
+  const [orders, apps] = [await ordersFor(db, ids), await appPaymentsFor(db, ids)];
+  return { total: totals[0]?.n ?? 0, sum_cents: totals[0]?.sum_cents ?? 0, rows: rows.map((r) => toView(r, orders, apps)) };
 }
 
 export interface SyncRunView {

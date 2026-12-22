@@ -118,11 +118,12 @@ export type DocumentKind =
   | "receipt"
   | "stock_awards"
   | "order_history"
+  | "payment_history"
   | "other";
 
 export const DOCUMENT_KINDS: DocumentKind[] = [
   "paystub", "pay_summary", "ss_statement", "w2", "1099", "1098", "5498", "1095", "3922", "tax_form", "tax_return",
-  "brokerage_statement", "bank_statement", "benefits", "employment", "housing", "insurance", "loan", "receipt", "stock_awards", "order_history", "other",
+  "brokerage_statement", "bank_statement", "benefits", "employment", "housing", "insurance", "loan", "receipt", "stock_awards", "order_history", "payment_history", "other",
 ];
 
 export interface DocumentParser {

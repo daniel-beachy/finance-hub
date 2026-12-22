@@ -16,8 +16,11 @@ import {
   type ImportDocumentOptions,
   importDocument,
   importOrderExport,
+  importVenmoStatement,
   isAmazonExport,
   isPdf,
+  isVenmoStatement,
+  looksLikeVenmoStatementName,
   isTaxSummaryCsv,
   isXlsx,
   readXlsx,
@@ -148,7 +151,7 @@ async function walk(root: string, depth: number, out: Candidate[]): Promise<void
     const path = join(root, e.name);
     if (e.isDirectory()) {
       if (depth > 0 && !SKIP_DIRS.has(e.name) && !e.name.endsWith(".app")) await walk(path, depth - 1, out);
-    } else if (e.isFile() && (/\.(pdf|zip|xlsx)$/i.test(e.name) || isTaxSummaryCsv(e.name) || e.name === "Order History.csv")) {
+    } else if (e.isFile() && (/\.(pdf|zip|xlsx)$/i.test(e.name) || isTaxSummaryCsv(e.name) || e.name === "Order History.csv" || looksLikeVenmoStatementName(e.name))) {
       const s = await stat(path).catch(() => null);
       if (s) out.push({ path, size: s.size, mtimeMs: s.mtimeMs });
     }
@@ -208,7 +211,9 @@ export async function importDocumentPaths(deps: CoreDeps, paths: string[], optio
         result.outcomes.push(...(await importZip(deps, c.path, { ...o, onlyFinancial: options.keep === "financial" || (options.keep === "named" && !o.kind) })));
       } else {
         const bytes = new Uint8Array(await readFile(c.path));
-        if (basename(c.path) === "Order History.csv") {
+        if (/\.csv$/i.test(c.path) && isVenmoStatement(new TextDecoder().decode(bytes.subarray(0, 4000)))) {
+          result.outcomes.push(await importVenmoStatement(deps, { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) }, { dryRun: options.dryRun }));
+        } else if (basename(c.path) === "Order History.csv") {
           const file = { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) };
           result.outcomes.push(await importOrderExport(deps, file, await unzippedOrderFiles(c.path), { dryRun: options.dryRun }));
         } else result.outcomes.push(await importDocument(deps, { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) }, docOptions(c)));
@@ -292,7 +297,7 @@ export async function scanDocumentSources(deps: CoreDeps, seenFile: string): Pro
 export function describeDocumentOutcome(o: DocumentOutcome): string | null {
   switch (o.status) {
     case "imported":
-      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""}${o.stock_awards ? ` (${o.stock_awards.awards_added} new awards, ${o.stock_awards.vests_added} new vests)` : ""}${o.orders ? ` (${o.orders.orders_added} new orders, ${o.orders.charges_matched} charges explained)` : ""} → documents/${o.stored_path}${o.similar_to ? `  (looks like another copy of "${o.similar_to.title}")` : ""}`;
+      return `${o.file}: ${o.title}${o.paychecks_in_file ? ` (${o.paychecks_added} new of ${o.paychecks_in_file} pay stubs)` : ""}${o.stock_awards ? ` (${o.stock_awards.awards_added} new awards, ${o.stock_awards.vests_added} new vests)` : ""}${o.orders ? ` (${o.orders.orders_added} new orders, ${o.orders.charges_matched} charges explained)` : ""}${o.payments ? ` (${o.payments.payments_added} new payments, ${o.payments.bank_rows_matched} bank rows explained)` : ""} → documents/${o.stored_path}${o.similar_to ? `  (looks like another copy of "${o.similar_to.title}")` : ""}`;
     case "would_import":
       return `${o.file}: would keep as ${o.kind}, "${o.title}"${o.recognized ? "" : " (not recognized; kept only because it was named)"}${o.similar_to ? `, looks like another copy of "${o.similar_to.title}"` : ""}`;
     case "duplicate":

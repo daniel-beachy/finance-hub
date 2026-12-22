@@ -38,3 +38,17 @@ describe("an Amazon export in Downloads", () => {
     expect(out.outcomes).toMatchObject([{ status: "imported", kind: "order_history", orders: { orders_added: 7, refunds: 2 } }]);
   });
 });
+
+describe("a Venmo statement in Downloads", () => {
+  it("is found by its name and read by its content", async () => {
+    const root = mkdtempSync(join(tmpdir(), "fh-venmo-"));
+    const downloads = join(root, "Downloads");
+    mkdirSync(downloads);
+    cpSync(join(import.meta.dirname, "../../core/test/fixtures/venmo/VenmoStatement_Sep_2026.csv"), join(downloads, "VenmoStatement_Sep_2026.csv"));
+    writeFileSync(join(downloads, "VenmoStatement_notes.csv"), "a,b\n1,2\n");
+    const deps = await makeDeps(root);
+    const out = await importDocumentPaths(deps, [downloads], { keep: "financial", depth: 2 });
+    // A file named like one but holding something else is left alone.
+    expect(out.outcomes).toMatchObject([{ status: "imported", kind: "payment_history", payments: { payments_added: 9 } }, { file: "VenmoStatement_notes.csv", status: "skipped" }]);
+  });
+});

@@ -12,6 +12,8 @@ import { type FileAccount, type FileAccountType, type FileParser, ParseError, ty
 import { classifySecurity } from "../wealth.ts";
 import { isAmazonOrderHistory } from "../orders/amazon.ts";
 import { importOrderExport } from "../orders/importer.ts";
+import { importVenmoStatement } from "../p2p/importer.ts";
+import { isVenmoStatement } from "../p2p/venmo.ts";
 import { sha256Hex } from "../util/hash.ts";
 
 export { sha256Hex } from "../util/hash.ts";
@@ -373,6 +375,16 @@ export async function processInbox(deps: CoreDeps): Promise<ImportOutcome[]> {
     const history = deps.documents && /\.csv$/i.test(file.name) ? new TextDecoder().decode(file.bytes) : null;
     if (history !== null && isAmazonOrderHistory(history)) {
       const document = await importOrderExport(deps, { name: file.name, bytes: file.bytes, source: "inbox" }, { "Order History.csv": history });
+      if (document.status === "error") await raiseImportAlert(deps, file.name, await sha256Hex(file.bytes), document.message);
+      else {
+        await dismissImportAlerts(deps, file.name);
+        await inbox.discard(file.name);
+      }
+      outcomes.push({ file: file.name, status: "document", document });
+      continue;
+    }
+    if (history !== null && isVenmoStatement(history)) {
+      const document = await importVenmoStatement(deps, { name: file.name, bytes: file.bytes, source: "inbox" });
       if (document.status === "error") await raiseImportAlert(deps, file.name, await sha256Hex(file.bytes), document.message);
       else {
         await dismissImportAlerts(deps, file.name);

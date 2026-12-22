@@ -168,6 +168,76 @@ export function OrderItems({ order, today, className = "" }: { order: Order; tod
   );
 }
 
+type AppPayment = NonNullable<TransactionView["app_payment"]>;
+
+const who = (p: { counterparty: string | null; note: string | null }): string => [p.counterparty, p.note].filter(Boolean).join(": ") || "No memo";
+const cashout = (p: AppPayment): boolean => /transfer/i.test(p.type) || p.parts.length > 0;
+
+/** One line saying what a Venmo row was: "To Sam Lee: September rent", or what a cash-out carried. */
+export function appPaymentSummary(p: AppPayment): string {
+  const maybe = p.confidence === "likely" ? "Probably: " : "";
+  if (cashout(p)) {
+    // The row is already named Venmo; the line says what came in. What went out of the balance shows when the row opens.
+    const came = p.parts.filter((x) => x.amount_cents > 0);
+    if (!came.length) return `${maybe}Cash-out`;
+    // Several payments share the line, so each is cut short; one alone gets the whole line.
+    const short = (s: string) => (came.length > 1 && s.length > 40 ? `${s.slice(0, 40).replace(/[\s,;:(|-]+\S*$/, "")}…` : s);
+    const list = came.map((x) => short(who(x)).replace(": ", ", ")).join("; ");
+    const out = p.parts.reduce((n, x) => (x.amount_cents < 0 ? n - x.amount_cents : n), 0);
+    return `${maybe}Cash-out${came.length > 1 ? ` of ${came.length} payments` : ""}${out ? ` (less ${money(out)} paid out)` : ""}: ${list}`;
+  }
+  return `${maybe}${p.amount_cents < 0 ? "To" : "From"} ${who(p)}`;
+}
+
+/** The Venmo summary under a row's name in a list, at most two lines. */
+export function AppPaymentLine({ payment }: { payment: AppPayment }) {
+  const text = appPaymentSummary(payment);
+  return (
+    <span className="line-clamp-2 break-words text-xs text-muted" title={text}>
+      {text}
+    </span>
+  );
+}
+
+/** What a payment app says a bank row was: the memo, or every payment a cash-out carried. */
+export function AppPaymentBox({ payment, today, className = "" }: { payment: AppPayment; today: string | undefined; className?: string }) {
+  const p = payment;
+  const maybe = p.confidence === "likely" ? "Probably the " : "The ";
+  if (cashout(p)) {
+    return (
+      <div className={`rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] ${className}`}>
+        <p className="text-xs text-muted">
+          {maybe}
+          {p.app} cash-out of {shortDate(p.posted_on, today)}
+          {p.parts.length > 0 ? ", which carried" : ""}
+        </p>
+        {p.parts.length > 0 ? (
+          <ul className="mt-1 text-ink">
+            {p.parts.map((x, n) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: payments never reorder, and two can be alike
+              <li key={n} className="flex items-baseline justify-between gap-3 py-0.5">
+                <span className="min-w-0 break-words">{who(x)}</span>
+                <Amount cents={x.amount_cents} className="shrink-0" />
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-1 text-ink">The statement doesn't say which payments it carried.</p>
+        )}
+      </div>
+    );
+  }
+  return (
+    <div className={`rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] ${className}`}>
+      <p className="text-xs text-muted">
+        {maybe}
+        {p.app} payment of {shortDate(p.posted_on, today)} {p.amount_cents < 0 ? "to" : "from"} {p.counterparty ?? "someone"}
+      </p>
+      <p className="mt-1 break-words text-ink">{p.note ?? "No memo"}</p>
+    </div>
+  );
+}
+
 const REASONS: Record<string, string> = {
   uncategorized: "No category",
   large: "Large",

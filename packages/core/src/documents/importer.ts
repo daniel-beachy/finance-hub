@@ -53,6 +53,8 @@ export type DocumentOutcome =
       tax_form?: { account_id: string | null };
       /** For a store's order export: what was saved, and how many charges now say what was bought. */
       orders?: { orders_added: number; orders_updated: number; items: number; refunds: number; charges_matched: number };
+      /** For a payment app's statement: what was saved, and how many bank rows now say what they were for. */
+      payments?: { payments_added: number; payments_updated: number; bank_rows_matched: number };
       stored_path: string;
       similar_to?: SimilarDocument;
     }
@@ -110,6 +112,7 @@ const FOLDERS: Record<DocumentKind, string> = {
   receipt: "receipts",
   stock_awards: "equity",
   order_history: "orders",
+  payment_history: "payments",
   other: "other",
 };
 
