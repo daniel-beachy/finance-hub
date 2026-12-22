@@ -44,10 +44,23 @@ Nobody can answer questions during these runs. Everything needed is in the repo.
 | F8 | **Receipt matching in general.** Take what `orders/match.ts` does and make it work for any receipt: amount and date window, then merchant; several charges that add up to one order; a match fills the charge's note. Add a receipt input type with no email text in it | Tests cover split shipments, refunds, two equal amounts in one week (no guess: goes to review), and prove no body text is stored | 2 |
 | F9 | **Splits, bills and renewals.** An order's items propose a split by category; a bill or renewal becomes a deadline; a price above last time becomes a finding | Splits always add up to the charge; each case tested | 1.5 |
 | F10 | **Subscriptions:** duplicates (same service twice, or two that overlap), price increases, trials that turned paid, and yearly renewals due within 30 days. Charges can't show whether something is *used*, so don't claim it: a yearly renewal asks "still want this?" | Each fires on its planted case and is quiet on its look-alike (a price change from tax alone, a family plan, two real accounts) | 2 |
+| F11 | **Record how advice turned out.** After F2, since both touch findings. Details below, "F11 in detail" | Tests cover the migration on an old database, the earlier-answer warning, undo, and the scorecard math against a hand-worked example; the demo shows a scorecard | 1.5 |
 
 **Leave out:** the Insights page, M14, M15, the cash target in M13, anything needing Gmail, Calendar or Venmo.
 
-**Size:** 16%. The lint error in the older notes is already fixed, and CI is green.
+### F11 in detail: record how advice turned out
+
+**Problem.** A finding has a status but not why it was accepted or dismissed, or what came of it. So an adviser can repeat what the owner turned down, and nobody can tell which advice is worth its cost.
+
+1. A migration adds optional columns to `findings`: `answer` (the owner's words), `answer_reason`, `decided_at`, `outcome` (`worked`, `did_not_work`, `not_needed`, `wrong`, `stale`), `outcome_value_cents`, `checked_at`, `check_note`. Old rows stay valid.
+2. `update_finding` accepts them, with typed fields. `advisor_context` returns recently answered findings with their reasons, dismissed ones too, so a run sees them before it speaks.
+3. A dismissed key already stays dismissed. Add the case the key misses: when a new finding is about the same subject as an answered one under another key, `save_finding` returns the earlier answer as a warning. It doesn't block.
+4. A read-only `advice_scorecard` tool. For a date range: how many were raised, accepted, dismissed, wrong or stale; the value of accepted advice with a known outcome; the share of findings that were checked.
+5. A small scorecard on the Advisor page.
+
+Money in whole cents. Every write can be undone.
+
+**Size:** 17.5%. The lint error in the older notes is already fixed, and CI is green.
 
 ## Finance Hub: check the retirement math
 
