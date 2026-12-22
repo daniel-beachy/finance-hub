@@ -10,7 +10,7 @@ Nobody can answer questions during these runs. Everything needed is in the repo.
 1. **Start.** `git pull`, read `docs/cruise-log.md`. If the newest lock is under 3 hours old and has no end line, leave this repo alone. Otherwise add `YYYY-MM-DD HH:MM UTC | lock | <item>` and push it before doing anything else. If that push is rejected, another run got there first: pull and read the log again. Lock and log commits get `[skip ci]` in the message and are pushed on their own, never in the same push as code, because `[skip ci]` on the newest commit would also stop the checks and publishing for the code.
 2. **Pick.** Going by the order note under "Finance Hub: cruise queue", take the first item that isn't `done` or `blocked` and whose "after" items are done. If a branch `claude/wip-<item>` exists, continue it.
 3. **Work.** One item per run. Commit and push to `claude/wip-<item>` after each meaningful step, because a run can be cut off at any moment. After about 90 minutes, push a fresh lock line.
-4. **Check.** Run the item's done check. For anything on screen, take Playwright screenshots with headless Chromium at 1440, 1024 and 375 px, in light and dark where the app has both, and look at them yourself. A `ui-qa` agent isn't available in the cloud; a fresh subagent given the page and the screenshots is a good second pair of eyes.
+4. **Check.** Run the item's done check. For anything on screen, take Playwright screenshots with headless Chromium at 1440, 1024 and 375 px, in light and dark where the app has both, and look at them yourself. If Playwright says its browser is missing, use the one already installed: `executablePath: "/opt/pw-browsers/chromium"`. A `ui-qa` agent isn't available in the cloud; a fresh subagent given the page and the screenshots is a good second pair of eyes.
 5. **Finish.** When the check and the repo's own checks pass, merge to `main` (or the branch the queue names), push, delete the wip branch, and log `YYYY-MM-DD HH:MM UTC | done | <item> | <one line: what changed, what wasn't checked>`. If there's time left, take the next item with a new lock.
 6. **Stuck.** Try the item's fallback. If there is none or it fails, log `blocked | <item> | <what you tried>`, push the wip branch, and take the next item that doesn't depend on it. An item that has failed in two runs is blocked. Never wait for an answer.
 7. **Choices.** If the plan doesn't settle something, take the simplest option that fits it and add a line under "For the owner" at the bottom of `docs/cruise-log.md`: the choice, why, and how to reverse it.
@@ -31,7 +31,7 @@ Nobody can answer questions during these runs. Everything needed is in the repo.
 
 ## Finance Hub: cruise queue
 
-**Order:** B1 to B4 first, because each makes totals wrong or loses data. Then F1, R1 to R3 (the second table), B5 to B12, and F2 to F11. If a run's instructions name a different order, follow the instructions, but fit B1 to B4 in as early as they allow.
+**Order:** B1 to B4 first, because each makes totals wrong or loses data. Then F1, R1 to R3 (the second table), B5 to B12, and F2 to F11. This order is newer than the one in a run's instructions, so it wins.
 
 **Goal:** the advisor's watchers for tax moves and deadlines (M11), receipt matching that isn't only Amazon (M12, code only), and subscription findings (M13).
 
