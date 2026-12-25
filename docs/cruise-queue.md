@@ -89,7 +89,7 @@ Each was reproduced on commit `e046ad1` with made-up data, except where it says 
 | B22 | **The rule form ignores an amount it can't read.** `packages/web/src/components/rules.tsx:37` turns "20 dollars" or "-5" into no limit, so a rule meant for charges up to $20 matches every amount, and Save stays on (the preview count is the only hint). Clearing Priority gives 0 (`:94`), so the rule runs before all others, where a new rule should get the default. **Fix:** use `parseDollars`, mark the field and turn Save off when the text isn't an amount, and leave a blank priority out. | Tests: "20 dollars" and "-5" are refused with a message, blank means no limit, and a blank priority sends none. | 0.5 |
 | B23 | **Two wrong figures on the money pages.** (a) `packages/web/src/pages/Spending.tsx:26` drops categories where refunds beat charges, but the total counts them. With $5,000 of income, $3,000 of groceries and a $500 travel refund, Spent is $2,500, groceries show as 120% of it, and "Where the money went" sends $5,500 out of $5,000. (b) `packages/web/src/components/wealth.tsx:101` opens an overdrawn manual account without its minus sign, so a cash account at -$50, opened and saved, becomes +$50 (loans and cards are fine, the server makes those negative). (Traced, not run in a browser.) **Fix:** (a) show net refunds as their own line and as money in on the flow chart; (b) keep the sign except for loans and cards. | Tests: both sides of the flow add up when a category has a net refund, no share is over 100%, and saving an overdrawn account unchanged keeps it negative. | 0.5 |
 
-**Leave out:** the Insights page, M14, M15, the cash target in M13, anything needing Gmail, Calendar or Venmo.
+**Leave out:** the Insights page, M14, M15, the cash target in M13, anything needing Gmail or Calendar. The Venmo import is already built (`packages/core/src/p2p/venmo.ts`).
 
 ### F11 in detail: record how advice turned out
 
@@ -123,3 +123,14 @@ Money in whole cents. Every write can be undone.
 **If R1 finds nothing wrong,** say so plainly and make R3 short. Don't look for things to change.
 
 **Size:** 3.5%.
+
+## Extra round: another bug hunt
+
+**Only when nothing else is left.** Take Z1 or Z2 only if every other item in this file is `done` or `blocked`, and the other projects in the picker's list have no ordinary item left either (look at their queues and logs). Until then, leave this section alone.
+
+| Id | Item | Done when | Size |
+|---|---|---|---|
+| Z1 | **Hunt.** Look for real bugs with fresh eyes, first in what changed since Dec 26 and then in the parts no earlier list covers. Use the app the way a visitor would (odd input, empty data, slow or failed loading, back button, keyboard only, 375 px, dark mode), and read the code behind anything that shows a number or a claim. Have a separate subagent try to disprove each find. Keep only what you can reproduce. Write them in `docs/bugs-found.md`, worst first: what happens, how to see it, where in the code | Every bug listed was reproduced, and the steps are written down; or the log says what was checked and that nothing was found | 1 |
+| Z2 | **Fix.** After Z1, by a run that didn't write the list. Reproduce each bug first and drop the ones that don't hold up. Then fix the rest, worst first, each with a test that failed before the fix. Mark each one fixed, dropped or left in the file, with the reason | Checks pass; nothing on the list is unmarked; screens that changed were looked at again; live if this repo publishes | 1.5 |
+
+**Don't** restyle, rename or rewrite working code, or add features. If a find could let someone get at data they shouldn't, fix it and describe it only as "input handling fixed": this repo is public.
