@@ -1,3 +1,4 @@
+import { uncheckedCount } from "./agentCheck.ts";
 import type { SqlDriver } from "./db/driver.ts";
 import { COUNTED_SQL, FLAGGED_SQL, IN_REVIEW_SQL, LABEL_SQL, listTransactions, netWorth, type TransactionView } from "./queries.ts";
 import { addDays } from "./util/money.ts";
@@ -191,10 +192,12 @@ export interface ReviewCounts {
   flagged: number;
   /** Answered by Dan, waiting for Claude to file. Not part of `all`. */
   claude: number;
+  /** Filed automatically and not yet read by Claude. Not part of `all`. */
+  unchecked: number;
 }
 
 export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
-  const rows = await db.all<Omit<ReviewCounts, "claude">>(
+  const rows = await db.all<Omit<ReviewCounts, "claude" | "unchecked">>(
     `SELECT COALESCE(SUM(NOT ${FLAGGED_SQL}), 0) AS "all",
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"large"%' OR t.review_reasons LIKE '%"unusual"%')), 0) AS large,
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"unfamiliar"%' OR t.review_reasons LIKE '%"duplicate"%')), 0) AS unfamiliar,
@@ -206,7 +209,7 @@ export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
     "SELECT COUNT(*) AS n FROM transactions t WHERE t.removed_at IS NULL AND t.for_claude_at IS NOT NULL",
   );
   const counts = rows[0] ?? { all: 0, large: 0, unfamiliar: 0, uncategorized: 0, flagged: 0 };
-  return { ...counts, claude: claude[0]?.n ?? 0 };
+  return { ...counts, claude: claude[0]?.n ?? 0, unchecked: await uncheckedCount(db) };
 }
 
 export interface MerchantHistory {

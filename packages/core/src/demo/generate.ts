@@ -313,6 +313,8 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   await buildOrders(db, seed, stamp);
   await buildVenmo(db, seed, stamp, asOf);
   await settle({ db, now: () => new Date(stamp), newId });
+  // Claude's daily run has read everything but the last day's charges.
+  await db.run("UPDATE transactions SET checked_at = ?, checked_category_id = category_id WHERE pending = 0 AND posted_date < ?", [stamp, addDays(asOf, -1)]);
   await buildAdvisor(db, asOf, newId);
 
   return { accounts: ACCOUNTS.length + 2, transactions: txs.length, from: start, to: asOf };

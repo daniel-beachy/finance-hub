@@ -18,6 +18,7 @@ import { advisor } from "./0017_advisor.ts";
 import { orders } from "./0018_orders.ts";
 import { appPayments } from "./0019_app_payments.ts";
 import { appPaymentPeople } from "./0020_app_payment_people.ts";
+import { agentCheck } from "./0021_agent_check.ts";
 
 export interface Migration {
   id: number;
@@ -51,4 +52,5 @@ export const migrations: Migration[] = [
   { id: 18, name: "0018_orders", sql: orders },
   { id: 19, name: "0019_app_payments", sql: appPayments },
   { id: 20, name: "0020_app_payment_people", sql: appPaymentPeople },
+  { id: 21, name: "0021_agent_check", sql: agentCheck },
 ];

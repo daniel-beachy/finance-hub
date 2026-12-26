@@ -90,6 +90,8 @@ export interface TransactionView {
   reviewed_at: string | null;
   review_reasons: string[];
   rule_id: string | null;
+  /** When Claude read it and agreed with the category it has now; null when it hasn't. */
+  checked_at: string | null;
   excluded: number;
   /** The normalized merchant, the key rules match on. */
   merchant_key: string | null;
@@ -135,6 +137,8 @@ export interface TransactionFilter {
   to?: string;
   /** Limits to what is waiting in Review, optionally one tab of it. */
   review?: ReviewTab;
+  /** Only what Claude hasn't checked yet. */
+  unchecked?: boolean;
   /** Case-insensitive text in the merchant name, its normalized key or the description. */
   merchantLike?: string;
   /** Bounds on the size of the amount, ignoring sign. */
@@ -165,6 +169,15 @@ export const FLAGGED_SQL = "COALESCE(t.flag, '') IN ('suspicious', 'disputed')";
 export const IN_REVIEW_SQL =
   "((t.review_reasons IS NOT NULL AND t.reviewed_at IS NULL) OR t.flag IN ('suspicious', 'disputed'))";
 
+/**
+ * Posted, and nobody has looked at how it was filed: a rule, merchant memory,
+ * the bank feed's label or transfer pairing decided, and Claude hasn't read it since
+ * the category last changed. What the user or Claude filed was looked at then.
+ */
+export const UNCHECKED_SQL =
+  "(t.removed_at IS NULL AND t.is_split_parent = 0 AND t.pending = 0 AND COALESCE(t.category_source, '') NOT IN ('manual', 'claude')" +
+  " AND (t.checked_at IS NULL OR t.checked_category_id IS NOT t.category_id))";
+
 const REVIEW_TAB_SQL: Record<ReviewTab, string> = {
   // Flagged charges have their own tab and stay out of the main queue.
   all: `(t.review_reasons IS NOT NULL AND t.reviewed_at IS NULL AND NOT ${FLAGGED_SQL})`,
@@ -179,7 +192,8 @@ const REVIEW_TAB_SQL: Record<ReviewTab, string> = {
 const TRANSACTION_SELECT = `SELECT t.id, t.account_id, a.name AS account_name, a.mask AS account_mask, t.posted_date,
        t.amount_cents, t.description_raw, t.merchant_raw, ${LABEL_SQL} AS label, t.pending, t.category_id,
        c.name AS category_name, c.kind AS category_kind, g.name AS group_name, t.category_source,
-       t.plaid_pfc_detailed, t.note, t.claude_note, t.for_claude_at, t.flag, t.reviewed_at, t.review_reasons, t.rule_id, t.excluded,
+       t.plaid_pfc_detailed, t.note, t.claude_note, t.for_claude_at, t.flag, t.reviewed_at, t.review_reasons, t.rule_id,
+       CASE WHEN t.checked_category_id IS t.category_id THEN t.checked_at END AS checked_at, t.excluded,
        m.normalized_key AS merchant_key, t.transfer_group_id, tg.kind AS transfer_kind,
        p.id AS transfer_peer_id, pa.name AS transfer_peer_account, p.posted_date AS transfer_peer_date,
        p.amount_cents AS transfer_peer_amount_cents,
@@ -225,6 +239,7 @@ export async function listTransactions(
   if (opts.from) add("t.posted_date >= ?", opts.from);
   if (opts.to) add("t.posted_date <= ?", opts.to);
   if (opts.review) where.push(REVIEW_TAB_SQL[opts.review] ?? IN_REVIEW_SQL);
+  if (opts.unchecked) where.push(UNCHECKED_SQL);
   if (opts.minCents !== undefined) add("ABS(t.amount_cents) >= ?", opts.minCents);
   if (opts.maxCents !== undefined) add("ABS(t.amount_cents) <= ?", opts.maxCents);
   if (opts.direction === "in") where.push("t.amount_cents > 0");

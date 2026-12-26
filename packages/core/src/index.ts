@@ -1,4 +1,5 @@
 export * from "./advisor.ts";
+export * from "./agentCheck.ts";
 export * from "./alerts.ts";
 export * from "./api/app.ts";
 export * from "./archive.ts";

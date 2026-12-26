@@ -53,6 +53,7 @@ import { listAlwaysReview, setAlwaysReview } from "../review.ts";
 import { manualTasks } from "../tasks.ts";
 import { taxFormsOverview } from "../taxForms.ts";
 import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
+import { CHECK_TOOLS } from "./checkTools.ts";
 import { ADVISOR_TOOLS } from "./advisorTools.ts";
 import { ORDER_TOOLS } from "./orderTools.ts";
 import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
@@ -166,7 +167,7 @@ const MATCH_SCHEMA: JsonSchema = {
 };
 
 /** Transactions as Claude sees them: the useful columns, nothing else. */
-function compact(rows: Awaited<ReturnType<typeof listTransactions>>["rows"]) {
+export function compact(rows: Awaited<ReturnType<typeof listTransactions>>["rows"]) {
   return rows.map((t) => ({
     id: t.id,
     date: t.posted_date,
@@ -1338,4 +1339,4 @@ const WRITE: ToolDef[] = [
   },
 ];
 
-export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...ORDER_TOOLS, ...ADVISOR_TOOLS];
+export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...CHECK_TOOLS, ...ORDER_TOOLS, ...ADVISOR_TOOLS];

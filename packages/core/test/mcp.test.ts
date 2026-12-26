@@ -447,6 +447,10 @@ describe("advisor tools", () => {
     await tool("save_brief", { kind: "morning", text: "- FSA money left", finding_ids: [saved.finding.id], run_id: run.id });
     const fact = await tool("remember", { kind: "routine", subject: "Payday", value: "The 15th and the last day of the month", source: "dan_said" });
     expect(fact.fact.confirmed).toBe(true);
+    // The newest charges wait to be read; the run reads them all before it can finish.
+    for (const t of (await tool("unchecked_transactions", { limit: 200 })).transactions) {
+      await tool("check_transactions", { checks: [{ category_id: t.category_id, ids: [t.id] }] });
+    }
     const done = await tool("finish_run", { run_id: run.id, status: "ok", usage_pct: 21, cursors: { gmail: "x" } });
     expect(done.run).toMatchObject({ status: "ok", usage_end_pct: 21, cursors: { gmail: "x" } });
     expect((await tool("list_findings")).findings.find((f: any) => f.key === "test:fsa")).toMatchObject({ status: "briefed" });

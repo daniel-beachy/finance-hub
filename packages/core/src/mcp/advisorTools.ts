@@ -18,6 +18,7 @@ import {
   startRun,
   updateFinding,
 } from "../advisor.ts";
+import { uncheckedCount } from "../agentCheck.ts";
 import { localDate } from "../deps.ts";
 import { InvalidInput } from "../errors.ts";
 import { PROMPTS } from "./prompts.ts";
@@ -161,7 +162,7 @@ export const ADVISOR_TOOLS: ToolDef[] = [
   {
     name: "finish_run",
     description:
-      "Record the end of a run: status ok, quiet (nothing needed Dan) or failed; a short summary; usage_pct at the end; counts (numbers, such as filed: 4); cursors (text, such as gmail: the newest message time read), merged into the run's earlier cursors so the next run starts there; batch_ids of the changes it made.",
+      "Record the end of a run: status ok, quiet (nothing needed Dan) or failed; a short summary; usage_pct at the end; counts (numbers, such as filed: 4); cursors (text, such as gmail: the newest message time read), merged into the run's earlier cursors so the next run starts there; batch_ids of the changes it made. A morning or weekly run can't end ok or quiet while unchecked_transactions still lists any.",
     inputSchema: object(
       {
         run_id: t("From start_run"),
@@ -178,7 +179,16 @@ export const ADVISOR_TOOLS: ToolDef[] = [
       ["run_id"],
     ),
     readOnly: false,
-    run: async (ctx, a) => ({ run: await finishRun(ctx.deps, a) }),
+    async run(ctx, a) {
+      const run = (await ctx.deps.db.all<{ kind: string }>("SELECT kind FROM agent_runs WHERE id = ?", [id(a, "run_id")]))[0];
+      const left = await uncheckedCount(ctx.deps.db);
+      if (left && a.status !== "failed" && (run?.kind === "morning" || run?.kind === "weekly")) {
+        throw new InvalidInput(
+          `${left} ${left === 1 ? "transaction hasn't" : "transactions haven't"} been checked. Read them with unchecked_transactions, then finish. If you can't, finish with status failed and say why.`,
+        );
+      }
+      return { run: await finishRun(ctx.deps, a), unchecked_transactions: left };
+    },
   },
   {
     name: "save_brief",

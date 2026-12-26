@@ -5,7 +5,7 @@ import { FlagIcon, SearchIcon } from "../components/icons.tsx";
 import { RuleEditor } from "../components/rules.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { Amount, accountLabel, CategorySelect, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine } from "../components/tx.tsx";
-import { money, shortDate } from "../lib/format.ts";
+import { localDay, money, shortDate } from "../lib/format.ts";
 import { useCategories, useCategorizeMany, useDebounced, useGet, useStatus, useTransferEdit, useUpdateTransaction } from "../lib/hooks.ts";
 
 const PAGE = 50;
@@ -256,6 +256,23 @@ export function Transactions() {
   }
 }
 
+const FILED_BY: Record<string, string> = {
+  manual: "Filed by you",
+  claude: "Filed by Claude",
+  rule: "Filed by a rule",
+  memory: "Filed the way you filed this merchant before",
+  plaid: "Filed by the bank feed's label",
+  transfer: "Matched as a transfer",
+};
+
+/** Who chose the category, and whether Claude has read it since. */
+function filedBy(tx: TransactionView, today: string | undefined): string {
+  const by = FILED_BY[tx.category_source ?? ""] ?? "Not filed yet";
+  if (tx.category_source === "manual" || tx.category_source === "claude") return `${by}.`;
+  if (tx.checked_at) return `${by}, checked by Claude ${shortDate(localDay(tx.checked_at), today)}.`;
+  return tx.pending ? `${by}. Claude checks it once it posts.` : `${by}. Claude hasn't checked it yet.`;
+}
+
 function Row({
   tx,
   today,
@@ -307,6 +324,7 @@ function Row({
           <button type="button" className="btn justify-center" onClick={() => onPatch({ flag: flagged ? null : "suspicious" })}>
             <FlagIcon /> {flagged ? "Unflag" : "Flag"}
           </button>
+          <p className="text-xs text-muted lg:col-span-2">{filedBy(tx, today)}</p>
           {tx.order && <OrderItems order={tx.order} today={today} className="lg:col-span-2" />}
           {tx.app_payment && <AppPaymentBox payment={tx.app_payment} today={today} className="lg:col-span-2" />}
           {tx.transfer_peer_id && (

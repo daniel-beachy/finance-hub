@@ -216,6 +216,14 @@ export function Review() {
         ))}
       </p>
 
+      {data && (
+        <p className="mb-3 text-xs text-muted">
+          {data.counts.unchecked === 0
+            ? "Claude has read every transaction, including the ones filed automatically."
+            : `${data.counts.unchecked.toLocaleString()} ${data.counts.unchecked === 1 ? "transaction" : "transactions"} filed automatically, waiting for Claude to read on its next run.`}
+        </p>
+      )}
+
       {error && <ErrorNote error={error} />}
 
       <Card>

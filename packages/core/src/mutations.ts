@@ -227,6 +227,11 @@ async function patchTransaction(deps: Deps, batch: Batch, id: string, patch: Tra
   const tagsChange = tags !== undefined && JSON.stringify(tags) !== JSON.stringify(before.tags);
   if (set.length === 0 && !tagsChange) return;
 
+  // Claude decided something about it, so Claude has read it (agentCheck.ts).
+  if (batch.actor === "claude" && (patch.category_id !== undefined || patch.reviewed !== undefined)) {
+    assign("checked_at", now);
+    assign("checked_category_id", patch.category_id ?? before.category_id);
+  }
   assign("updated_at", now);
   await db.run(`UPDATE transactions SET ${set.join(", ")} WHERE id = ?`, [...params, id]);
   if (tagsChange) await writeTags(deps, id, tags);
