@@ -80,7 +80,7 @@ interface Benefit {
   left_visits: number | null;
   at_risk_cents: number;
   at_risk_visits: number;
-  uses: { id: string; used_on: string; amount_cents: number | null; visits: number | null; note: string | null }[];
+  uses: { id: string; used_on: string; amount_cents: number | null; visits: number | null; note: string | null; out_of_network: number }[];
   possible_uses: { transaction_id: string; date: string; amount_cents: number; description: string }[];
   document_title: string | null;
   note: string | null;
@@ -365,6 +365,10 @@ function left(b: Benefit): string {
   if (b.amount_cents === null) return "";
   const base =
     b.left_cents === b.amount_cents ? `${money(b.amount_cents, { whole: true })} unused` : `${money(b.left_cents, { whole: true })} of ${money(b.amount_cents, { whole: true })} left`;
+  // A purchase out of network caps the whole year at the lower amount.
+  if (b.kind === "allowance" && b.out_of_network_cents !== null && b.uses.some((u) => u.out_of_network)) {
+    return `${money(b.left_cents, { whole: true })} of ${money(b.out_of_network_cents, { whole: true })} left (the out-of-network limit)`;
+  }
   // Out of network the plan pays less; say so when that would leave less than in network.
   const out = b.left_out_of_network_cents;
   return out !== null && b.left_cents !== null && out < b.left_cents ? `${base} (${money(out, { whole: true })} out of network)` : base;

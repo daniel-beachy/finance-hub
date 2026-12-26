@@ -13,6 +13,8 @@ export interface AppPaymentPart {
 /** What a payment app says about a bank row: a payment's memo, or the payments a cash-out carried. */
 export interface TransactionAppPayment extends AppPaymentPart {
   app: string;
+  /** First name of whose account it is, when the statement says. */
+  person_name: string | null;
   type: string;
   confidence: "exact" | "likely";
   /** For a transfer to the bank: the payments in and out of the app balance since the last one. */
@@ -35,19 +37,26 @@ export async function saveAppPayments(
   deps: Pick<CoreDeps, "db" | "newId" | "now">,
   parsed: ParsedAppStatement,
   documentId: string | null,
+  /** Whose account it is: a person id, or '' when unknown. */
+  person = "",
 ): Promise<{ payments_added: number; payments_updated: number }> {
   const { db } = deps;
   const now = deps.now().toISOString();
-  const existing = new Map((await db.all<{ id: string; ref: string }>("SELECT id, ref FROM app_payments WHERE app = ?", [parsed.app])).map((r) => [r.ref, r.id]));
+  const rows = await db.all<{ id: string; ref: string; person: string }>("SELECT id, ref, person FROM app_payments WHERE app = ? ORDER BY person", [parsed.app]);
+  const known = [...new Set(rows.map((r) => r.person).filter(Boolean))];
+  // A statement that doesn't say whose it is belongs to the one person known so far.
+  const holder = person || (known.length === 1 ? known[0]! : "");
+  // Their own lines, and lines no one has claimed yet (their own win: '' sorts first).
+  const existing = new Map(rows.filter((r) => r.person === "" || r.person === holder).map((r) => [r.ref, r.id]));
   let added = 0;
   let updated = 0;
   await db.transaction(async () => {
     for (const p of parsed.payments) {
-      const values = [p.happened_at, p.posted_on, p.type, p.status, p.note, p.counterparty, p.amount_cents, p.funding_mask, p.destination_mask];
+      const values = [holder, p.happened_at, p.posted_on, p.type, p.status, p.note, p.counterparty, p.amount_cents, p.funding_mask, p.destination_mask];
       const id = existing.get(p.ref);
       if (id) {
         await db.run(
-          `UPDATE app_payments SET happened_at = ?, posted_on = ?, type = ?, status = ?, note = ?, counterparty = ?, amount_cents = ?, funding_mask = ?, destination_mask = ?,
+          `UPDATE app_payments SET person = ?, happened_at = ?, posted_on = ?, type = ?, status = ?, note = ?, counterparty = ?, amount_cents = ?, funding_mask = ?, destination_mask = ?,
              document_id = COALESCE(?, document_id), updated_at = ? WHERE id = ?`,
           [...values, documentId, now, id],
         );
@@ -55,8 +64,8 @@ export async function saveAppPayments(
       } else {
         const newId = deps.newId();
         await db.run(
-          `INSERT INTO app_payments (id, app, ref, happened_at, posted_on, type, status, note, counterparty, amount_cents, funding_mask, destination_mask, document_id, updated_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO app_payments (id, app, ref, person, happened_at, posted_on, type, status, note, counterparty, amount_cents, funding_mask, destination_mask, document_id, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           [newId, parsed.app, p.ref, ...values, documentId, now],
         );
         existing.set(p.ref, newId);
@@ -68,22 +77,21 @@ export async function saveAppPayments(
   return { payments_added: added, payments_updated: updated };
 }
 
-/** Each payment in or out of the app balance belongs to the next transfer to a bank. */
+/** Each payment in or out of a person's app balance belongs to their next transfer to a bank. */
 async function linkCashouts(db: SqlDriver, app: string): Promise<void> {
-  const rows = await db.all<{ id: string; status: string; funding_mask: string | null; destination_mask: string | null; cashout_id: string | null }>(
-    "SELECT id, status, funding_mask, destination_mask, cashout_id FROM app_payments WHERE app = ? ORDER BY happened_at, ref",
+  const rows = await db.all<{ id: string; person: string; status: string; funding_mask: string | null; destination_mask: string | null; cashout_id: string | null }>(
+    "SELECT id, person, status, funding_mask, destination_mask, cashout_id FROM app_payments WHERE app = ? ORDER BY happened_at, ref",
     [app],
   );
-  let waiting: string[] = [];
+  const waiting = new Map<string, string[]>();
   const next = new Map<string, string | null>();
   for (const r of rows) {
     if (!DONE.test(r.status)) continue;
     if (r.destination_mask) {
-      for (const id of waiting) next.set(id, r.id);
-      waiting = [];
-    } else if (!r.funding_mask) waiting.push(r.id);
+      for (const id of waiting.get(r.person) ?? []) next.set(id, r.id);
+      waiting.delete(r.person);
+    } else if (!r.funding_mask) waiting.set(r.person, [...(waiting.get(r.person) ?? []), r.id]);
   }
-  for (const id of waiting) next.set(id, null);
   for (const r of rows) {
     const want = next.get(r.id) ?? null;
     if (want !== r.cashout_id) await db.run("UPDATE app_payments SET cashout_id = ? WHERE id = ?", [want, r.id]);
@@ -180,9 +188,10 @@ export async function appPaymentsFor(db: SqlDriver, transactionIds: string[]): P
   for (let at = 0; at < transactionIds.length; at += 400) {
     const ids = transactionIds.slice(at, at + 400);
     const rows = await db.all<Omit<TransactionAppPayment, "parts"> & { transaction_id: string; payment_id: string; is_cashout: number }>(
-      `SELECT t.id AS transaction_id, p.id AS payment_id, p.app, p.type, p.posted_on, p.counterparty, p.note, p.amount_cents, m.confidence,
+      `SELECT t.id AS transaction_id, p.id AS payment_id, p.app, COALESCE(pe.name, o.name) AS person_name, p.type, p.posted_on, p.counterparty, p.note, p.amount_cents, m.confidence,
          p.destination_mask IS NOT NULL AS is_cashout
        FROM transactions t JOIN app_payment_matches m ON m.transaction_id = COALESCE(t.parent_id, t.id) JOIN app_payments p ON p.id = m.payment_id
+         LEFT JOIN people pe ON pe.id = p.person LEFT JOIN owners o ON o.id = p.person
        WHERE t.id IN (${ids.map(() => "?").join(",")})`,
       ids,
     );
@@ -196,7 +205,7 @@ export async function appPaymentsFor(db: SqlDriver, transactionIds: string[]): P
       );
       for (const { cashout_id, ...p } of carried) parts.set(cashout_id, [...(parts.get(cashout_id) ?? []), p]);
     }
-    for (const { transaction_id, payment_id, is_cashout, ...r } of rows) out.set(transaction_id, { ...r, parts: is_cashout ? (parts.get(payment_id) ?? []) : [] });
+    for (const { transaction_id, payment_id, is_cashout, ...r } of rows) out.set(transaction_id, { ...r, person_name: r.person_name?.split(" ")[0] ?? null, parts: is_cashout ? (parts.get(payment_id) ?? []) : [] });
   }
   return out;
 }

@@ -374,7 +374,9 @@ const PAYMENT_HISTORY_DAYS = 30;
 async function paymentHistoryTask(db: SqlDriver, today: string): Promise<ManualTask | null> {
   const last = await first<{ issuer: string; imported_at: string; doc_date: string }>(
     db,
-    "SELECT issuer, imported_at, doc_date FROM documents WHERE kind = 'payment_history' AND status = 'parsed' ORDER BY doc_date DESC, imported_at DESC LIMIT 1",
+    // Each person has their own statements: go by whoever's is furthest behind.
+    `SELECT issuer, MAX(imported_at) AS imported_at, MAX(doc_date) AS doc_date FROM documents WHERE kind = 'payment_history' AND status = 'parsed'
+     GROUP BY issuer, COALESCE(person, '') ORDER BY 3, 2 LIMIT 1`,
   );
   if (!last) return null;
   const lastDone = last.imported_at.slice(0, 10);
@@ -392,7 +394,7 @@ async function paymentHistoryTask(db: SqlDriver, today: string): Promise<ManualT
   return {
     id: "payment_history",
     title: `Download a new ${last.issuer} statement`,
-    how: `On venmo.com, open Statements, pick the months since ${short(last.doc_date)} (or a longer range; overlap is fine) and choose Download CSV. Save it to Downloads and the hub reads it within the hour.`,
+    how: `On venmo.com, open Statements, pick the months since ${short(last.doc_date)} (or a longer range; overlap is fine) and choose Download CSV. If two of you use Venmo, download each person's. Save it to Downloads and the hub reads it within the hour.`,
     status: isDue ? "due" : "ok",
     due_since: isDue ? due : null,
     next_due: isDue || today >= due ? null : due,

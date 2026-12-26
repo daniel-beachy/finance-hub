@@ -38,9 +38,15 @@ describe("Venmo statement", () => {
     expect(parsed.payments.find((p) => p.type === "Standard Transfer")).toMatchObject({ amount_cents: -51_500, destination_mask: "4321", status: "Issued", counterparty: null });
   });
 
-  it("never keeps the handle, the owner's name or the disclaimer", () => {
+  it("tells whose statement it is from each line's type and sign, even from one line", () => {
+    expect(parsed.owner).toBe("Alex Sample");
+    const only = (note: string) => parseVenmoStatement(TEXT.split("\n").filter((l, n) => n < 4 || l.includes(note)).join("\n")).owner;
+    expect(["September rent", "Dinner", "Bike", "Standard Transfer"].map(only)).toEqual(["Alex Sample", "Alex Sample", "Alex Sample", null]);
+  });
+
+  it("never keeps the handle or the disclaimer", () => {
     const text = JSON.stringify(parsed);
-    for (const secret of ["alex-sample-handle", "Alex Sample", "SECRET"]) expect(text).not.toContain(secret);
+    for (const secret of ["alex-sample-handle", "SECRET"]) expect(text).not.toContain(secret);
   });
 
   it("says so when the file isn't a statement", () => {
@@ -105,7 +111,7 @@ describe("importing a statement", () => {
   it("keeps the original, puts each memo on its bank row, and does nothing the second time", async () => {
     const out = await run();
     expect(out).toMatchObject({ status: "imported", kind: "payment_history", payments: { payments_added: 9, payments_updated: 0, bank_rows_matched: 5 } });
-    expect([...saved.keys()][0]).toMatch(/^payments\/2026\/Venmo payments, Sep \d, 2026 to Sep 2\d, 2026 /);
+    expect([...saved.keys()][0]).toMatch(/^payments\/2026\/Alex's Venmo payments, Sep \d, 2026 to Sep 2\d, 2026 /);
     const { rows } = await listTransactions(deps.db, { limit: 50 });
     const by = Object.fromEntries(rows.map((r) => [r.id, r.app_payment && [r.app_payment.counterparty, r.app_payment.note, r.app_payment.confidence]]));
     expect(by).toMatchObject({ rent: ["Sam Rivera", "September rent", "exact"], dinner: ["Jo Park", "Dinner 🍜", "exact"], groceries: null });
@@ -140,6 +146,32 @@ describe("importing a statement", () => {
     expect(await run(later, "VenmoStatement_Aug_Sep_2026.csv")).toMatchObject({ payments: { payments_added: 0, payments_updated: 9, bank_rows_matched: 5 } });
     expect(await deps.db.all("SELECT COUNT(*) AS n FROM app_payments")).toEqual([{ n: 9 }]);
     expect((await listTransactions(deps.db, { q: "Sept rent" })).rows.map((r) => r.id)).toEqual(["rent"]);
+  });
+
+  it("keeps two people's Venmo apart, even a payment between them", async () => {
+    await run();
+    const head = TEXT.split("\n").slice(0, 4);
+    const theirs = [
+      ...head,
+      // Paid into Riley's balance before Alex's cash-out: not part of it.
+      ",9100000000000000001,2026-09-11T18:00:00,Payment,Complete,Babysitting,Kim Ito,Riley Sample,+ $30.00,,0,,0,,,Venmo balance,,,,Venmo,,",
+      // The same payment Alex's statement has, from the other side.
+      ",9000000000000000001,2026-09-02T18:00:00,Payment,Complete,September rent,Alex Sample,Riley Sample,\"+ $1,600.00\",,0,,0,,,Venmo balance,,,,Venmo,,",
+    ].join("\n");
+    expect(await run(theirs, "VenmoStatement_theirs.csv")).toMatchObject({ payments: { payments_added: 2, payments_updated: 0 } });
+    const rows = Object.fromEntries((await listTransactions(deps.db, { limit: 50 })).rows.map((r) => [r.id, r.app_payment]));
+    expect(rows.cashout!.parts.map((p) => p.note)).toEqual(["Bike", "Tacos"]);
+    expect(rows.rent).toMatchObject({ amount_cents: -160_000, note: "September rent" });
+    const docs = await deps.db.all<{ title: string; person: string }>("SELECT title, person FROM documents ORDER BY title");
+    expect(docs.map((d) => d.title.split(" ")[0])).toEqual(["Alex's", "Riley's"]);
+    expect(new Set(docs.map((d) => d.person)).size).toBe(2);
+  });
+
+  it("lets the next statement claim lines saved before anyone's name was kept", async () => {
+    await run();
+    await deps.db.run("UPDATE app_payments SET person = ''");
+    expect(await run(TEXT.replace("September rent", "Sept rent"), "again.csv")).toMatchObject({ payments: { payments_added: 0, payments_updated: 9 } });
+    expect(await deps.db.all("SELECT DISTINCT person <> '' AS known FROM app_payments")).toEqual([{ known: 1 }]);
   });
 
   it("asks for a new statement once the last is a month old and Venmo rows need one", async () => {

@@ -196,9 +196,25 @@ describe("benefits", () => {
   it("caps what's left out of network at the plan's lower out-of-network amount", async () => {
     await deps.db.run("UPDATE benefits SET out_of_network_cents = 20000 WHERE name = 'Glasses and contacts'");
     const glasses = await find(me, "Glasses and contacts");
-    await recordBenefitUse(deps, { benefit_id: glasses.id, used_on: "2026-11-05", amount_cents: 15000, out_of_network: true });
-    // $300 allowance, $150 used out of network: $150 left in network, but only $50 more out of network.
-    expect(await find(me, "Glasses and contacts")).toMatchObject({ left_cents: 15000, left_out_of_network_cents: 5000 });
+    const left = async () => {
+      const b = await find(me, "Glasses and contacts");
+      return [b.left_cents, b.left_out_of_network_cents];
+    };
+    // $300 in network, $200 out of network, one allowance.
+    expect(await left()).toEqual([30000, 20000]);
+    // In network only: $120 used of $300, and of the $200 that would apply out of network.
+    const inside = await recordBenefitUse(deps, { benefit_id: glasses.id, used_on: "2026-11-05", amount_cents: 12000 });
+    expect(await left()).toEqual([18000, 8000]);
+    // Both: one purchase out of network caps the whole year at $200.
+    const outside = await recordBenefitUse(deps, { benefit_id: glasses.id, used_on: "2026-11-06", amount_cents: 5000, out_of_network: true });
+    expect(await left()).toEqual([3000, 3000]);
+    // Out of network only.
+    await undo(deps, inside.batch_id!);
+    expect(await left()).toEqual([15000, 15000]);
+    await undo(deps, outside.batch_id!);
+    // More used in network than the lower amount: nothing is left out of network, and never less than zero.
+    await recordBenefitUse(deps, { benefit_id: glasses.id, used_on: "2026-11-07", amount_cents: 25000 });
+    expect(await left()).toEqual([5000, 0]);
   });
 
   it("starts a calendar-year allowance over in January", async () => {

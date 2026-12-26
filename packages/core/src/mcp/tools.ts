@@ -100,14 +100,17 @@ const str = (args: Args, key: string, required = false): string | undefined => {
   return v;
 };
 const int = (args: Args, key: string): number | undefined => {
-  const v = args[key];
+  let v = args[key];
   if (v === undefined || v === null) return undefined;
+  // Some clients send numbers as text.
+  if (typeof v === "string" && /^-?\d{1,15}$/.test(v.trim())) v = Number(v);
   if (typeof v !== "number" || !Number.isInteger(v)) throw new InvalidInput(`${key} must be a whole number`);
   return v;
 };
 const bool = (args: Args, key: string): boolean | undefined => {
   const v = args[key];
   if (v === undefined || v === null) return undefined;
+  if (v === "true" || v === "false") return v === "true";
   if (typeof v !== "boolean") throw new InvalidInput(`${key} must be true or false`);
   return v;
 };
@@ -141,6 +144,9 @@ const S = {
   int: (description: string) => ({ type: "integer", description }),
   bool: (description: string) => ({ type: "boolean", description }),
   ids: (description: string) => ({ type: "array", items: { type: "string" }, minItems: 1, description }),
+  /** The same field, where null clears it or goes back to what the data says. */
+  orNull: <T extends { type: string }>(schema: T) => ({ ...schema, type: [schema.type, "null"] }),
+  fields: (description: string) => ({ type: "object", additionalProperties: true, description }),
 };
 const MATCH_SCHEMA: JsonSchema = {
   type: "object",
@@ -180,6 +186,7 @@ function compact(rows: Awaited<ReturnType<typeof listTransactions>>["rows"]) {
       ? {
           app_payment: {
             app: t.app_payment.app,
+            ...(t.app_payment.person_name ? { whose: t.app_payment.person_name } : {}),
             type: t.app_payment.type,
             date: t.app_payment.posted_on,
             with: t.app_payment.counterparty,
@@ -244,7 +251,7 @@ const READ: ToolDef[] = [
   {
     name: "query_transactions",
     description:
-      "Find transactions. A row whose store order is known carries order, with the items bought; a Venmo row carries app_payment, with the memo and who it was with (for a cash-out, the payments it carried). All filters are optional and combine. Returns up to `limit` rows (default 50, at most 200), newest first, plus the total count and net sum of everything that matched. Amounts are cents; negative is money out. Split originals are hidden; their parts are shown.",
+      "Find transactions. A row whose store order is known carries order, with the items bought; a Venmo row carries app_payment, with the memo, who it was with and whose Venmo it is (for a cash-out, the payments it carried). All filters are optional and combine. Returns up to `limit` rows (default 50, at most 200), newest first, plus the total count and net sum of everything that matched. Amounts are cents; negative is money out. Split originals are hidden; their parts are shown.",
     inputSchema: object({
       from: S.date("First date, inclusive"),
       to: S.date("Last date, inclusive"),
@@ -1039,7 +1046,29 @@ const WRITE: ToolDef[] = [
     name: "save_benefit",
     description:
       "Add a benefit the documents don't give, or correct one: id (to change; leave out to add), person_name, plan ('EyeMed vision', 'Limited-purpose FSA'), provider, name ('Glasses and contacts'), kind (allowance: money that resets; visits: free visits that reset; lifetime: a once-only credit; account: an FSA, where money above carryover_cents is lost), amount_cents, out_of_network_cents, visits, carryover_cents, period (calendar_year or lifetime), resets_on ('04-25': the year starts on that day instead of January 1, for card credits that renew on the card anniversary), starts_on/ends_on (for a one-year FSA), claim_days (days after the year to file claims), match (words in a charge's description that hint at a use), active (false stops tracking it), note. A benefit read from a document and changed here keeps the change. Returns batch_id for undo.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: true },
+    inputSchema: object(
+      {
+        id: S.text("Benefit to change; leave out to add one"),
+        person_name: S.text("Whose it is"),
+        plan: S.text("Plan, e.g. 'Limited-purpose FSA'"),
+        provider: S.orNull(S.text("Provider")),
+        name: S.text("What it's for"),
+        kind: { type: "string", enum: ["allowance", "visits", "lifetime", "account"] },
+        amount_cents: S.orNull(S.int("Amount in cents")),
+        out_of_network_cents: S.orNull(S.int("The lower amount paid out of network, in cents")),
+        visits: S.orNull(S.int("Free visits a period")),
+        carryover_cents: S.orNull(S.int("What an account keeps past its end, in cents")),
+        period: { type: "string", enum: ["calendar_year", "lifetime"] },
+        resets_on: S.orNull(S.text("MM-DD the year starts on, when it isn't January 1")),
+        starts_on: S.orNull(S.date("First day it can be used")),
+        ends_on: S.orNull(S.date("Last day it can be used")),
+        claim_days: S.orNull(S.int("Days after the period to file claims")),
+        match: { type: ["array", "null"], items: { type: "string" }, description: "Words in a charge's description that hint at a use" },
+        active: S.bool("false stops tracking it"),
+        note: S.orNull(S.text("Note")),
+      },
+      [],
+    ),
     readOnly: false,
     async run(ctx, a) {
       const input: BenefitInput = {};
@@ -1060,9 +1089,27 @@ const WRITE: ToolDef[] = [
     name: "set_plan_profile",
     description:
       "Change the Plan profile. Fields: birth_year, filing_status (single, mfj, mfs, hoh), state (two letters), retirement_age, end_age, retirement_spending_cents (null = use recent spending), social_security {annual_benefit_cents, start_age} (null = estimate from the earnings record), social_security_claim_age (62-70, for the estimate), social_security_trust_fund_cut (true/false), annual_savings {taxableCents, traditionalCents, rothCents, hsaCents} (yearly, today's dollars; null = from pay stubs), savings_growth, returns {stocks|bonds|cash: {realReturn, volatility}, inflation}, tax {earners: [{label, age?, regularPay: {toDateCents, restOfYearCents}, bonus?, rsuVests?, traditional401k?, roth401k?, afterTax401k?, employer401k?, hsaPayroll?, hsaEmployer?, otherPretax?, federalWithholdingToDateCents, restOfYearRegularWithholdingCents?}], interestCents?, ordinaryDividendsCents?, qualifiedDividendsCents?, shortTermGainsCents?, longTermGainsCents?, hsaCoverage?, itemized?, charitableCashCents?, estimatedPaymentsCents?}. Only the fields given change (returns merges; tax replaces whole; tax null = from pay stubs). Anything null is filled from the data (pay stubs, Social Security Statement, accounts), so set a field only to override what the data says. Returns batch_id for undo.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: true },
+    inputSchema: object(
+      {
+        birth_year: S.orNull(S.int("Birth year")),
+        filing_status: { type: ["string", "null"], enum: ["single", "mfj", "mfs", "hoh", null] },
+        state: S.orNull(S.text("Two letters")),
+        retirement_age: S.orNull(S.int("Age")),
+        end_age: S.orNull(S.int("Age the plan runs to")),
+        retirement_spending_cents: S.orNull(S.int("Yearly spending in cents; null uses recent spending")),
+        social_security: S.orNull(S.fields("{annual_benefit_cents, start_age}")),
+        social_security_claim_age: S.orNull(S.int("62 to 70")),
+        social_security_trust_fund_cut: S.orNull(S.bool("Plan for the trust-fund cut")),
+        annual_savings: S.orNull(S.fields("{taxableCents, traditionalCents, rothCents, hsaCents}")),
+        savings_growth: S.orNull({ type: "number", description: "Yearly growth as a fraction, e.g. 0.01" }),
+        returns: S.orNull(S.fields("{stocks|bonds|cash: {realReturn, volatility}, inflation}")),
+        tax: S.orNull(S.fields("Tax inputs that replace the pay stubs'")),
+      },
+      [],
+    ),
     readOnly: false,
     async run(ctx, a) {
+      for (const [k, v] of Object.entries(a)) if (typeof v === "string" && /^-?\d+(\.\d+)?$/.test(v.trim())) a[k] = Number(v);
       const r = await setPlanProfile(ctx.deps, a as never, { actor: "claude" });
       return { batch_id: r.change_ids.length ? r.batch_id : null, change_ids: r.change_ids, profile: r.profile };
     },

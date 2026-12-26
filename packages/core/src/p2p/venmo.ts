@@ -17,8 +17,9 @@ import { columnIndex, parseCents, parseCsv } from "../import/csv.ts";
  *   `Destination` names the bank a transfer went to, or "Venmo balance".
  * - `Datetime` has no zone and is read as UTC.
  *
- * The owner's name isn't in the file: it's the one name in From or To of
- * every payment. Handles, addresses and terminal locations are never kept.
+ * The owner isn't labeled, but each line's type and sign tell: a payment out
+ * is From them, a charge they paid is To them. It says whose Venmo this is, so two people's statements stay apart.
+ * Handles, addresses and terminal locations are never kept.
  */
 
 export interface ParsedAppPayment {
@@ -37,6 +38,8 @@ export interface ParsedAppPayment {
 export interface ParsedAppStatement {
   app: "Venmo";
   merchant_key: "VENMO";
+  /** The account holder's name, or null when the statement has no payments between people. */
+  owner: string | null;
   payments: ParsedAppPayment[];
 }
 
@@ -90,11 +93,16 @@ export function parseVenmoStatement(text: string): ParsedAppStatement {
   // Most IDs are digits; some are letters and digits.
   const lines = rows.slice(at + 1).filter((r) => /^[0-9A-Za-z]{6,}$/.test(col(r, "ID")));
 
-  // The owner is in From or To of every person-to-person line.
+  // A payment goes From payer To payee; a charge goes From payee To payer. The sign says which one the owner is.
   const counts = new Map<string, number>();
-  const people = lines.filter((r) => /^(payment|charge)$/i.test(col(r, "Type")));
-  for (const r of people) for (const name of new Set([col(r, "From"), col(r, "To")].filter(Boolean))) counts.set(name, (counts.get(name) ?? 0) + 1);
-  const owner = [...counts].find(([, n]) => n === people.length)?.[0] ?? null;
+  for (const r of lines) {
+    const type = col(r, "Type").toLowerCase();
+    const amount = cents(col(r, "Amount (total)"));
+    if ((type !== "payment" && type !== "charge") || !amount) continue;
+    const name = col(r, (type === "payment") === amount < 0 ? "From" : "To");
+    if (name) counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  const owner = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
 
   const payments: ParsedAppPayment[] = [];
   for (const r of lines) {
@@ -119,5 +127,5 @@ export function parseVenmoStatement(text: string): ParsedAppStatement {
       destination_mask: maskOf(col(r, "Destination")),
     });
   }
-  return { app: "Venmo", merchant_key: "VENMO", payments };
+  return { app: "Venmo", merchant_key: "VENMO", owner, payments };
 }

@@ -61,6 +61,7 @@ export function NoteField({
   value,
   onSave,
   onEnter,
+  onType,
   placeholder = "Add a note: what was this?",
   ref,
 }: {
@@ -68,6 +69,8 @@ export function NoteField({
   onSave: (note: string | null) => void;
   /** Enter calls this with the text instead of only saving it. */
   onEnter?: (note: string | null) => void;
+  /** Called with the text as it's typed, so a button can take it along. */
+  onType?: (text: string) => void;
   placeholder?: string;
   ref?: Ref<HTMLInputElement>;
 }) {
@@ -91,7 +94,10 @@ export function NoteField({
       value={text}
       maxLength={500}
       enterKeyHint={onEnter ? "send" : "done"}
-      onChange={(e) => setText(e.target.value)}
+      onChange={(e) => {
+        setText(e.target.value);
+        onType?.(e.target.value);
+      }}
       onBlur={commit}
       onKeyDown={(e) => {
         // Mid-composition Enter (autocorrect, inline predictions, other input methods) only finishes the word.
@@ -202,7 +208,8 @@ export function AppPaymentLine({ payment }: { payment: AppPayment }) {
 /** What a payment app says a bank row was: the memo, or every payment a cash-out carried. */
 export function AppPaymentBox({ payment, today, className = "" }: { payment: AppPayment; today: string | undefined; className?: string }) {
   const p = payment;
-  const maybe = p.confidence === "likely" ? "Probably the " : "The ";
+  const theirs = p.person_name ? `${p.person_name}'s` : null;
+  const maybe = p.confidence === "likely" ? `Probably ${theirs ?? "the"} ` : `${theirs ?? "The"} `;
   if (cashout(p)) {
     return (
       <div className={`rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] ${className}`}>

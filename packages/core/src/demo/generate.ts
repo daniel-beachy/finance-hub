@@ -668,7 +668,7 @@ async function buildVenmo(db: SqlDriver, seed: number, stamp: string, asOf: stri
       [newId(), account.id, addDays(asOf, -4), stamp, stamp],
     );
   });
-  await saveAppPayments({ db, newId, now: () => new Date(stamp) }, { app: "Venmo", merchant_key: "VENMO", payments }, null);
+  await saveAppPayments({ db, newId, now: () => new Date(stamp) }, { app: "Venmo", merchant_key: "VENMO", owner: null, payments }, null);
 }
 
 /** Rivermart's order history: what most of its charges bought. A few stay unexplained, as in real life. */

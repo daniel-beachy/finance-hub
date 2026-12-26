@@ -17,6 +17,7 @@ import { benefitUseNetwork } from "./0016_benefit_use_network.ts";
 import { advisor } from "./0017_advisor.ts";
 import { orders } from "./0018_orders.ts";
 import { appPayments } from "./0019_app_payments.ts";
+import { appPaymentPeople } from "./0020_app_payment_people.ts";
 
 export interface Migration {
   id: number;
@@ -49,4 +50,5 @@ export const migrations: Migration[] = [
   { id: 17, name: "0017_advisor", sql: advisor },
   { id: 18, name: "0018_orders", sql: orders },
   { id: 19, name: "0019_app_payments", sql: appPayments },
+  { id: 20, name: "0020_app_payment_people", sql: appPaymentPeople },
 ];

@@ -90,14 +90,31 @@ export function Review() {
   const flagged = current?.transaction.flag === "suspicious" || current?.transaction.flag === "disputed";
   const isAlways = (key: string | null) => !!key && alwaysList.some((m) => m.key === key);
 
-  const patch = (p: TransactionPatch) => current && update.mutate({ id: current.transaction.id, patch: p });
+  // What's typed in the note box but not saved yet. The row's buttons take it along, so one click is enough.
+  const draft = useRef<{ id: string; text: string } | null>(null);
+  const typedNote = (): string | null | undefined => {
+    const t = current?.transaction;
+    if (!t || draft.current?.id !== t.id) return undefined;
+    const next = draft.current.text.trim() || null;
+    return next === (t.note ?? null) ? undefined : next;
+  };
+  const patch = (p: TransactionPatch) => {
+    if (!current) return;
+    const note = typedNote();
+    draft.current = null;
+    update.mutate({ id: current.transaction.id, patch: note === undefined || p.note !== undefined ? p : { ...p, note } });
+  };
+  const uncategorized = (t: { category_id: string | null }) => !t.category_id || t.category_id === "uncategorized.uncategorized";
   const actions = {
     confirm: () => {
       if (tab === "claude" || tab === "recent") return;
       const t = current?.transaction;
-      // A charge with no category and nothing said about it would only come back: ask what it was instead.
-      if (!flagged && t && (!t.category_id || t.category_id === "uncategorized.uncategorized") && !t.note?.trim()) {
-        noteRef.current?.focus();
+      // With no category there's nothing to call right: the note goes to Claude, and with no note, ask for one.
+      if (!flagged && t && uncategorized(t)) {
+        const typed = typedNote();
+        const note = typed === undefined ? t.note?.trim() : typed;
+        if (note) sendNote(note);
+        else noteRef.current?.focus();
         return;
       }
       patch(flagged ? { flag: "resolved", reviewed: true } : { reviewed: true });
@@ -169,7 +186,7 @@ export function Review() {
     <>
       <PageHeader
         title="Review"
-        sub="Claude files what it can and leaves you only what it can't tell. Say what it was in a note and press Enter: Claude picks the category and does the rest."
+        sub="Claude files what it can and leaves you only what it can't tell. Say what it was in a note and press Enter: Claude files it. If the category is already right, press Looks right and it's done; Claude doesn't look again."
       />
 
       <div className="mb-3 flex flex-wrap gap-1" role="tablist">
@@ -285,11 +302,15 @@ export function Review() {
                         <NoteField
                           ref={noteRef}
                           value={t.note}
-                          placeholder={done ? "Add to it, then Enter" : "What was it? Enter sends to Claude"}
+                          placeholder={done ? "Add to it, then Enter" : "What was it? Enter sends it to Claude"}
+                          onType={(text) => {
+                            draft.current = { id: t.id, text };
+                          }}
                           onSave={(note) => patch({ note })}
                           onEnter={handedOver ? undefined : sendNote}
                         />
-                        <div className="flex flex-wrap gap-2">
+                        {/* Pressing a button keeps the note box focused: leaving it would save the note first and swallow the click. */}
+                        <div className="flex flex-wrap gap-2" role="toolbar" aria-label="What to do with this charge" onMouseDown={(e) => e.preventDefault()}>
                           {handedOver || done ? (
                             <button type="button" className="btn" onClick={() => patch({ reviewed: false, for_claude: false })}>
                               {handedOver ? "Take back" : "Put back in Review"}
@@ -300,7 +321,7 @@ export function Review() {
                             </button>
                           ) : (
                             <button type="button" className="btn btn-primary" onClick={actions.confirm}>
-                              <CheckIcon /> Looks right
+                              <CheckIcon /> {uncategorized(t) ? "Send to Claude" : "Looks right"}
                             </button>
                           )}
                           {!handedOver && !done && t.flag !== "suspicious" && (

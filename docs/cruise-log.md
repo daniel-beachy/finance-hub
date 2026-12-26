@@ -4,4 +4,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 ## Log
 
+2026-12-26 02:25 UTC | done | F1 | Fixed by the owner's own session before the runs began. Migration 0020 is taken (`app_payment_people`); the next one is 0021.
+
 ## For the owner

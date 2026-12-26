@@ -112,7 +112,7 @@ export async function deriveBenefits(deps: Pick<CoreDeps, "db" | "now" | "newId"
         period: "calendar_year",
         match: VISION_MATCH,
         document_id: spd.id,
-        note: "One allowance a year, spent across as many in-network purchases as you like; out of network you pay first and are paid back up to the lower amount.",
+        note: "One allowance a year, spent across as many in-network purchases as you like; out of network you pay first and are paid back up to the lower amount, and that lower amount then caps the whole year.",
       });
       if (v.exams_per_year > 0) {
         desired.push({
@@ -391,11 +391,11 @@ export async function listBenefits(db: SqlDriver, today: string, filter: { perso
     const usedCents = uses.reduce((n, u) => n + (u.amount_cents ?? 0), 0);
     const usedVisits = uses.reduce((n, u) => n + (u.visits ?? 0), 0);
     const money = b.kind !== "visits" && b.amount_cents !== null;
-    const leftCents = money ? Math.max(0, b.amount_cents! - usedCents) : null;
-    // Out of network the plan pays only up to its lower amount, counting what was already spent there.
-    const usedOutCents = uses.filter((u) => u.out_of_network).reduce((n, u) => n + (u.amount_cents ?? 0), 0);
-    const leftOutCents =
-      money && b.out_of_network_cents !== null && b.kind === "allowance" ? Math.max(0, Math.min(leftCents!, b.out_of_network_cents - usedOutCents)) : null;
+    // One allowance a period: a purchase out of network caps the whole period at the lower out-of-network amount.
+    const outCap = money && b.kind === "allowance" ? b.out_of_network_cents : null;
+    const wentOut = outCap !== null && uses.some((u) => u.out_of_network);
+    const leftCents = money ? Math.max(0, (wentOut ? Math.min(b.amount_cents!, outCap) : b.amount_cents!) - usedCents) : null;
+    const leftOutCents = outCap !== null ? Math.max(0, Math.min(b.amount_cents!, outCap) - usedCents) : null;
     const leftVisits = b.kind === "visits" && b.visits !== null ? Math.max(0, b.visits - usedVisits) : null;
     const resets = b.kind !== "lifetime" && p.status === "active" && p.end !== null;
     const atRiskCents = resets && leftCents !== null ? Math.max(0, leftCents - (b.carryover_cents ?? 0)) : 0;

@@ -137,8 +137,9 @@ A bank row that only says "VENMO" gets the payment's memo and who it was with fr
 - A payment paid from a linked bank or card is matched to that bank row to the cent, within a few days. Two equal payments close together are shown as "Probably".
 - A cash-out to the bank shows every payment it carried: money people sent, less anything paid out of the Venmo balance in between.
 - A payment made from the Venmo balance never reaches the bank, so it shows only inside a cash-out.
-- A Venmo row on a linked account that isn't in the statement (someone else's Venmo paid from a shared account, or a payment after the statement ends) stays unexplained.
-- The statement's handle, the owner's name and its disclaimers aren't kept. The original CSV is kept in the private documents folder.
+- If two of you use Venmo, download a statement from each account. Each person's payments and cash-outs are kept apart, and a row says whose Venmo it was.
+- A Venmo row on a linked account that isn't in any statement (someone whose statement you haven't added, or a payment after it ends) stays unexplained.
+- The statement's handle and its disclaimers aren't kept. The original CSV is kept in the private documents folder.
 - The Docs page asks for a new statement each month when newer Venmo rows need one.
 
 ### Documents

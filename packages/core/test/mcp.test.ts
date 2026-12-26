@@ -35,6 +35,26 @@ async function tool(name: string, args: Record<string, unknown> = {}): Promise<a
   return JSON.parse(r.content[0].text);
 }
 
+describe("tools that change benefits and the plan profile", () => {
+  it("say what each field is, and take numbers sent as text", async () => {
+    const { tools } = await rpc("tools/list");
+    const schema = (name: string) => tools.find((t: any) => t.name === name).inputSchema.properties;
+    expect(schema("save_benefit")).toMatchObject({ amount_cents: { type: ["integer", "null"] }, active: { type: "boolean" }, match: { items: { type: "string" } } });
+    expect(schema("set_plan_profile")).toMatchObject({ retirement_age: { type: ["integer", "null"] }, tax: { type: ["object", "null"] } });
+    // Every tool that takes anything says what.
+    for (const t of tools) if (t.inputSchema.additionalProperties === true) expect(Object.keys(t.inputSchema.properties), t.name).not.toEqual([]);
+
+    for (const [n, amount] of [42000, "42000"].entries()) {
+      const { benefit_id } = await tool("save_benefit", { plan: "Vision", name: `Glasses ${n}`, amount_cents: amount, claim_days: String(90), active: n ? "true" : true });
+      expect(await deps.db.all("SELECT amount_cents, claim_days, active FROM benefits WHERE id = ?", [benefit_id])).toEqual([{ amount_cents: 42000, claim_days: 90, active: 1 }]);
+      await tool("save_benefit", { id: benefit_id, claim_days: null });
+      expect(await deps.db.all("SELECT claim_days FROM benefits WHERE id = ?", [benefit_id])).toEqual([{ claim_days: null }]);
+    }
+    await expect(tool("save_benefit", { plan: "Vision", name: "Bad", amount_cents: "lots" })).rejects.toThrow(/whole number/);
+    for (const age of [58, "59"]) expect((await tool("set_plan_profile", { retirement_age: age })).profile.retirement_age).toBe(Number(age));
+  });
+});
+
 describe("MCP protocol", () => {
   it("introduces itself as finance-hub with tools and prompts", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } });
