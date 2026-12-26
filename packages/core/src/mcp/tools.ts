@@ -677,7 +677,7 @@ const WRITE: ToolDef[] = [
         ids: S.ids("Transaction ids"),
         category_id: S.text("Optional category id for all of them"),
         note: S.text("Optional note for all of them"),
-        flag: { type: "string", enum: ["suspicious", "disputed", "resolved"] },
+        flag: { type: "string", enum: ["suspicious", "resolved"] },
         remember: S.bool("With category_id: let it become the merchant's default (default true)"),
       },
       ["ids"],

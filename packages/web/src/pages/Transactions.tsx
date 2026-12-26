@@ -304,8 +304,8 @@ function Row({
       {open && (
         <div className="col-span-full mt-1 mb-1 grid gap-2 rounded-md bg-raised p-3 lg:col-start-3 lg:grid-cols-[minmax(0,1fr)_auto]">
           <NoteField value={tx.note} onSave={(note) => onPatch({ note })} />
-          <button type="button" className="btn justify-center" onClick={() => onPatch(flagged ? { flag: "resolved" } : { flag: "suspicious" })}>
-            <FlagIcon /> {flagged ? "Mark resolved" : "Flag as suspicious"}
+          <button type="button" className="btn justify-center" onClick={() => onPatch({ flag: flagged ? null : "suspicious" })}>
+            <FlagIcon /> {flagged ? "Unflag" : "Flag"}
           </button>
           {tx.order && <OrderItems order={tx.order} today={today} className="lg:col-span-2" />}
           {tx.app_payment && <AppPaymentBox payment={tx.app_payment} today={today} className="lg:col-span-2" />}

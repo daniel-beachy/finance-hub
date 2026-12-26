@@ -222,7 +222,7 @@ Conventions:
 - `transfer_group_id`
 - `parent_id`, `is_split_parent` (splits: children carry the categories, the parent is excluded from sums)
 - `excluded`, `note`, `import_file_id`
-- `reviewed_at` (null until Dan or Claude has looked at it in Review), `review_reasons` JSON (why it was put in Review), `flag` (null, `suspicious`, `disputed`, `resolved`)
+- `reviewed_at` (null until Dan or Claude has looked at it in Review), `review_reasons` JSON (why it was put in Review), `flag` (null, `suspicious`, `resolved`; `disputed` only on old rows)
 - `created_at`, `updated_at`, `removed_at` (soft delete when Plaid sends `removed`)
 
 **`merchants`** `id`, `name`, `normalized_key` (unique), `plaid_entity_id`, `default_category_id`.
@@ -449,7 +449,7 @@ Calm and dense, like a well-kept ledger: dark-first with a light mode, one accen
 |---|---|
 | `/` Home | Net worth with change, this month's spending against budget, cash flow for the last 6 months, upcoming recurring charges, open alerts, review-queue count |
 | `/transactions` | Searchable, filterable table. Inline category edit, split, note, tags, "make this a rule". Bulk select and categorize |
-| `/review` | Dan's inbox for money worth a look. Tabs: Large purchases, Unfamiliar or confusing, Needs a category, Flagged. Each card shows the charge, the reason it's here, the merchant's history and similar past charges. Actions: confirm (marks reviewed), set category, say what it was (saved as the note, and offered as a rule), flag as suspicious. One keystroke per action. Flagged charges stay on the Flagged tab until marked disputed or resolved |
+| `/review` | Dan's inbox for money worth a look. Tabs: Large purchases, Unfamiliar or confusing, Needs a category, Flagged. Each card shows the charge, the reason it's here, the merchant's history and similar past charges. Actions: confirm (marks reviewed), set category, say what it was (saved as the note, and offered as a rule), flag as suspicious. One keystroke per action. Flagged charges stay on the Flagged tab until unflagged |
 | `/spending` | By category and merchant, month and year views, and a Sankey of income to categories |
 | `/budget` | Budget by category for a month, with remaining and rollover |
 | `/recurring` | Subscriptions and bills, a calendar of upcoming charges, price changes |
@@ -567,7 +567,7 @@ Accepted when:
 - The demo is live at `https://daniel-beachy.github.io/finance-hub/` and works with the network tab showing no API calls after load.
 - Recategorizing in the demo updates the charts, and a reload resets it.
 - Every chart number clicks through to its transactions.
-- On the Review page Dan can clear a real week's items by keyboard, a note he types appears on the transaction everywhere, and a flagged charge stays on the Flagged tab until resolved.
+- On the Review page Dan can clear a real week's items by keyboard, a note he types appears on the transaction everywhere, and a flagged charge stays on the Flagged tab until unflagged.
 - Local mode shows Dan's real data and the demo shows only synthetic data; the built `dist/` contains no string from the real database (checked by a script that samples real merchant names and greps the build).
 - Checked at 375px and desktop widths in light and dark mode.
 
@@ -900,6 +900,7 @@ Added after M8: Claude runs Review (Opus, 2026-12-11). Dan doesn't want to pick 
 - **Review page:** tabs For you, With Claude, Flagged and Recently done.
   - **Enter:** in a note, Enter saves it, hands the charge to Claude and moves on. An empty Enter does nothing. Outside a field, Enter only opens the note.
   - **The double-Enter bug:** one keypress used to save the note and also press "Looks right", which marked about 30 charges reviewed by accident on 2026-12-11, and made the system beep in the Mac app. The note field now handles Enter itself, and the page ignores a key that a field handled within the last 400 ms.
+  - **One button (2026-12-25):** "Send to Claude" does the same as Enter in the note. With no note it keeps the category and closes the charge. "Looks right", "Resolved" and "Disputed" are gone. Flag and Unflag are one toggle, and flagged charges sit only on the Flagged tab, out of For you.
   - **Category:** the picker hides behind "Pick a category myself".
   - **Always ask me:** a checkbox per merchant. It's stored as setting `review_always`; new charges from the merchant get the reason `asked` and wait for Dan even when Claude could file them.
   - **Put back:** With Claude and Recently done (the last 15 reviewed) can put a charge back in Review.

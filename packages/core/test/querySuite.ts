@@ -150,7 +150,13 @@ export function defineQuerySuite(name: string, open: () => Promise<SqlDriver>) {
       const after = await reviewCounts(db);
       expect(after.flagged).toBe(1);
       expect((await listTransactions(db, { review: "flagged" })).rows[0]!.id).toBe(large.id);
-      await updateTransaction(deps, large.id, { flag: "resolved" });
+      // Flagged charges keep to their own tab, answered or not.
+      expect(after.all).toBe(before.all - 2);
+      await updateTransaction(deps, large.id, { reviewed: false });
+      expect((await listTransactions(db, { review: "all", limit: 500 })).rows.some((r) => r.id === large.id)).toBe(false);
+      await updateTransaction(deps, large.id, { flag: null });
+      expect((await listTransactions(db, { review: "all", limit: 500 })).rows.some((r) => r.id === large.id)).toBe(true);
+      await updateTransaction(deps, large.id, { reviewed: true, flag: "resolved" });
       expect((await reviewCounts(db)).flagged).toBe(0);
 
       // A refresh must not re-queue what was already reviewed or categorized by hand.
@@ -159,7 +165,7 @@ export function defineQuerySuite(name: string, open: () => Promise<SqlDriver>) {
       expect((await listTransactions(db, { review: "all", limit: 500 })).rows.some((r) => r.id === large.id)).toBe(false);
 
       const changes = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM changes WHERE entity = 'transaction'");
-      expect(changes[0]!.n).toBe(3);
+      expect(changes[0]!.n).toBe(5);
       await expect(updateTransaction(deps, target.id, { category_id: "nope.nope" })).rejects.toThrow(/No category/);
       await expect(updateTransaction(deps, "missing", { note: "x" })).rejects.toThrow(/No transaction/);
       expect((await categorizeTransactions(deps, [target.id], "food.groceries")).updated).toBe(1);

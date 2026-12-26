@@ -260,7 +260,7 @@ export function Marks({ tx, reasons = false }: { tx: TransactionView; reasons?: 
   return (
     <>
       {(tx.flag === "suspicious" || tx.flag === "disputed") && (
-        <span className="chip border-alert bg-alert-wash text-ink">{tx.flag === "disputed" ? "Disputed" : "Flagged"}</span>
+        <span className="chip border-alert bg-alert-wash text-ink">Flagged</span>
       )}
       {tx.pending ? <span className="chip">Pending</span> : null}
       {reasons && !tx.reviewed_at && tx.review_reasons.map((r) => <span key={r} className="chip">{REASONS[r] ?? r}</span>)}

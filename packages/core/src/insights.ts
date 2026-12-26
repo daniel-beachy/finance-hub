@@ -1,5 +1,5 @@
 import type { SqlDriver } from "./db/driver.ts";
-import { COUNTED_SQL, IN_REVIEW_SQL, LABEL_SQL, listTransactions, netWorth, type TransactionView } from "./queries.ts";
+import { COUNTED_SQL, FLAGGED_SQL, IN_REVIEW_SQL, LABEL_SQL, listTransactions, netWorth, type TransactionView } from "./queries.ts";
 import { addDays } from "./util/money.ts";
 
 /**
@@ -195,11 +195,11 @@ export interface ReviewCounts {
 
 export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
   const rows = await db.all<Omit<ReviewCounts, "claude">>(
-    `SELECT COUNT(*) AS "all",
+    `SELECT COALESCE(SUM(NOT ${FLAGGED_SQL}), 0) AS "all",
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"large"%' OR t.review_reasons LIKE '%"unusual"%')), 0) AS large,
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"unfamiliar"%' OR t.review_reasons LIKE '%"duplicate"%')), 0) AS unfamiliar,
        COALESCE(SUM(t.reviewed_at IS NULL AND t.review_reasons LIKE '%"uncategorized"%'), 0) AS uncategorized,
-       COALESCE(SUM(t.flag IN ('suspicious', 'disputed')), 0) AS flagged
+       COALESCE(SUM(${FLAGGED_SQL}), 0) AS flagged
      FROM transactions t WHERE t.removed_at IS NULL AND ${IN_REVIEW_SQL}`,
   );
   const claude = await db.all<{ n: number }>(

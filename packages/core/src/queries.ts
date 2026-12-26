@@ -158,16 +158,20 @@ export const COUNTED_SQL =
 /** What a transaction is called on screen: the merchant if known, else the description. */
 export const LABEL_SQL = "COALESCE(t.merchant_raw, t.description_raw)";
 
-/** Waiting in Review: has unreviewed reasons, or carries an open flag. */
+/** Carries a flag the user hasn't taken off ("disputed" is from before there was only one kind). */
+export const FLAGGED_SQL = "COALESCE(t.flag, '') IN ('suspicious', 'disputed')";
+
+/** Open in Review: has unreviewed reasons, or carries a flag. */
 export const IN_REVIEW_SQL =
   "((t.review_reasons IS NOT NULL AND t.reviewed_at IS NULL) OR t.flag IN ('suspicious', 'disputed'))";
 
 const REVIEW_TAB_SQL: Record<ReviewTab, string> = {
-  all: IN_REVIEW_SQL,
+  // Flagged charges have their own tab and stay out of the main queue.
+  all: `(t.review_reasons IS NOT NULL AND t.reviewed_at IS NULL AND NOT ${FLAGGED_SQL})`,
   large: `(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"large"%' OR t.review_reasons LIKE '%"unusual"%'))`,
   unfamiliar: `(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"unfamiliar"%' OR t.review_reasons LIKE '%"duplicate"%'))`,
   uncategorized: `(t.reviewed_at IS NULL AND t.review_reasons LIKE '%"uncategorized"%')`,
-  flagged: "t.flag IN ('suspicious', 'disputed')",
+  flagged: FLAGGED_SQL,
   claude: "t.for_claude_at IS NOT NULL",
   recent: "t.reviewed_at IS NOT NULL",
 };

@@ -64,7 +64,7 @@ interface Batch {
   changeIds: string[];
 }
 
-const FLAGS = new Set(["suspicious", "disputed", "resolved"]);
+const FLAGS = new Set(["suspicious", "resolved"]);
 const KINDS = new Set<string>(["internal_transfer", "card_payment", "investment_contribution"]);
 
 async function inBatch<T>(deps: Deps, actor: Actor, tool: string, work: (batch: Batch) => Promise<T>): Promise<T> {
@@ -177,7 +177,7 @@ export interface TransactionPatch {
   claude_note?: string | null;
   /** true hands it to Claude to file from Dan's note; false means Claude has. */
   for_claude?: boolean;
-  flag?: "suspicious" | "disputed" | "resolved" | null;
+  flag?: "suspicious" | "resolved" | null;
   /** Leave it out of every total. */
   excluded?: boolean;
   /** The full set of tags; replaces what is there. */

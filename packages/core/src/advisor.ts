@@ -588,15 +588,15 @@ export async function needsYou(db: SqlDriver, today: string, now: Date): Promise
       id: "review:flagged",
       source: "review",
       title: `${counts.flagged} flagged charge${counts.flagged === 1 ? "" : "s"} to settle`,
-      why: "Charges you marked suspicious or disputed stay here until they're resolved.",
-      action: "Check each with the bank, then mark it resolved.",
+      why: "Charges you flagged stay here until you unflag them.",
+      action: "Check each with the bank, then unflag it.",
       priority: "high",
       due_on: null,
       link: "/review?tab=flagged",
       since: null,
     });
   }
-  const forYou = counts.all - counts.flagged;
+  const forYou = counts.all;
   if (forYou > 0) {
     items.push({
       id: "review:all",

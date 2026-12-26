@@ -31,7 +31,7 @@ Nobody can answer questions during these runs. Everything needed is in the repo.
 
 ## Finance Hub: cruise queue
 
-**Order:** B1 to B4 first, then B13 to B15, because each makes totals wrong or loses data. Then F1, R1 to R3 (the second table), B5 to B12, B16 to B23, and F2 to F11. This order is newer than the one in a run's instructions, so it wins.
+**Order:** B1 to B4 first, then B13 to B15, because each makes totals wrong or loses data. Then F1, R1 to R3 (the second table), B5 to B12, B16 to B23, and F2, F12 and F3 to F11. This order is newer than the one in a run's instructions, so it wins.
 
 **Goal:** the advisor's watchers for tax moves and deadlines (M11), receipt matching that isn't only Amazon (M12, code only), and subscription findings (M13).
 
@@ -89,6 +89,8 @@ Each was reproduced on commit `e046ad1` with made-up data, except where it says 
 | B22 | **The rule form ignores an amount it can't read.** `packages/web/src/components/rules.tsx:37` turns "20 dollars" or "-5" into no limit, so a rule meant for charges up to $20 matches every amount, and Save stays on (the preview count is the only hint). Clearing Priority gives 0 (`:94`), so the rule runs before all others, where a new rule should get the default. **Fix:** use `parseDollars`, mark the field and turn Save off when the text isn't an amount, and leave a blank priority out. | Tests: "20 dollars" and "-5" are refused with a message, blank means no limit, and a blank priority sends none. | 0.5 |
 | B23 | **Two wrong figures on the money pages.** (a) `packages/web/src/pages/Spending.tsx:26` drops categories where refunds beat charges, but the total counts them. With $5,000 of income, $3,000 of groceries and a $500 travel refund, Spent is $2,500, groceries show as 120% of it, and "Where the money went" sends $5,500 out of $5,000. (b) `packages/web/src/components/wealth.tsx:101` opens an overdrawn manual account without its minus sign, so a cash account at -$50, opened and saved, becomes +$50 (loans and cards are fine, the server makes those negative). (Traced, not run in a browser.) **Fix:** (a) show net refunds as their own line and as money in on the flow chart; (b) keep the sign except for loans and cards. | Tests: both sides of the flow add up when a category has a net refund, no share is over 100%, and saving an overdrawn account unchanged keeps it negative. | 0.5 |
 
+| F12 | **Giving, and employer matches.** Details below, "F12 in detail" | Tests cover the match life cycle, the yearly deduction limit, undo, and a gift with no bank charge yet; the demo shows a gift at each stage; the page reads well at three widths | 1.5 |
+
 **Leave out:** the Insights page, M14, M15, the cash target in M13, anything needing Gmail or Calendar. The Venmo import is already built (`packages/core/src/p2p/venmo.ts`).
 
 ### F11 in detail: record how advice turned out
@@ -103,7 +105,19 @@ Each was reproduced on commit `e046ad1` with made-up data, except where it says 
 
 Money in whole cents. Every write can be undone.
 
-**Size:** 17.5% for F1 to F11 and 13.5% for B1 to B23. The lint error in the older notes is already fixed, and CI is green.
+### F12 in detail: giving, and employer matches
+
+**Problem.** Gifts to charity show up only as charges. Nothing says which have a receipt, how much of the year's deduction is used, or whether an employer match was requested and paid, so a match can be forgotten.
+
+1. A migration adds `gifts`: person, charity, date, amount, optional EIN, the charge (`transaction_id`) and receipt (`document_id`) when known, and the match: `match_status` (`none`, `to_request`, `requested`, `paid`, `declined`), `match_cents`, `match_requested_on`, `match_paid_on`, `match_due_on`, note.
+2. A charge filed under Charity proposes a gift. A gift entered first links to its charge when that posts (same amount, within 10 days; two that fit are left for the owner). A receipt already in documents can be attached.
+3. MCP tools with typed fields: list gifts, save a gift, update its match. Undo works on each.
+4. A Giving card: this year's gifts with charity, amount, receipt and match stage; totals given and matched; progress to the year's deduction limit for people who don't itemize, from the tax params with its IRS source. One click moves a match to its next stage.
+5. A Needs you item while a match is waiting to be requested, and another when a requested one hasn't been paid after 90 days. Both go away when the stage changes.
+
+The match is never the giver's income or deduction, so it stays out of spending, income and the tax estimate.
+
+**Size:** 19% for F1 to F12 and 13.5% for B1 to B23. The lint error in the older notes is already fixed, and CI is green.
 
 ## Finance Hub: check the retirement math
 

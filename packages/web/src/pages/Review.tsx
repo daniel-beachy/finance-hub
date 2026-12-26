@@ -21,8 +21,7 @@ const KEYS: Record<Tab, [string, string][]> = {
   all: [
     ["j k", "move"],
     ["n", "note"],
-    ["↵", "send note to Claude"],
-    ["e", "looks right"],
+    ["↵ e", "send to Claude"],
     ["f", "flag"],
     ["a", "always ask me"],
     ["c", "pick a category"],
@@ -35,9 +34,9 @@ const KEYS: Record<Tab, [string, string][]> = {
   flagged: [
     ["j k", "move"],
     ["n", "note"],
+    ["↵ e", "send to Claude"],
+    ["f", "unflag"],
     ["c", "pick a category"],
-    ["r", "resolved"],
-    ["d", "disputed"],
   ],
   recent: [
     ["j k", "move"],
@@ -102,26 +101,27 @@ export function Review() {
     if (!current) return;
     const note = typedNote();
     draft.current = null;
-    update.mutate({ id: current.transaction.id, patch: note === undefined || p.note !== undefined ? p : { ...p, note } });
+    // Picking a category with a note half typed is still an answer, so Claude gets the note too.
+    const send = note && p.category_id !== undefined ? { for_claude: true, reviewed: true } : {};
+    update.mutate({ id: current.transaction.id, patch: note === undefined || p.note !== undefined ? p : { ...p, note, ...send } });
   };
   const uncategorized = (t: { category_id: string | null }) => !t.category_id || t.category_id === "uncategorized.uncategorized";
   const actions = {
-    confirm: () => {
+    send: () => {
       if (tab === "claude" || tab === "recent") return;
       const t = current?.transaction;
-      // With no category there's nothing to call right: the note goes to Claude, and with no note, ask for one.
-      if (!flagged && t && uncategorized(t)) {
-        const typed = typedNote();
-        const note = typed === undefined ? t.note?.trim() : typed;
-        if (note) sendNote(note);
-        else noteRef.current?.focus();
-        return;
-      }
-      patch(flagged ? { flag: "resolved", reviewed: true } : { reviewed: true });
+      if (!t) return;
+      const typed = typedNote();
+      const note = typed === undefined ? t.note?.trim() : typed;
+      if (note) sendNote(note);
+      // Nothing to pass on: keep the category it has, or ask for a note when it has none.
+      else if (uncategorized(t)) noteRef.current?.focus();
+      else patch({ reviewed: true });
     },
-    flag: () => patch({ flag: "suspicious" }),
-    dispute: () => patch({ flag: "disputed" }),
-    resolve: () => patch({ flag: "resolved", reviewed: true }),
+    toggleFlag: () => {
+      if (tab === "claude" || tab === "recent") return;
+      patch({ flag: flagged ? null : "suspicious" });
+    },
     putBack: () => (tab === "claude" || tab === "recent") && patch({ reviewed: false, for_claude: false }),
     toggleAlways: () => {
       const t = current?.transaction;
@@ -162,12 +162,10 @@ export function Review() {
       const handlers: Record<string, () => void> = {
         j: () => setIndex((i) => Math.min(i + 1, count - 1)),
         k: () => setIndex((i) => Math.max(Math.min(i, count - 1) - 1, 0)),
-        e: act.confirm,
+        e: act.send,
         c: act.pick,
         n: () => noteRef.current?.focus(),
-        f: act.flag,
-        d: act.dispute,
-        r: act.resolve,
+        f: act.toggleFlag,
         u: act.putBack,
         a: act.toggleAlways,
       };
@@ -186,7 +184,7 @@ export function Review() {
     <>
       <PageHeader
         title="Review"
-        sub="Claude files what it can and leaves you only what it can't tell. Say what it was in a note and press Enter: Claude files it. If the category is already right, press Looks right and it's done; Claude doesn't look again."
+        sub="Claude files what it can and leaves you only what it can't tell. Say what a charge was in a note and send it: Claude files it on its next run. With no note, sending keeps the category it has."
       />
 
       <div className="mb-3 flex flex-wrap gap-1" role="tablist">
@@ -315,23 +313,14 @@ export function Review() {
                             <button type="button" className="btn" onClick={() => patch({ reviewed: false, for_claude: false })}>
                               {handedOver ? "Take back" : "Put back in Review"}
                             </button>
-                          ) : isFlagged ? (
-                            <button type="button" className="btn btn-primary" onClick={actions.resolve}>
-                              <CheckIcon /> Resolved
-                            </button>
                           ) : (
-                            <button type="button" className="btn btn-primary" onClick={actions.confirm}>
-                              <CheckIcon /> {uncategorized(t) ? "Send to Claude" : "Looks right"}
+                            <button type="button" className="btn btn-primary" onClick={actions.send}>
+                              <CheckIcon /> Send to Claude
                             </button>
                           )}
-                          {!handedOver && !done && t.flag !== "suspicious" && (
-                            <button type="button" className="btn" onClick={actions.flag}>
-                              <FlagIcon /> Flag
-                            </button>
-                          )}
-                          {!handedOver && !done && t.flag !== "disputed" && (
-                            <button type="button" className="btn" onClick={actions.dispute}>
-                              Disputed
+                          {!handedOver && !done && (
+                            <button type="button" className="btn" onClick={actions.toggleFlag}>
+                              <FlagIcon /> {isFlagged ? "Unflag" : "Flag"}
                             </button>
                           )}
                         </div>
@@ -374,7 +363,7 @@ export function Review() {
                           </fieldset>
                         )}
                         {handedOver && <p className="text-xs text-muted">Claude files these on its next run and tidies the note.</p>}
-                        {isFlagged && <p className="text-xs text-muted">Flagged charges stay here until you mark them resolved.</p>}
+                        {isFlagged && <p className="text-xs text-muted">Flagged charges stay here, out of the main list, until you unflag them.</p>}
                       </div>
                     </div>
                   )}

@@ -26,7 +26,7 @@ export interface TransactionPatch {
   /** Hand it to Claude to file from the note (true), or take it back (false). */
   for_claude?: boolean;
   claude_note?: string | null;
-  flag?: "suspicious" | "disputed" | "resolved" | null;
+  flag?: "suspicious" | null;
   excluded?: boolean;
 }
 
@@ -35,10 +35,10 @@ function describePatch(patch: TransactionPatch, categories: CategoryView[]): str
   if (patch.category_id) return `Moved to ${categories.find((c) => c.id === patch.category_id)?.name ?? "category"}`;
   if (patch.for_claude === true) return "Sent to Claude";
   if (patch.for_claude === false && patch.reviewed === false) return "Back in Review";
-  if (patch.reviewed === true) return "Marked reviewed";
+  if (patch.reviewed === true) return "Done, category kept";
   if (patch.reviewed === false) return "Back in Review";
   if (patch.flag === "suspicious") return "Flagged";
-  if (patch.flag === "resolved") return "Marked resolved";
+  if (patch.flag === null) return "Unflagged";
   if (patch.note !== undefined) return patch.note ? "Note saved" : "Note removed";
   if (patch.excluded !== undefined) return patch.excluded ? "Left out of totals" : "Counted in totals";
   return "Saved";
