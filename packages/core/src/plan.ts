@@ -360,7 +360,7 @@ export async function retirementDefaults(db: SqlDriver, today: string, profile?:
     const recent = await recentSpending(db, today);
     if (recent) {
       spending = recent.annual_cents;
-      sources.retirementSpendingCents = `Average spending over ${recent.months.length} complete month(s) on file (${recent.months[0]} to ${recent.months.at(-1)}), times 12.`;
+      sources.retirementSpendingCents = `Average spending over ${recent.months.length} complete month${recent.months.length === 1 ? "" : "s"} on file (${recent.months[0]} to ${recent.months.at(-1)}), times 12.`;
     } else {
       spending = 0;
       missing.push("retirement_spending_cents");
@@ -426,6 +426,7 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   const missing: string[] = [];
   if (!TAX_YEARS.includes(year)) missing.push(`tax parameters for ${year}`);
   let tax: TaxProfile | null = p.tax && p.tax.earners.length ? p.tax : null;
+  const entered = tax !== null;
   let esppSold = 0;
   if (tax) sources.earners = "Entered in the profile from pay stubs.";
   else if (facts.payroll.length) {
@@ -460,8 +461,8 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   const state = p.state ?? facts.state;
   if (!state) missing.push("state");
   const earners: EarnerInput[] = tax.earners.map((e) => ({ ...e }));
-  // RSU vests still to come this year, at the latest price, for the first earner if none were entered.
-  if (earners[0] && !earners[0].rsuVests && !facts.payroll.length) {
+  // RSU vests still to come this year, at the latest price, for the first earner if none were entered (pay stubs bring their own).
+  if (earners[0] && !earners[0].rsuVests && entered) {
     const equity = await equityView(db, today);
     const rest = equity.upcoming.filter((v) => v.date.startsWith(String(year)) && v.date > today).reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
     if (rest > 0) {

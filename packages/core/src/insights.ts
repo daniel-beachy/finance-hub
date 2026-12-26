@@ -1,5 +1,6 @@
 import { uncheckedCount } from "./agentCheck.ts";
 import type { SqlDriver } from "./db/driver.ts";
+import { type MoneyFlow, moneyFlow } from "./moneyFlow.ts";
 import { COUNTED_SQL, FLAGGED_SQL, IN_REVIEW_SQL, LABEL_SQL, listTransactions, netWorth, type TransactionView } from "./queries.ts";
 import { addDays } from "./util/money.ts";
 
@@ -80,6 +81,8 @@ export interface SpendingBreakdown {
   previous_spending_cents: number;
   categories: CategoryTotal[];
   merchants: MerchantTotal[];
+  /** The same period as a flow, from take-home pay and, when pay stubs cover it, from full pay. */
+  flow: MoneyFlow;
 }
 
 export async function totalsByCategory(db: SqlDriver, from: string, to: string): Promise<CategoryTotal[]> {
@@ -117,6 +120,7 @@ export async function spendingBreakdown(db: SqlDriver, from: string, to: string)
     previous_spending_cents: -(previous[0]?.total ?? 0),
     categories,
     merchants,
+    flow: await moneyFlow(db, from, to, categories),
   };
 }
 

@@ -33,6 +33,7 @@ export * from "./import/importer.ts";
 export * from "./import/ofx.ts";
 export * from "./import/types.ts";
 export * from "./insights.ts";
+export * from "./moneyFlow.ts";
 export * from "./mcp/reports.ts";
 export * from "./mcp/server.ts";
 export * from "./mcp/sql.ts";

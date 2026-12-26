@@ -336,7 +336,7 @@ function Assumptions({ sources, items }: { sources: Record<string, string>; item
   // Each source is named, so "Entered in the profile." says which input it was; repeated sentences show once.
   const name = (key: string) => {
     const words = key.replace(/Cents$/, "").replace(/([A-Z])/g, " $1").toLowerCase().trim();
-    return words.charAt(0).toUpperCase() + words.slice(1);
+    return (words.charAt(0).toUpperCase() + words.slice(1)).replace(/\b(rsu|espp|hsa|ira)\b/gi, (w) => w.toUpperCase());
   };
   const entries = Object.entries(sources).map(([k, v]) => `${name(k)}: ${v.charAt(0).toLowerCase()}${v.slice(1)}`);
   const all = [...new Set([...entries, ...items])];

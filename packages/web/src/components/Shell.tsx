@@ -53,7 +53,7 @@ const PRIVATE_PATHS = ["/net-worth", "/investments", "/plan", "/accounts", "/doc
 
 /**
  * Privacy mode blurs net worth, balances, investments and the plan, so the hub can be shown to
- * someone. Spending, transactions, budget and Review stay as they are. Remembered on this device.
+ * someone. Spending (all but the full-pay chart), transactions, budget and Review stay as they are. Remembered on this device.
  */
 function usePrivacy(): [boolean, () => void] {
   const [on, setOn] = useState(() => document.documentElement.dataset.private === "on");

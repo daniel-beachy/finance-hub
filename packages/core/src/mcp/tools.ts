@@ -11,7 +11,7 @@ import { documentText, listDocuments } from "../documents/importer.ts";
 import { DOCUMENT_KINDS, type DocumentKind } from "../documents/types.ts";
 import { stockRoutine } from "../equity.ts";
 import { InvalidInput } from "../errors.ts";
-import { cashFlowByMonth, monthOf, netWorthHistory, overview, shiftMonth } from "../insights.ts";
+import { cashFlowByMonth, monthOf, netWorthHistory, overview, shiftMonth, spendingBreakdown } from "../insights.ts";
 import {
   type BenefitInput,
   categorizeTransactions,
@@ -316,6 +316,14 @@ const READ: ToolDef[] = [
         kind: str(a, "kind") as SummaryKind | undefined,
         limit: int(a, "limit"),
       }),
+  },
+  {
+    name: "money_flow",
+    description:
+      "Where income went in a date range, from pay before anything comes out of it. full (from pay stubs): sources (salary, bonus, stock, employer match, other income), direct (taxes, 401(k), HSA, ESPP and the rest taken before the bank) and bank (spending groups and what was saved). take_home counts only what reached the bank. full is null when no pay stub covers the range. Amounts are positive cents and both sides add up. notes say what's missing: pay with no stub, pay from before the bank data starts, or taxes that are withheld amounts because that year's return isn't in.",
+    inputSchema: object({ from: S.date("First date, inclusive"), to: S.date("Last date, inclusive") }, ["from", "to"]),
+    readOnly: true,
+    run: async (ctx, a) => (await spendingBreakdown(ctx.read, date(a, "from", true)!, date(a, "to", true)!)).flow,
   },
   {
     name: "cash_flow",

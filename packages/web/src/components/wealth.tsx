@@ -11,6 +11,11 @@ export function parseDollars(text: string): number | null {
   return negative ? -cents : cents;
 }
 
+/** A balance as typed in an editor. A loan or card shows what's owed, without a sign; anything else keeps its minus. */
+export function amountText(cents: number, debt = false): string {
+  return ((debt ? Math.abs(cents) : cents) / 100).toFixed(2);
+}
+
 export const ASSET_CLASS_OPTIONS: [string, string][] = [
   ["us_stock", "US stocks"],
   ["intl_stock", "International stocks"],
@@ -83,6 +88,7 @@ export function Meter({ value, limit, tone = "series-1" }: { value: number; limi
 /** A small inline amount editor: type, Enter to save, Escape to cancel. */
 export function AmountForm({
   initial,
+  debt,
   label,
   busy,
   withDate,
@@ -91,6 +97,7 @@ export function AmountForm({
   onCancel,
 }: {
   initial: number | null;
+  debt?: boolean;
   label: string;
   busy: boolean;
   withDate?: boolean;
@@ -98,7 +105,7 @@ export function AmountForm({
   onSave: (cents: number, asOf: string) => void;
   onCancel: () => void;
 }) {
-  const [text, setText] = useState(initial === null ? "" : (Math.abs(initial) / 100).toFixed(2));
+  const [text, setText] = useState(initial === null ? "" : amountText(initial, debt));
   const [asOf, setAsOf] = useState(today);
   const cents = parseDollars(text);
   return (

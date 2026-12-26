@@ -23,7 +23,7 @@ let demoProfile: Awaited<ReturnType<typeof getPlanProfile>>;
 
 beforeEach(async () => {
   ({ deps } = await makeDeps(undefined));
-  await generateDemoData(deps.db, { months: 4, asOf: TODAY });
+  await generateDemoData(deps.db, { months: 4, asOf: TODAY, payStubs: false });
   // Start from an empty profile; the demo's own is checked on its own below.
   demoProfile = await getPlanProfile(deps.db);
   await deps.db.run("DELETE FROM settings WHERE key = 'plan_profile'");
@@ -130,6 +130,9 @@ describe("projections on real inputs", () => {
 
 describe("the demo's profile", () => {
   it("is complete, so every card has numbers", async () => {
+    // The demo as shipped, pay stubs included.
+    ({ deps } = await makeDeps(undefined));
+    await generateDemoData(deps.db, { months: 4, asOf: TODAY });
     await setPlanProfile(deps, demoProfile);
     const p = await planInputs(deps.db, TODAY);
     expect(p.retirement.missing).toEqual([]);

@@ -249,6 +249,7 @@ function AccountSettings({ account: a, today }: { account: Row; today: string })
         (balance ? (
           <AmountForm
             initial={a.current_cents}
+            debt={a.type === "loan" || a.type === "credit"}
             label={`New balance for ${a.name}`}
             busy={edit.isPending}
             withDate

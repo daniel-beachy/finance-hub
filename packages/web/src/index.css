@@ -115,6 +115,10 @@ html[data-shell="mac"] .fh-top {
 html[data-private="on"] .fh-private :is(.num, svg text, input) {
   filter: blur(7px);
 }
+/* The flow chart's hover labels carry amounts, and a tooltip can't be blurred. */
+html[data-private="on"] .fh-private .fh-flow path {
+  pointer-events: none;
+}
 
 body {
   background: var(--page);

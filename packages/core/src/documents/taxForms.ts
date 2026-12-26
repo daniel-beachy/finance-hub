@@ -3,13 +3,14 @@ import { DocumentParseError, type DocumentParser, type ParsedDocument } from "./
 /**
  * Brokerage and plan tax forms, read box by box: 1099-R (retirement plan
  * distributions), 5498 (IRA contributions), 5498-SA (HSA contributions), a
+ * filed federal return's Form 1040 (total tax, payments, refund or balance), a
  * broker's consolidated 1099 (dividends, interest and sales), and a broker's
  * tax summary export (the same numbers so far this year, as a CSV). Written
  * against Fidelity's layouts; the box labels are the IRS's, so other brokers'
  * forms often read too.
  */
 
-export type TaxFormType = "1099-R" | "5498" | "5498-SA" | "1099" | "tax_summary";
+export type TaxFormType = "1040" | "1099-R" | "5498" | "5498-SA" | "1099" | "tax_summary";
 
 export interface ParsedTaxForm {
   form: TaxFormType;
@@ -57,6 +58,13 @@ export const BOX_LABELS: Record<string, string> = {
   long_term_gain: "Net long-term gain or loss",
   short_term_gain_adjusted: "Net short-term gain or loss, basis adjusted for stock plan income",
   long_term_gain_adjusted: "Net long-term gain or loss, basis adjusted for stock plan income",
+  adjusted_gross_income: "Adjusted gross income (Form 1040, line 11)",
+  taxable_income: "Taxable income (line 15)",
+  total_tax: "Total tax (line 24)",
+  total_payments: "Total payments and withholding (line 33)",
+  refund: "Refunded to you (line 35a)",
+  overpaid: "Overpaid (line 34)",
+  owed: "Amount owed (line 37)",
 };
 
 const MONEY = /-?\$?-?\d[\d,]*\.\d\d\b/g;
@@ -249,6 +257,51 @@ function parseConsolidated(text: string, filename: string): ParsedTaxForm {
   return { form: "1099", tax_year: year, payer: /Fidelity/i.test(text) ? "Fidelity" : null, account_mask: lastFour(account), account_label: null, year_to_date: false, as_of: null, boxes, codes: [] };
 }
 
+/**
+ * An amount on Form 1040: the line's words, dot leaders, the line number again,
+ * then whole dollars. Lines are found by their words, since the numbers move
+ * between years. Null when the line is blank or missing.
+ */
+function line1040(text: string, words: RegExp): number | null {
+  for (const line of text.split("\n")) {
+    const m = words.exec(line);
+    if (!m) continue;
+    // After the words come notes and dots, then "24    12,345." with the line number first.
+    const tail = line.slice(m.index + m[0].length).replace(/(?:\s\.){2,}|\.{2,}/g, " ");
+    const amount = /(?:^|\s)\d{1,2}[a-z]?\s+(-|\()?\$?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d\d)?)?\)?\s*$/.exec(tail);
+    if (amount) return (amount[1] ? -1 : 1) * (Number(amount[2]!.replace(/,/g, "")) * 100 + Number(amount[3] ?? 0));
+  }
+  return null;
+}
+
+const TOTAL_TAX = /This is your total tax/i;
+
+/** A filed Form 1040 with its total tax filled in. A draft marked "do not file", or a blank form, isn't one. */
+function is1040(text: string): boolean {
+  return /U\.?S\.? Individual Income Tax Return/i.test(text) && !/DO NOT FILE|DRAFT AS OF/i.test(text) && line1040(text, TOTAL_TAX) !== null;
+}
+
+function parse1040(text: string, filename: string): ParsedTaxForm {
+  const year = Number(
+    /U\.?S\.? Individual Income Tax Return\s+(20\d\d)/i.exec(text)?.[1] ?? /Form 1040 \((20\d\d)\)/.exec(text)?.[1] ?? /Dec\. 31, (20\d\d)/.exec(text)?.[1] ?? /(20\d\d)/.exec(filename)?.[1] ?? 0,
+  );
+  if (!year) throw new DocumentParseError("No tax year on the Form 1040.");
+  const boxes: Record<string, number> = {};
+  put(boxes, "adjusted_gross_income", line1040(text, /This is your adjusted gross income/i));
+  put(boxes, "taxable_income", line1040(text, /This is your taxable income/i));
+  put(boxes, "total_tax", line1040(text, TOTAL_TAX));
+  put(boxes, "total_payments", line1040(text, /These are your total payments/i));
+  put(boxes, "overpaid", line1040(text, /This is the amount you overpaid/i));
+  put(boxes, "refund", line1040(text, /you want refunded to you/i));
+  put(boxes, "owed", line1040(text, /This is the amount you owe\b/i));
+  // The return's own sum: tax = payments + owed - overpaid. A misread line breaks it (an estimated-tax penalty only raises what's owed).
+  const { total_tax = 0, total_payments, overpaid = 0, owed = 0 } = boxes;
+  if (total_payments === undefined || total_payments + owed - overpaid < total_tax - 100 || (owed === 0 && Math.abs(total_payments - overpaid - total_tax) > 100)) {
+    throw new DocumentParseError("The Form 1040's tax, payments and refund or balance don't add up as read, so its numbers weren't used.");
+  }
+  return { form: "1040", tax_year: year, payer: null, account_mask: null, account_label: null, year_to_date: false, as_of: null, boxes, codes: [] };
+}
+
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
 /** A broker's tax summary export: "Description,Amount" rows, the same numbers a 1099 will carry. */
@@ -297,6 +350,8 @@ const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("e
 export function taxFormTitle(f: ParsedTaxForm): string {
   const acct = f.account_mask ? ` ··${f.account_mask}` : "";
   switch (f.form) {
+    case "1040":
+      return `Federal tax return ${f.tax_year}`;
     case "1099-R":
       return `1099-R ${f.tax_year}, ${f.account_label ?? "plan"}: ${money(f.boxes.gross ?? 0)}${f.codes.length ? ` (code ${f.codes.join("")})` : ""}`;
     case "5498":
@@ -313,6 +368,10 @@ export function taxFormTitle(f: ParsedTaxForm): string {
 function detectForm(text: string): TaxFormType | null {
   const head = text.slice(0, 6000);
   if (/^﻿?Description,Amount/.test(text) && />>\s*Total Income/.test(text)) return "tax_summary";
+  // Before the rest: a full return's PDF carries copies of other forms too.
+  if (is1040(text)) return "1040";
+  // A draft or blank return isn't one of the forms stapled to it either.
+  if (/Individual Income Tax Return/i.test(head)) return null;
   if (/TAX REPORTING STATEMENT/.test(head) && /Form 1099-(?:DIV|INT|B)\b|1099-B Section/.test(text)) return "1099";
   if (/Form 5498-SA\b/.test(head) && /HSA Contributions/i.test(head)) return "5498-SA";
   if (/Form 5498\b/.test(head) && /IRA Contribution Information/.test(head)) return "5498";
@@ -328,7 +387,9 @@ export const taxFormParser: DocumentParser = {
     const text = pages.join("\n");
     const type = detectForm(text);
     const form =
-      type === "1099-R"
+      type === "1040"
+        ? parse1040(text, filename)
+        : type === "1099-R"
         ? parse1099R(text, filename)
         : type === "5498"
           ? parse5498(text, filename)
@@ -340,13 +401,14 @@ export const taxFormParser: DocumentParser = {
                 ? parseTaxSummary(text, filename)
                 : null;
     if (!form) throw new DocumentParseError("Not a tax form this reads.");
-    const kind = form.form === "1099-R" || form.form === "1099" ? "1099" : form.form === "tax_summary" ? "tax_form" : "5498";
+    const kind = form.form === "1040" ? "tax_return" : form.form === "1099-R" || form.form === "1099" ? "1099" : form.form === "tax_summary" ? "tax_form" : "5498";
     return {
       parser: "tax_form",
       kind,
       title: taxFormTitle(form),
       issuer: form.payer,
-      person_name: recipientName(text.split("\n")),
+      // A return can be a couple's, so it belongs to the household.
+      person_name: form.form === "1040" ? null : recipientName(text.split("\n")),
       doc_date: form.as_of,
       year: form.tax_year,
       tax_form: form,

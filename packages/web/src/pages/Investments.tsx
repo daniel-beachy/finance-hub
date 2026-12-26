@@ -84,16 +84,17 @@ function Positions({ data }: { data: InvestmentsData }) {
                 {positions.length === 0 ? (
                   <p className="px-4 pt-1 text-xs text-faint">{a.balance_cents > 0 ? "No positions reported; counted as Other." : "Empty."}</p>
                 ) : (
-                  <ul className="mt-1 text-[13px]">
+                  <ul className="@container mt-1 text-[13px]">
                     {positions.map((p) => (
-                      <li key={p.security_id} className="flex items-baseline gap-2 px-4 py-0.5">
+                      <li key={p.security_id} className="flex flex-wrap items-baseline gap-x-2 px-4 py-0.5 @md:flex-nowrap">
                         <span className="w-16 shrink-0 truncate font-mono text-[12px]" title={p.ticker ?? undefined}>
                           {p.ticker ?? "—"}
                         </span>
-                        <span className="min-w-0 flex-1 truncate text-xs text-muted" title={p.security_name ?? undefined}>
+                        {/* In a narrow card the name gets its own line under the ticker. */}
+                        <span className={`order-last basis-full text-xs text-muted @md:order-none @md:min-w-0 @md:flex-1 @md:basis-0 @md:truncate ${p.security_name ? "" : "hidden @md:block"}`} title={p.security_name ?? undefined}>
                           {p.security_name}
                         </span>
-                        <span className="shrink-0 text-xs">
+                        <span className="ml-auto shrink-0 text-xs">
                           {editing === `${a.id}:${p.security_id}` ? (
                             <select
                               className="field !py-0.5 text-xs"
@@ -127,7 +128,7 @@ function Positions({ data }: { data: InvestmentsData }) {
                             </button>
                           )}
                         </span>
-                        <span className="num w-20 shrink-0 text-right">{money(p.value_cents, { whole: true })}</span>
+                        <span className="num min-w-14 shrink-0 text-right @md:w-20">{money(p.value_cents, { whole: true })}</span>
                       </li>
                     ))}
                   </ul>
@@ -245,11 +246,11 @@ function Equity({ equity, routine, today }: { equity: EquityView; routine: Stock
       {equity.upcoming.length > 0 && (
         <div className="px-4 pt-2">
           <div className="eyebrow">Next 12 months</div>
-          <ul className="mt-1">
+          <ul className="@container mt-1">
             {equity.upcoming.map((v) => (
-              <li key={`${v.grant_id}-${v.date}`} className="flex items-baseline justify-between gap-3 py-0.5 text-[13px]">
+              <li key={`${v.grant_id}-${v.date}`} className="flex flex-wrap items-baseline justify-between gap-x-3 py-0.5 text-[13px] @xs:flex-nowrap">
                 <span className="num w-20 shrink-0 text-xs text-muted">{shortDate(v.date, today)}</span>
-                <span className="min-w-0 flex-1">
+                <span className="order-last min-w-0 basis-full @xs:order-none @xs:flex-1 @xs:basis-0">
                   {v.ticker} <span className="text-xs text-muted">{v.label}</span>
                 </span>
                 <span className="num shrink-0 text-xs">

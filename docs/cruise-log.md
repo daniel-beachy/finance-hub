@@ -8,4 +8,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-26 04:00 UTC | done | - | Migration 0021 is taken too (`agent_check`); the next one is 0022.
 
+2026-12-26 18:45 UTC | done | B23 | Fixed in the owner's own session, both parts. No migration used; the next one is still 0022. The Spending page's chart now draws `flow` from `packages/core/src/moneyFlow.ts`.
+
 ## For the owner

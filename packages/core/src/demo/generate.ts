@@ -26,6 +26,8 @@ export interface DemoOptions {
   /** Last day of data, YYYY-MM-DD. */
   asOf?: string;
   months?: number;
+  /** Pay stubs for the payroll deposits (default true). Off, it's a household whose stubs aren't in yet. */
+  payStubs?: boolean;
 }
 
 export interface DemoSummary {
@@ -290,6 +292,9 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   // split at asOf as a pay stub would show it.
   const done = Number(asOf.slice(5, 7)) / 12;
   const split = (yearly: number) => ({ toDateCents: Math.round(yearly * done), restOfYearCents: Math.round(yearly * (1 - done)) });
+  // "Me" is paid by the same stubs buildPaychecks writes: 26 a year.
+  const paid = txs.filter((t) => t.category === "income.paycheck" && t.date.startsWith(asOf.slice(0, 4)));
+  const perStub = (cents: number) => ({ toDateCents: cents * paid.length, restOfYearCents: cents * (26 - paid.length) });
   await setSetting(db, PLAN_PROFILE_SETTING, {
     ...DEFAULT_PLAN_PROFILE,
     birth_year: 1991,
@@ -297,10 +302,10 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
     state: "CO",
     retirement_age: 58,
     social_security: { annual_benefit_cents: 3_600_000, start_age: 67 },
-    annual_savings: { taxableCents: 1_200_000, traditionalCents: 2_100_000, rothCents: 1_400_000, hsaCents: 600_000 },
+    annual_savings: { taxableCents: 1_200_000, traditionalCents: 2_850_000, rothCents: 600_000, hsaCents: 475_000 },
     tax: {
       earners: [
-        { label: "Me", regularPay: split(18_000_000), traditional401k: split(1_500_000), hsaPayroll: split(400_000), federalWithholdingToDateCents: Math.round(2_400_000 * done) },
+        { label: "Me", regularPay: perStub(STUB_GROSS), traditional401k: perStub(-STUB_401K), hsaPayroll: perStub(-STUB_HSA), federalWithholdingToDateCents: paid.reduce((n, t) => n - stubFederal(t.cents), 0) },
         { label: "Jordan", regularPay: split(9_500_000), traditional401k: split(600_000), federalWithholdingToDateCents: Math.round(950_000 * done) },
       ],
       interestCents: 60_000,
@@ -316,8 +321,75 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   // Claude's daily run has read everything but the last day's charges.
   await db.run("UPDATE transactions SET checked_at = ?, checked_category_id = category_id WHERE pending = 0 AND posted_date < ?", [stamp, addDays(asOf, -1)]);
   await buildAdvisor(db, asOf, newId);
+  if (options.payStubs !== false) await buildPaychecks(db, newId, stamp);
 
   return { accounts: ACCOUNTS.length + 2, transactions: txs.length, from: start, to: asOf };
+}
+
+const STUB_GROSS = 720_000;
+const STUB_401K = -57_600;
+const STUB_HSA = -15_400;
+/** Social Security, Medicare, state tax, the stock plan and medical. */
+const STUB_REST = -43_500 - 10_200 - 29_800 - 21_600 - 9_400;
+/** Federal tax on a stub: whatever is left between the fixed lines and the deposit. */
+const stubFederal = (depositCents: number) => depositCents - STUB_GROSS - STUB_401K - STUB_HSA - STUB_REST;
+
+/**
+ * A pay stub for every payroll deposit, so the flow chart can show full pay.
+ * Pay and deductions are fixed; federal tax takes up the deposit's variation,
+ * so each stub adds up to the cent. The yearly bonus has no stub, as when one
+ * hasn't been downloaded.
+ */
+async function buildPaychecks(db: SqlDriver, newId: () => string, stamp: string): Promise<void> {
+  const deposits = await db.all<{ id: string; posted_date: string; amount_cents: number }>(
+    "SELECT id, posted_date, amount_cents FROM transactions WHERE category_id = 'income.paycheck' AND parent_id IS NULL AND removed_at IS NULL ORDER BY posted_date, id",
+  );
+  if (!deposits.length) return;
+  const documentId = newId();
+  await db.run(
+    `INSERT INTO documents (id, sha256, kind, parser, person, issuer, doc_date, year, title, original_name, source, stored_path, pages, bytes, text, data, status, message, imported_at)
+     VALUES (?, 'demo-paystubs', 'paystub', 'demo', ?, 'Nimbus Labs', ?, ?, 'Nimbus Labs pay stubs, all in one file', 'nimbus-pay-stubs.pdf', NULL, '', ?, 0, NULL, NULL, 'parsed', NULL, ?)`,
+    [documentId, DEFAULT_OWNER_ID, deposits.at(-1)!.posted_date, Number(deposits.at(-1)!.posted_date.slice(0, 4)), deposits.length, stamp],
+  );
+  const ytd = new Map<string, number>();
+  let year = "";
+  for (const d of deposits) {
+    const first = d.posted_date.slice(0, 4) !== year;
+    if (first) {
+      year = d.posted_date.slice(0, 4);
+      ytd.clear();
+    }
+    const fixed: [string, string, string, number][] = [
+      ["Earnings", "Regular pay", "regular", STUB_GROSS],
+      ["Taxes", "Social Security", "ss_tax", -43_500],
+      ["Taxes", "Medicare", "medicare_tax", -10_200],
+      ["Taxes", "State income tax", "state_tax", -29_800],
+      ["Deductions", "401(k) pre-tax", "401k_pretax", STUB_401K],
+      ["Deductions", "HSA", "hsa", STUB_HSA],
+      ["Deductions", "Stock purchase plan", "espp", -21_600],
+      ["Deductions", "Medical", "health", -9_400],
+    ];
+    const federal = stubFederal(d.amount_cents);
+    const lines: [string, string, string, number][] = [
+      ...fixed,
+      ["Taxes", "Federal income tax", "federal_tax", federal],
+      ["Company paid", "401(k) match", "401k_match", 28_800],
+      ...(first ? ([["Company paid", "HSA contribution", "hsa_employer", 75_000]] as [string, string, string, number][]) : []),
+      ["Net pay", "Net pay", "net", d.amount_cents],
+    ];
+    for (const [, label, , cents] of lines) ytd.set(label, (ytd.get(label) ?? 0) + cents);
+    const taxable = STUB_GROSS + STUB_401K + STUB_HSA - 9_400;
+    ytd.set("taxable", (ytd.get("taxable") ?? 0) + taxable);
+    const id = newId();
+    await db.run(
+      `INSERT INTO paychecks (id, document_id, stub_key, person, employer, pay_date, period_start, period_end, gross_cents, net_cents, federal_taxable_cents, federal_taxable_ytd_cents, deposit_mask, transaction_id, created_at)
+       VALUES (?, ?, ?, ?, 'Nimbus Labs', ?, ?, ?, ?, ?, ?, ?, '4410', ?, ?)`,
+      [id, documentId, `demo-${d.posted_date}`, DEFAULT_OWNER_ID, d.posted_date, addDays(d.posted_date, -13), d.posted_date, STUB_GROSS, d.amount_cents, taxable, ytd.get("taxable")!, d.id, stamp],
+    );
+    for (const [n, [section, label, kind, cents]] of lines.entries()) {
+      await db.run("INSERT INTO paycheck_lines (paycheck_id, n, section, label, kind, current_cents, ytd_cents) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, n, section, label, kind, cents, ytd.get(label)!]);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -745,7 +817,7 @@ function buildBalances(rng: Rng, txs: Tx[], start: string, asOf: string): [Accou
 async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): Promise<void> {
   const at = (days: number, time = "13:05:00") => `${addDays(asOf, days)}T${time}.000Z`;
   const facts: [string, string, string, string, number][] = [
-    ["routine", "Payday", "Paid on the 15th and the last business day of the month.", "dan_said", 1],
+    ["routine", "Payday", "Paid every other Thursday.", "dan_said", 1],
     ["preference", "Briefs", "Only on days something needs me; keep them to five lines.", "dan_said", 1],
     ["preference", "Gas", "Always on the Harbor card for the 3% back.", "dan_said", 1],
     ["merchant", "Pine Street Market", "Groceries, but the deli counter is lunch out.", "learned", 0],
@@ -791,7 +863,7 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
       due_on: `${year}-12-31`,
       value_cents: 41_000,
       status: "briefed",
-      sources: ["Benefits summary 2026", "FSA balance on the last pay stub"],
+      sources: ["Benefits summary 2026", "FSA balance on the benefits site"],
       day: -9,
     },
     {
@@ -809,11 +881,10 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
     {
       key: "cash:checking-buffer",
       kind: "cash",
-      title: "$3,900 more in checking than a month of bills",
-      detail: "Checking has averaged $3,900 above a month of spending for three months, earning nothing.",
-      action: "Move $3,000 to the house fund, which earns 4%.",
+      title: "More in checking than your bills need",
+      detail: "Checking has held well over a month of spending for three months, earning nothing.",
+      action: "Keep two months of bills and move the rest to the house fund, which earns 4%.",
       priority: "low",
-      value_cents: 12_000,
       status: "new",
       sources: ["Everyday Checking balances", "Spending, last 3 months"],
       day: -2,
@@ -822,11 +893,11 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
       key: `tax:roth:${year}`,
       kind: "tax",
       title: "Room left in Jordan's Roth IRA for this year",
-      detail: "Jordan has put in $4,500 of the $7,000 limit; contributions for this year are allowed until mid-April.",
-      action: "Decide by April whether to add the last $2,500.",
+      detail: "Jordan has put in $6,000 of the $7,500 limit; contributions for this year are allowed until mid-April.",
+      action: "Decide by April whether to add the last $1,500.",
       priority: "low",
       due_on: `${Number(year) + 1}-04-15`,
-      value_cents: 250_000,
+      value_cents: 150_000,
       status: "new",
       day: -2,
     },
@@ -879,7 +950,7 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
 ## The week
 - Spending is **$180 under** the usual pace for this point in the month; groceries are the only group running high.
 - Streamly went up $2.00 a month.
-- Cash in checking is $3,900 above a month of bills; the house fund could take $3,000 of it.
+- Checking holds well over a month of bills; the house fund could take the rest.
 
 ## Next
 - I'll compare car insurance quotes in January, before the February renewal.`,

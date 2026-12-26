@@ -211,6 +211,12 @@ async function patchTransaction(deps: Deps, batch: Batch, id: string, patch: Tra
     if (note && note.length > 2000) throw new InvalidInput("A note can be at most 2,000 characters");
     assign("note", note);
   }
+  // Closing a charge that has no category and no note would lose the question: nobody has said what it was.
+  if (batch.actor === "user" && patch.reviewed) {
+    const category = patch.category_id !== undefined ? patch.category_id : before.category_id;
+    const said = patch.note !== undefined ? patch.note?.trim() : before.note?.trim();
+    if ((!category || category === UNCATEGORIZED) && !said) throw new InvalidInput("It has no category yet. Say what it was in a note, or pick a category.");
+  }
   if (patch.reviewed !== undefined) assign("reviewed_at", patch.reviewed ? now : null);
   if (patch.claude_note !== undefined) {
     const text = patch.claude_note?.trim() || null;

@@ -14,7 +14,7 @@ const PROTOCOL_VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05
 
 const INSTRUCTIONS = `Finance Hub is the user's own ledger: bank, card and investment accounts synced from Plaid and file imports into a local database.
 Money is integer cents everywhere; negative is money out of an account. Dates are YYYY-MM-DD.
-Start with overview. Use query_transactions and spending_summary for questions, run_sql only when no other tool fits.
+Start with overview. Use query_transactions and spending_summary for questions, money_flow for pay before deductions, run_sql only when no other tool fits.
 Every write tool returns a batch_id; tell the user what changed and that it can be undone. Dry-run a rule before making one that would change more than 20 transactions.
 Categories set by hand (by the user or by you) are locked; rules, merchant memory and Plaid's category only fill in the rest.
 Investments and balances sync on their own; only manual accounts (a home, a car, a loan) and equity grants need entering, and the user updates those once a quarter.

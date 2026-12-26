@@ -14,7 +14,7 @@ import { MANUAL_STALE_DAYS, parseGrantDetails, parseTaxSplit } from "./wealth.ts
  * hourly scan, so "done" is just the download.
  */
 
-export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances" | "tax_forms" | "tax_summary" | "order_history" | "payment_history";
+export type TaskId = "stock_export" | "pay_stub" | "ss_statement" | "spouse_ss_statement" | "401k_split" | "manual_balances" | "tax_forms" | "tax_return" | "tax_summary" | "order_history" | "payment_history";
 
 export interface ManualTask {
   id: TaskId;
@@ -51,6 +51,8 @@ export async function manualTasks(db: SqlDriver, today: string): Promise<ManualT
   if (manual) out.push(manual);
   const forms = await taxFormsTask(db, today);
   if (forms) out.push(forms);
+  const filed = await taxReturnTask(db, today);
+  if (filed) out.push(filed);
   const summary = await taxSummaryTask(db, today);
   if (summary) out.push(summary);
   const history = await orderHistoryTask(db, today);
@@ -292,6 +294,32 @@ async function taxFormsTask(db: SqlDriver, today: string): Promise<ManualTask | 
     return { ...base, status: "due", due_since: `${want + 1}-${FORMS_DUE}`, next_due: null, why: `No ${want} 1099 yet for ${missing.map(([, l]) => l).join(", ")}. Until it's in, the loss carried into ${want + 1} isn't known.` };
   }
   return { ...base, title: `Download the ${today >= due ? year : year - 1} tax forms`, status: "ok", due_since: null, next_due: next, why: `The ${want} forms are in. The next ones come out in February.` };
+}
+
+/** Returns are due April 15; asked for a few days later. An extension runs to October, so it waits quietly. */
+const RETURN_DUE = "04-20";
+
+/**
+ * Last year's filed federal return, for a year with pay stubs: its actual tax
+ * replaces what was withheld on the Spending page.
+ */
+async function taxReturnTask(db: SqlDriver, today: string): Promise<ManualTask | null> {
+  const year = Number(today.slice(0, 4)) - 1;
+  const paid = await first<{ n: number }>(db, "SELECT COUNT(*) AS n FROM paychecks WHERE pay_date LIKE ?", [`${year}-%`]);
+  if (!paid?.n) return null;
+  const filed = await first<{ d: string | null }>(db, "SELECT MAX(d.imported_at) AS d FROM tax_forms t JOIN documents d ON d.id = t.document_id WHERE t.form = '1040' AND t.tax_year = ?", [year]);
+  const due = `${year + 1}-${RETURN_DUE}`;
+  const base = {
+    id: "tax_return" as const,
+    title: `Save your ${year} tax return`,
+    how: "Once it's filed, download the return as a PDF from the tax software or your preparer and save it to Downloads. It's read within the hour.",
+    last_done: filed?.d?.slice(0, 10) ?? null,
+    cadence: "Once a year, after filing",
+    alert: false,
+  };
+  if (filed?.d) return { ...base, status: "ok", due_since: null, next_due: null, why: `The ${year} return is in.` };
+  const isDue = today >= due;
+  return { ...base, status: isDue ? "due" : "ok", due_since: isDue ? due : null, next_due: isDue ? null : due, why: `Until the ${year} return is in, the Spending page shows the federal tax withheld that year, not the tax you actually paid.` };
 }
 
 /**

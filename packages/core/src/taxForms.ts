@@ -79,6 +79,30 @@ export async function listTaxForms(db: SqlDriver, filter: { year?: number } = {}
   return rows.map((r) => ({ ...r, year_to_date: !!r.year_to_date, boxes: JSON.parse(r.boxes) as Record<string, number>, codes: JSON.parse(r.codes) as string[] }));
 }
 
+export interface FiledReturn {
+  tax_year: number;
+  document_id: string;
+  total_tax_cents: number;
+  /** Money coming back: refunded, or overpaid and applied to the next year. */
+  refund_cents: number;
+  /** Tax still owed at filing, without any penalty added to it. */
+  owed_cents: number;
+}
+
+/** Federal returns on file, newest year first. A year with two keeps the one added last. */
+export async function filedReturns(db: SqlDriver): Promise<FiledReturn[]> {
+  const rows = await db.all<{ tax_year: number; document_id: string; boxes: string }>("SELECT tax_year, document_id, boxes FROM tax_forms WHERE form = '1040' ORDER BY tax_year DESC, created_at DESC, id DESC");
+  const out: FiledReturn[] = [];
+  for (const r of rows) {
+    if (out.some((x) => x.tax_year === r.tax_year)) continue;
+    const b = JSON.parse(r.boxes) as Record<string, number>;
+    const tax = b.total_tax ?? 0;
+    const payments = b.total_payments ?? 0;
+    out.push({ tax_year: r.tax_year, document_id: r.document_id, total_tax_cents: tax, refund_cents: Math.max(0, payments - tax), owed_cents: Math.max(0, tax - payments) });
+  }
+  return out;
+}
+
 export interface Gains {
   short_term_cents: number;
   long_term_cents: number;

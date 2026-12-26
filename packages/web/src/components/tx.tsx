@@ -63,6 +63,7 @@ export function NoteField({
   onEnter,
   onType,
   placeholder = "Add a note: what was this?",
+  describedBy,
   ref,
 }: {
   value: string | null;
@@ -72,6 +73,7 @@ export function NoteField({
   /** Called with the text as it's typed, so a button can take it along. */
   onType?: (text: string) => void;
   placeholder?: string;
+  describedBy?: string;
   ref?: Ref<HTMLInputElement>;
 }) {
   const [text, setText] = useState(value ?? "");
@@ -91,6 +93,7 @@ export function NoteField({
       className="field w-full"
       placeholder={placeholder}
       aria-label="Note"
+      aria-describedby={describedBy}
       value={text}
       maxLength={500}
       enterKeyHint={onEnter ? "send" : "done"}
@@ -108,6 +111,7 @@ export function NoteField({
         markFieldKey();
         if (onEnter) {
           entered.current = true;
+          setText(text.trim());
           onEnter(text.trim() || null);
         }
         e.currentTarget.blur();

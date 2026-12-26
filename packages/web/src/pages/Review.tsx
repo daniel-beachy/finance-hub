@@ -77,6 +77,8 @@ export function Review() {
   });
   const [index, setIndex] = useState(0);
   const [picking, setPicking] = useState(false);
+  /** The charge that was sent with nothing said about it: its hint turns into a plain request. */
+  const [asked, setAsked] = useState<string | null>(null);
   const categoryRef = useRef<HTMLSelectElement>(null);
   const pickRef = useRef<HTMLButtonElement>(null);
   const noteRef = useRef<HTMLInputElement>(null);
@@ -106,6 +108,11 @@ export function Review() {
     update.mutate({ id: current.transaction.id, patch: note === undefined || p.note !== undefined ? p : { ...p, note, ...send } });
   };
   const uncategorized = (t: { category_id: string | null }) => !t.category_id || t.category_id === "uncategorized.uncategorized";
+  const askFor = (id: string) => {
+    setAsked(id);
+    // After the note box's own Enter has let go of it.
+    requestAnimationFrame(() => noteRef.current?.focus());
+  };
   const actions = {
     send: () => {
       if (tab === "claude" || tab === "recent") return;
@@ -115,7 +122,7 @@ export function Review() {
       const note = typed === undefined ? t.note?.trim() : typed;
       if (note) sendNote(note);
       // Nothing to pass on: keep the category it has, or ask for a note when it has none.
-      else if (uncategorized(t)) noteRef.current?.focus();
+      else if (uncategorized(t)) askFor(t.id);
       else patch({ reviewed: true });
     },
     toggleFlag: () => {
@@ -132,9 +139,13 @@ export function Review() {
       requestAnimationFrame(() => categoryRef.current?.focus());
     },
   };
-  /** Dan's note goes to Claude, who files it; the row leaves this list. An empty Enter does nothing. */
+  /** Dan's note goes to Claude, who files it; the row leaves this list. An empty Enter only asks, when there's no category either. */
   const sendNote = (note: string | null) => {
-    if (!note) return;
+    if (!note) {
+      const t = current?.transaction;
+      if (t && uncategorized(t)) askFor(t.id);
+      return;
+    }
     patch({ note, for_claude: true, reviewed: true });
   };
   const live = useRef({ actions, count: items.length });
@@ -184,7 +195,7 @@ export function Review() {
     <>
       <PageHeader
         title="Review"
-        sub="Claude files what it can and leaves you only what it can't tell. Say what a charge was in a note and send it: Claude files it on its next run. With no note, sending keeps the category it has."
+        sub="Claude files what it can and leaves you only what it can't tell. Say what a charge was in a note and send it: Claude files it on its next run. With no note, sending keeps the category it has; a charge with no category needs one or the other."
       />
 
       <div className="mb-3 flex flex-wrap gap-1" role="tablist">
@@ -308,13 +319,19 @@ export function Review() {
                         <NoteField
                           ref={noteRef}
                           value={t.note}
-                          placeholder={done ? "Add to it, then Enter" : "What was it? Enter sends it to Claude"}
+                          placeholder={done ? "Add to it, then Enter" : "What was it? Enter sends"}
+                          describedBy={!handedOver && !done && uncategorized(t) ? `ask-${t.id}` : undefined}
                           onType={(text) => {
                             draft.current = { id: t.id, text };
                           }}
                           onSave={(note) => patch({ note })}
                           onEnter={handedOver ? undefined : sendNote}
                         />
+                        {!handedOver && !done && uncategorized(t) && (
+                          <p id={`ask-${t.id}`} role="status" className={`text-xs ${asked === t.id ? "text-alert" : "text-muted"}`}>
+                            {asked === t.id ? "Not sent. It has no category, so say what it was or pick one." : "No category yet: say what it was, or pick one."}
+                          </p>
+                        )}
                         {/* Pressing a button keeps the note box focused: leaving it would save the note first and swallow the click. */}
                         <div className="flex flex-wrap gap-2" role="toolbar" aria-label="What to do with this charge" onMouseDown={(e) => e.preventDefault()}>
                           {handedOver || done ? (

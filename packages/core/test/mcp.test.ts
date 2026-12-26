@@ -74,6 +74,7 @@ describe("MCP protocol", () => {
       "list_accounts",
       "query_transactions",
       "spending_summary",
+      "money_flow",
       "cash_flow",
       "net_worth_history",
       "holdings",

@@ -395,6 +395,7 @@ It opens the same database file. Read tools use a read-only connection.
 | `list_accounts` | Accounts with latest balances |
 | `query_transactions` | Filtered transactions (date range, account, category, merchant, text, amount range, needs_review). Default 50 rows, maximum 200, with a total count |
 | `spending_summary` | Totals grouped by category, group, merchant or month for a date range |
+| `money_flow` | Income before deductions and where it went (taxes, 401(k), HSA, stock, spending, saved) for a date range |
 | `cash_flow` | Income, spending and savings rate by month |
 | `net_worth_history` | Assets, liabilities and net worth by month |
 | `holdings` | Positions, allocation by asset class and by tax treatment |
@@ -450,7 +451,7 @@ Calm and dense, like a well-kept ledger: dark-first with a light mode, one accen
 | `/` Home | Net worth with change, this month's spending against budget, cash flow for the last 6 months, upcoming recurring charges, open alerts, review-queue count |
 | `/transactions` | Searchable, filterable table. Inline category edit, split, note, tags, "make this a rule". Bulk select and categorize |
 | `/review` | Dan's inbox for money worth a look. Tabs: Large purchases, Unfamiliar or confusing, Needs a category, Flagged. Each card shows the charge, the reason it's here, the merchant's history and similar past charges. Actions: confirm (marks reviewed), set category, say what it was (saved as the note, and offered as a rule), flag as suspicious. One keystroke per action. Flagged charges stay on the Flagged tab until unflagged |
-| `/spending` | By category and merchant, month and year views, and a Sankey of income to categories |
+| `/spending` | By category and merchant, month and year views, and a Sankey of income to where it went: full pay from the pay stubs, or take-home pay |
 | `/budget` | Budget by category for a month, with remaining and rollover |
 | `/recurring` | Subscriptions and bills, a calendar of upcoming charges, price changes |
 | `/net-worth` | History chart, accounts grouped by type, manual assets |
@@ -939,6 +940,17 @@ Added during M10: Venmo statements (Opus, 2026-12-22). Built from Dan's real sta
 - **On Dan's data:** 10 of the 15 Venmo rows since the savings account was linked match to the cent. With the second household member's statement added on 2026-12-25, every one matches. Venmo payments from the balance or the old Mastercard predate the linked accounts.
 - **Two people's Venmo (2026-12-25).** Migration 0020 adds `app_payments.person` (a person id, or '' when unknown) and makes lines unique per app, person and ID. A payment between two household members is a line in both statements under one ID; before this, the second import flipped the first one's sign, and one person's balance payments landed in the other's cash-out. The document has the person too, and the title starts with their first name. Lines saved before 0020 are claimed by the next statement that covers them.
 - Tests: `test/venmo.test.ts` in core, and the Downloads scan in `server/test/orders.test.ts`. The demo has a few Venmo rows (`buildVenmo`).
+
+Added after M10: full pay on the Spending page (Opus, 2026-12-26). The chart of where the money went counted only pay that reached the bank, which hid taxes, the 401(k), the HSA and stock.
+
+- **Two views** (`core/src/moneyFlow.ts`, `flow` on the spending breakdown, MCP `money_flow`): full pay (the default) and take-home (`?pay=take-home`). In full pay, taxes and contributions leave the trunk first; the rest reaches a second trunk, "In the bank", which splits into spending groups and what was saved. Both sides always add up. With no stub in the period, only take-home shows, and the page says so.
+- **Counting once:** a stub counts on the date of the deposit it's linked to, and that deposit is taken out of bank income. A deposit with no stub shows as "Take-home pay, no stub". Net pay from before the bank data starts goes to "Before tracking began", not to savings.
+- **Vested stock:** the vest is income, the shares sold for tax are in the taxes, and the rest is "Vested stock kept".
+- **Taxes:** withheld amounts until the year's Form 1040 is imported. Then its total tax (line 24) replaces the federal part for that calendar year, with the refund or balance in the year it belongs to rather than the year it moved. The 1040 reader checks tax against payments and refund before using them. It's tested only on synthetic text: check it on the first real return.
+- **Refunds:** a category with more refunds than charges is money in, on the chart and on its own line in the list, and shares are of gross charges, so none passes 100%.
+- **Task:** `tax_return` asks for last year's filed return from April 20, for a year with pay stubs.
+- **Review:** the owner can't close a charge that has no category without a note or a category (`updateTransaction`).
+- **Demo:** made-up pay stubs for every payroll deposit but the bonus. Tests: `test/moneyFlow.test.ts`.
 
 ## 13. The advisor (M10 to M15)
 

@@ -337,41 +337,69 @@ export interface FlowNode {
   to?: string;
 }
 
+/** Break a label into lines that fit a width, at the font size flow labels use. A long single word stays whole. */
+function wrapLabel(text: string, width: number): string[] {
+  const max = Math.max(8, Math.floor(width / 6.1));
+  const lines: string[] = [];
+  for (const word of text.split(" ")) {
+    const last = lines.at(-1);
+    if (last !== undefined && `${last} ${word}`.length <= max) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(word);
+  }
+  return lines;
+}
+
 /**
  * Where the money came from and where it went: sources on the left, one
  * trunk in the middle, destinations on the right. Heights are to scale.
+ * With `branch`, part of the trunk runs to a second trunk (pay that reached
+ * the bank) that splits again, below the destinations that come off first.
  */
-export function FlowChart({ sources, targets, hub }: { sources: FlowNode[]; targets: FlowNode[]; hub: string }) {
+export function FlowChart({ sources, targets, hub, branch }: { sources: FlowNode[]; targets: FlowNode[]; hub: string; branch?: { label: string; targets: FlowNode[] } }) {
   const [ref, width] = useWidth<HTMLDivElement>();
   const navigate = useNavigate();
   const narrow = width < 520;
-  const labelL = narrow ? 88 : 150;
-  const labelR = narrow ? 104 : 170;
+  const labelL = narrow ? 92 : 150;
+  const labelR = narrow ? 104 : 178;
   const node = 8;
   const gap = 8;
-  const total = Math.max(1, sources.reduce((n, s) => n + s.value, 0), targets.reduce((n, t) => n + t.value, 0));
-  const scale = 220 / total;
-  // Every node gets room for its two-line label, however small its bar.
-  const slot = (n: FlowNode) => Math.max(n.value * scale, 28);
-  const span = (nodes: FlowNode[]) => nodes.reduce((sum, n) => sum + slot(n), 0) + gap * Math.max(nodes.length - 1, 0);
-  const height = Math.max(span(sources), span(targets), 220) + 24;
+  const lineH = 13;
+  const sumOf = (nodes: FlowNode[]) => nodes.reduce((n, x) => n + x.value, 0);
+  const inner = branch?.targets ?? [];
+  const total = Math.max(1, sumOf(sources), sumOf(targets) + sumOf(inner));
+  const tall = branch ? 340 : 220;
+  const scale = tall / total;
+  const linesOf = (n: FlowNode, side: "left" | "right") => wrapLabel(n.label, (side === "left" ? labelL : labelR) - 10);
+  // Every node gets room for its label and amount, however small its bar.
+  const slot = (n: FlowNode, side: "left" | "right") => Math.max(n.value * scale, 15 + lineH * linesOf(n, side).length);
+  const span = (nodes: FlowNode[], side: "left" | "right") => nodes.reduce((sum, n) => sum + slot(n, side), 0) + gap * Math.max(nodes.length - 1, 0);
+  const ends = [...targets, ...inner];
+  const height = Math.max(span(sources, "left"), span(ends, "right"), tall) + 24;
   const xL = labelL;
   const xR = width - labelR - node;
-  const xHub = (xL + node + xR) / 2 - node / 2;
+  const between = (part: number) => xL + (xR - xL) * part;
+  const xHub = between(branch ? 0.36 : 0.5);
+  const xBranch = between(0.68);
 
-  const stack = (nodes: FlowNode[]) => {
-    let top = (height - span(nodes)) / 2;
+  const stack = (nodes: FlowNode[], side: "left" | "right") => {
+    let top = (height - span(nodes, side)) / 2;
     return nodes.map((n) => {
       const h = Math.max(n.value * scale, 1.5);
-      const y = top + (slot(n) - h) / 2;
-      top += slot(n) + gap;
+      const y = top + (slot(n, side) - h) / 2;
+      top += slot(n, side) + gap;
       return { ...n, y, h };
     });
   };
-  const left = stack(sources);
-  const right = stack(targets);
+  const left = stack(sources, "left");
+  const right = stack(ends, "right");
+  const direct = right.slice(0, targets.length);
+  const branched = right.slice(targets.length);
   const hubH = total * scale;
   const hubY = (height - hubH) / 2;
+  // The second trunk sits level with the middle of what it feeds.
+  const branchH = sumOf(inner) * scale;
+  const branchMid = branched.length ? (branched[0]!.y + branched.at(-1)!.y + branched.at(-1)!.h) / 2 : 0;
+  const branchY = Math.min(Math.max(branchMid - branchH / 2, 12), height - branchH - 12);
 
   // A ribbon between two vertical spans, as a filled cubic curve.
   const ribbon = (x1: number, y1: number, h1: number, x2: number, y2: number, h2: number) => {
@@ -381,43 +409,77 @@ export function FlowChart({ sources, targets, hub }: { sources: FlowNode[]; targ
 
   let inY = hubY;
   let outY = hubY;
+  let branchOutY = branchY;
+  const outRibbon = (n: FlowNode & { y: number; h: number }, fromBranch: boolean) => {
+    const at = fromBranch ? branchOutY : outY;
+    if (fromBranch) branchOutY += n.value * scale;
+    else outY += n.value * scale;
+    return ribbon((fromBranch ? xBranch : xHub) + node, at, n.value * scale, xR, n.y, n.h);
+  };
+  const tip = (n: FlowNode) => `${n.label}: ${money(n.value, { whole: true })}`;
   const label = (n: FlowNode & { y: number; h: number }, side: "left" | "right") => {
     const x = side === "left" ? xL - 8 : xR + node + 8;
-    const mid = n.y + n.h / 2;
+    const lines = linesOf(n, side);
+    const first = n.y + n.h / 2 - 2 - ((lines.length - 1) * lineH) / 2;
     return (
       // biome-ignore lint/a11y/noStaticElementInteractions: only clickable when it has a role and a destination
       <g
         key={`${side}-${n.key}`}
         className={n.to ? "cursor-pointer" : undefined}
-        role={n.to ? "link" : undefined}
+        role={n.to ? "link" : "group"}
+        aria-label={tip(n)}
         tabIndex={n.to ? 0 : undefined}
         onClick={() => n.to && navigate(n.to)}
         onKeyDown={(e) => e.key === "Enter" && n.to && navigate(n.to)}
       >
-        <text x={x} y={mid - 2} textAnchor={side === "left" ? "end" : "start"} fontSize="11.5" fill="var(--ink)">
-          {n.label}
+        <text x={x} y={first} textAnchor={side === "left" ? "end" : "start"} fontSize="11.5" fill="var(--ink)">
+          {lines.map((l, i) => (
+            <tspan key={l} x={x} dy={i ? lineH : 0}>
+              {l}
+            </tspan>
+          ))}
         </text>
-        <text x={x} y={mid + 11} textAnchor={side === "left" ? "end" : "start"} fontSize="10.5" fill="var(--faint)" className="num">
+        <text x={x} y={first + lineH * lines.length} textAnchor={side === "left" ? "end" : "start"} fontSize="10.5" fill="var(--faint)" className="num">
           {money(n.value, { whole: true })}
         </text>
       </g>
     );
   };
+  const trunkLabel = (text: string, value: number, x: number, y: number) => (
+    <text x={x + node / 2} y={Math.max(y - 6, 10)} textAnchor="middle" fontSize="10.5" fill="var(--muted)" className="num" stroke="var(--panel)" strokeWidth="3" paintOrder="stroke">
+      {text}
+      {branch ? ` ${money(value, { whole: true })}` : ""}
+    </text>
+  );
 
   return (
-    <div ref={ref} style={{ height }}>
+    <div ref={ref} style={{ minHeight: height }}>
       {width > 0 && (
-        <svg width={width} height={height} role="img" aria-label={`Flow of ${hub.toLowerCase()} into spending and savings`}>
+        <svg className="fh-flow" width={width} height={height} role="img" aria-label={`Flow of ${hub.toLowerCase()} into ${branch ? "taxes, contributions, " : ""}spending and savings`}>
           {left.map((n) => {
-            const d = ribbon(xL + node, n.y, n.h, xHub, inY, n.h);
+            const d = ribbon(xL + node, n.y, n.h, xHub, inY, n.value * scale);
             inY += n.value * scale;
-            return <path key={n.key} d={d} fill="var(--series-2)" opacity="0.22" />;
+            return (
+              <path key={n.key} d={d} fill="var(--series-2)" opacity="0.22">
+                <title>{tip(n)}</title>
+              </path>
+            );
           })}
-          {right.map((n) => {
-            const d = ribbon(xHub + node, outY, n.h, xR, n.y, n.h);
-            outY += n.value * scale;
-            return <path key={n.key} d={d} fill="var(--series-1)" opacity="0.22" />;
-          })}
+          {direct.map((n) => (
+            <path key={n.key} d={outRibbon(n, false)} fill="var(--series-1)" opacity="0.22">
+              <title>{tip(n)}</title>
+            </path>
+          ))}
+          {branch && branchH > 0 && (
+            <path d={ribbon(xHub + node, outY, branchH, xBranch, branchY, branchH)} fill="var(--series-1)" opacity="0.22">
+              <title>{tip({ key: "branch", label: branch.label, value: sumOf(inner) })}</title>
+            </path>
+          )}
+          {branched.map((n) => (
+            <path key={n.key} d={outRibbon(n, true)} fill="var(--series-1)" opacity="0.22">
+              <title>{tip(n)}</title>
+            </path>
+          ))}
           {left.map((n) => (
             <rect key={n.key} x={xL} y={n.y} width={node} height={n.h} rx="2" fill="var(--series-2)" />
           ))}
@@ -425,14 +487,18 @@ export function FlowChart({ sources, targets, hub }: { sources: FlowNode[]; targ
             <rect key={n.key} x={xR} y={n.y} width={node} height={n.h} rx="2" fill="var(--series-1)" />
           ))}
           <rect x={xHub} y={hubY} width={node} height={hubH} rx="2" fill="var(--muted)" />
-          {!narrow && (
-            <text x={xHub + node / 2} y={Math.max(hubY - 6, 10)} textAnchor="middle" fontSize="10.5" fill="var(--faint)">
-              {hub}
-            </text>
-          )}
+          {branch && branchH > 0 && <rect x={xBranch} y={branchY} width={node} height={branchH} rx="2" fill="var(--muted)" />}
+          {!narrow && trunkLabel(hub, total, xHub, hubY)}
+          {!narrow && branch && branchH > 0 && trunkLabel(branch.label, sumOf(inner), xBranch, branchY)}
           {left.map((n) => label(n, "left"))}
           {right.map((n) => label(n, "right"))}
         </svg>
+      )}
+      {width > 0 && narrow && branch && (
+        // No room to name the two bars on the chart itself.
+        <p className="mt-2 text-xs text-muted">
+          The first bar is {hub.toLowerCase()}, <span className="num">{money(total, { whole: true })}</span>. The second is the <span className="num">{money(sumOf(inner), { whole: true })}</span> that reached the bank.
+        </p>
       )}
     </div>
   );

@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
-import { api, type CapitalGainsYear, type ManualTask, type TasksData, type TaxFormsOverview, type TaxFormView } from "../api.ts";
+import { type ReactNode, useState } from "react";
+import { api, type CapitalGainsYear, DEMO, type ManualTask, type TasksData, type TaxFormsOverview, type TaxFormView } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { money, shortDate } from "../lib/format.ts";
 import { useGet } from "../lib/hooks.ts";
@@ -152,7 +152,7 @@ export function Documents() {
     <>
       <PageHeader
         title="Documents"
-        sub={`${all.length} kept${latest ? ` · pay stubs through ${shortDate(latest, pay.data.today)}` : ""} · new files in Downloads are picked up every hour`}
+        sub={`${all.length} kept${latest ? ` · pay stubs through ${shortDate(latest, pay.data.today)}` : ""} · ${DEMO ? "made-up numbers, no files behind them" : "new files in Downloads are picked up every hour"}`}
       />
       <div className="grid gap-4 lg:grid-cols-[1.25fr_1fr]">
         <div className="grid content-start gap-4">
@@ -311,10 +311,10 @@ function StubLines({ id, documentId }: { id: string; documentId: string | null }
             ))}
         </tbody>
       </table>
-      {documentId && (
-        <a className="mt-1 inline-block text-accent hover:underline" href={`/api/documents/${documentId}/file`} target="_blank" rel="noreferrer">
+      {documentId && !DEMO && (
+        <FileLink id={documentId} className="mt-1 inline-block text-accent hover:underline">
           Open the stub
-        </a>
+        </FileLink>
       )}
     </div>
   );
@@ -550,6 +550,10 @@ function sales(st: number, lt: number): string {
 function formFigures(f: TaxFormView): string {
   const b = f.boxes;
   switch (f.form) {
+    case "1040": {
+      const settled = (b.total_payments ?? 0) - (b.total_tax ?? 0);
+      return `${whole(b.total_tax ?? 0)} total tax · ${settled < 0 ? `${whole(-settled)} owed` : `${whole(settled)} back`}`;
+    }
     case "1099-R": {
       const codes = f.codes.join("");
       const meaning = [...codes].map((c) => CODES[c]).filter(Boolean).join(", ");
@@ -576,7 +580,7 @@ function formFigures(f: TaxFormView): string {
 
 function formName(f: TaxFormView): string {
   const where = f.account_name ?? (f.account_mask ? `··${f.account_mask}` : (f.account_label ?? ""));
-  const kind = f.form === "tax_summary" ? (f.year_to_date && f.as_of ? `Tax summary to ${shortDate(f.as_of, `${f.tax_year}-01-01`)}` : "Tax summary") : f.form;
+  const kind = f.form === "tax_summary" ? (f.year_to_date && f.as_of ? `Tax summary to ${shortDate(f.as_of, `${f.tax_year}-01-01`)}` : "Tax summary") : f.form === "1040" ? "Federal tax return" : f.form;
   return `${kind}${where ? `, ${where}` : ""}`;
 }
 
@@ -606,9 +610,9 @@ function TaxFormsCard({ data }: { data: TaxFormsOverview & { today: string } }) 
                   .filter((f) => f.tax_year === y)
                   .map((f) => (
                     <li key={f.id}>
-                      <a className="hover:underline" href={`/api/documents/${f.document_id}/file`} target="_blank" rel="noreferrer">
+                      <FileLink id={f.document_id} className="hover:underline">
                         {formName(f)}
-                      </a>
+                      </FileLink>
                       <span className="block text-xs text-muted">{formFigures(f)}</span>
                     </li>
                   ))}
@@ -638,6 +642,16 @@ function TaxFormsCard({ data }: { data: TaxFormsOverview & { today: string } }) 
   );
 }
 
+/** Opens a kept file. The demo's documents are only rows, with no file to open, so there it's plain text. */
+function FileLink({ id, className, title, children }: { id: string; className: string; title?: string; children: ReactNode }) {
+  if (DEMO) return <span className={className.replace(/\S*hover:underline/, "")}>{children}</span>;
+  return (
+    <a className={className} href={`/api/documents/${id}/file`} target="_blank" rel="noreferrer" title={title}>
+      {children}
+    </a>
+  );
+}
+
 function DocumentList({ docs, available }: { docs: DocumentView[]; available: boolean }) {
   const [q, setQ] = useState("");
   const shown = q ? docs.filter((d) => `${d.title} ${d.original_name} ${d.issuer ?? ""}`.toLowerCase().includes(q.toLowerCase())) : docs;
@@ -650,6 +664,7 @@ function DocumentList({ docs, available }: { docs: DocumentView[]; available: bo
         <Empty>{available ? "Nothing kept yet. PDFs saved to Downloads (pay stubs, tax forms, statements) are picked up on their own." : "The demo has no documents."}</Empty>
       ) : (
         <div className="pb-2">
+          {order.length === 0 && <Empty>No matches.</Empty>}
           {order.map((k) => (
             <details key={k} open={k !== "paystub"} className="px-4">
               <summary className="cursor-pointer py-1.5 text-xs font-medium text-muted hover:text-ink">
@@ -659,9 +674,9 @@ function DocumentList({ docs, available }: { docs: DocumentView[]; available: bo
                 {groups.get(k)!.map((d) => (
                   <li key={d.id} className="flex items-center gap-3 py-1 text-[13px]">
                     <span className="num w-24 shrink-0 whitespace-nowrap text-xs text-faint">{d.doc_date ? shortDate(d.doc_date) : (d.year ?? "")}</span>
-                    <a className="min-w-0 flex-1 break-words hover:underline" href={`/api/documents/${d.id}/file`} target="_blank" rel="noreferrer" title={d.original_name}>
+                    <FileLink id={d.id} className="min-w-0 flex-1 break-words hover:underline" title={d.original_name}>
                       {d.title}
-                    </a>
+                    </FileLink>
                     {d.status === "error" && <span className="text-xs text-alert" title={d.message ?? ""}>couldn't read</span>}
                   </li>
                 ))}
