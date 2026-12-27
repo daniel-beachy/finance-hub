@@ -40,4 +40,11 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:18 UTC | lock | R1
 
+2026-12-27 17:23 UTC | done | R1 | The projection agrees to the cent in every year for 12 made-up households, the simulation within 1 point, Social Security with both of the official examples as designed. One real error found and fixed: work after 62 was ignored. Tables, every gap and two points for R3 in docs/reviews/retirement-math.md. Not checked: the tax function, the defaults (R2). Subagents: none
+
 ## For the owner
+
+- **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
+- **2026-12-27, B2:** when a split charge changes to an amount the largest part can't absorb, the split comes off and the whole charge waits in Review. Why: scaling the parts would guess. To reverse: `followOriginal` in `packages/core/src/sync/handWork.ts`.
+- **2026-12-27, B15:** removing a stock grant also removes its recorded vests (undo brings back both), instead of refusing. To reverse: `deleteEquityGrant` in `packages/core/src/mutations.ts`.
+- **2026-12-27, R1:** the Social Security estimate now counts work after 62, so it can go up for a retirement age over 62. The page's 1,000 simulated lives use a draw that comes out about 2 points low; raising the number of lives is a default, so it's left for R3's list.
