@@ -148,6 +148,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 22:21 UTC | done | F9 | An order's items propose a split by category that always adds up to the charge (3,000 random orders tested); one press on Transactions or Review accepts it. New: bills and renewal notices, with tools `bills` and `save_bill` and a card on the Recurring page. A bill to pay by hand, or one with no payment, becomes a deadline; a renewal shows from its notice; a price above last time is one finding, before and after it charges, in place of the price-increase alert. Migration 0027 is taken (bills); the next one is 0028. 29 new tests; clicked through in the demo at 1440, 1024 and 375 px, light and dark; published. Not covered: reading mail; the split box was seen on Transactions, not in Review. Subagents: none
 
+2026-12-27 23:06 UTC | lock | F10
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
