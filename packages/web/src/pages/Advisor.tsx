@@ -364,7 +364,7 @@ function Scorecard({ card, answers, today }: { card: AdviceScorecard; answers: A
     ["Raised", `${card.raised}`, [card.open && `${card.open} open`, card.went_away && `${card.went_away} settled by ${card.went_away === 1 ? "itself" : "themselves"}`].filter(Boolean).join(", ")],
     ["Accepted", `${card.accepted}`],
     ["Dismissed", `${card.dismissed}`],
-    ["Wrong or out of date", `${card.wrong + card.stale}`],
+    ["Wrong or outdated", `${card.wrong + card.stale}`],
     [
       "Came to",
       known.count > known.without_value ? money(known.value_cents, { whole: true }) : "Not known",
