@@ -81,6 +81,14 @@
     "mfs": 1000
   },
 
+  "studentLoanInterest": {
+    "source": "https://www.irs.gov/pub/irs-drop/rp-25-32.pdf",
+    "cite": "Rev. Proc. 2025-32, section 4.29: the largest deduction, and the modified AGI where it starts to shrink and where it ends. That a separate return gets none, and how it shrinks in between, are in IRS Publication 970, chapter 4 and Worksheet 4-1",
+    "max": 2500,
+    "phaseOutFrom": { "mfj": 175000, "single": 85000, "hoh": 85000, "mfs": 0 },
+    "phaseOutTo": { "mfj": 205000, "single": 100000, "hoh": 100000, "mfs": 0 }
+  },
+
   "saltCap": {
     "source": "https://www.govinfo.gov/content/pkg/PLAW-119publ21/html/PLAW-119publ21.htm",
     "cite": "Pub. L. 119-21, section 70120, adding IRC 164(b)(7): 2026 limit, reduced by 30 percent of modified AGI over the threshold, never below the floor; all three are halved for married filing separately",

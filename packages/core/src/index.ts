@@ -68,6 +68,7 @@ export * from "./sync/sync.ts";
 export * from "./tasks.ts";
 export * from "./tax/dates.ts";
 export * from "./tax/espp.ts";
+export * from "./tax/adjustments.ts";
 export * from "./tax/federal.ts";
 export * from "./tax/params.ts";
 export * from "./tax/state.ts";

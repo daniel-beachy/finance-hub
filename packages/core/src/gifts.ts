@@ -4,7 +4,7 @@ import { DEFAULT_OWNER_ID } from "./db/seed.ts";
 import { type CoreDeps, localDate } from "./deps.ts";
 import { InvalidInput, NotFound } from "./errors.ts";
 import { type Actor, type EditResult, editRows, personNamed } from "./mutations.ts";
-import { getPlanProfile } from "./plan.ts";
+import { getPlanProfile, giftsGiven } from "./plan.ts";
 import { COUNTED_SQL, LABEL_SQL } from "./queries.ts";
 import { TAX_YEARS, taxParams } from "./tax/params.ts";
 import { addDays, isDay } from "./util/money.ts";
@@ -12,8 +12,8 @@ import { addDays, isDay } from "./util/money.ts";
 /**
  * Gifts to charity, their receipts, and the employer match on each. A charge
  * filed under Charity proposes a gift; a gift entered first finds its charge
- * when it posts. The match is never the giver's money, so nothing here feeds
- * spending, income or the tax estimate.
+ * when it posts. The gifts count in the tax estimate (`taxDefaults`). The match
+ * is never the giver's money, so it feeds no spending, income or tax figure.
  */
 
 type Deps = Pick<CoreDeps, "db" | "now" | "newId">;
@@ -199,18 +199,17 @@ export async function listGifts(db: SqlDriver, today: string, opts: { year?: num
       paid_without_amount: paid.filter((g) => g.match_cents === null).length,
       waiting: gifts.filter((g) => g.match_status === "to_request" || g.match_status === "requested").length,
     },
-    deduction: await deduction(db, year, gifts),
+    deduction: await deduction(db, year),
   };
 }
 
 /** How much of the year's deduction for people who don't itemize is used. A joint return counts everyone's gifts. */
-async function deduction(db: SqlDriver, year: number, gifts: Gift[]): Promise<GiftsView["deduction"]> {
+async function deduction(db: SqlDriver, year: number): Promise<GiftsView["deduction"]> {
   if (!TAX_YEARS.includes(year)) return null;
   const status = (await getPlanProfile(db)).filing_status;
   const rule = taxParams(year).nonItemizerCharity;
   const limit = rule[status] * 100;
-  const mine = gifts.filter((g) => status === "mfj" || g.person === DEFAULT_OWNER_ID).reduce((n, g) => n + g.amount_cents, 0);
-  return { limit_cents: limit, used_cents: Math.min(limit, mine), filing_status: status, source: rule.irs };
+  return { limit_cents: limit, used_cents: Math.min(limit, await giftsGiven(db, year, status)), filing_status: status, source: rule.irs };
 }
 
 // --- writing --------------------------------------------------------------------
