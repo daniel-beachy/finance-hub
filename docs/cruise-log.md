@@ -10,4 +10,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-26 18:45 UTC | done | B23 | Fixed in the owner's own session, both parts. No migration used; the next one is still 0022. The Spending page's chart now draws `flow` from `packages/core/src/moneyFlow.ts`.
 
+2026-12-27 17:06 UTC | lock | B1
+
 ## For the owner
