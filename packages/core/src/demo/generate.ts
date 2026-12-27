@@ -452,7 +452,8 @@ async function buildWealth(
       const quantity = Math.round((cents / 100 / price) * 1000) / 1000;
       await db.run(
         "INSERT INTO holdings (account_id, security_id, as_of, quantity, price, value_cents, cost_basis_cents) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        [accountIds.get(key)!, securityIds.get(ticker)!, asOf, quantity, price, cents, Math.round(cents * 0.82)],
+        // The international fund cost a little more in the taxable account, a loss the advisor can point at.
+        [accountIds.get(key)!, securityIds.get(ticker)!, asOf, quantity, price, cents, Math.round(cents * (key === "brokerage" && ticker === "FTIHX" ? 1.08 : 0.82))],
       );
     }
   }
