@@ -1,4 +1,5 @@
 import { ESTIMATE_NOTICE } from "../projections/notice.ts";
+import { type Adjustment, type AdjustmentResult, studentLoanInterest } from "./adjustments.ts";
 import { type EsppDisposition, type EsppResult, esppDisposition } from "./espp.ts";
 import { applyRate, roundDiv, roundToDollar, scaled, unscale } from "./math.ts";
 import { type Bracket, FILING_STATUS_LABELS, type FilingStatus, type TaxParams, taxParams } from "./params.ts";
@@ -79,7 +80,9 @@ export interface FederalTaxInput {
   /** HSA contributions made outside payroll (deducted on the return). */
   hsaDirectCents?: number;
   hsaCoverage?: "self" | "family" | "none";
-  /** Other adjustments to income, such as a deductible IRA contribution. */
+  /** Adjustments to income the engine works out from the facts: student loan interest. One entry per return, all loans together. */
+  adjustments?: Adjustment[];
+  /** Other adjustments to income, already limited, such as a deductible IRA contribution. */
   otherAdjustmentsCents?: number;
   /** `best` (the default) takes whichever is larger. */
   deduction?: "best" | "standard" | "itemized";
@@ -164,6 +167,8 @@ export interface FederalTaxResult {
     agiCents: number;
   };
   espp: EsppResult[];
+  /** What came of each entry in `adjustments`. */
+  adjustments: AdjustmentResult[];
   deduction: {
     used: "standard" | "itemized";
     amountCents: number;
@@ -433,8 +438,14 @@ function assess(input: FederalTaxInput, params: TaxParams): Assessment {
   const capitalInAgi = Math.max(netCapital, -cents(params.capitalLossLimit[status]));
   const netCapitalGain = Math.max(0, Math.min(longTerm, netCapital));
   const otherOrdinary = r(input.otherOrdinaryIncomeCents ?? 0);
-  const adjustments = r((input.hsaDirectCents ?? 0) + (input.otherAdjustmentsCents ?? 0));
-  const agi = wagesLine + interest + ordinaryDividends + capitalInAgi + otherOrdinary - adjustments;
+  const givenAdjustments = r((input.hsaDirectCents ?? 0) + (input.otherAdjustmentsCents ?? 0));
+  const magi = wagesLine + interest + ordinaryDividends + capitalInAgi + otherOrdinary - givenAdjustments;
+  const workedOut = (input.adjustments ?? []).map((a) => {
+    const x = studentLoanInterest(params.studentLoanInterest, status, a, magi, rounding === "form1040");
+    return { ...x, allowedCents: r(x.allowedCents) };
+  });
+  const adjustments = givenAdjustments + workedOut.reduce((s, a) => s + a.allowedCents, 0);
+  const agi = magi - (adjustments - givenAdjustments);
 
   // Deduction.
   const charityGiven = r(input.charitableCashCents ?? 0);
@@ -509,6 +520,7 @@ function assess(input: FederalTaxInput, params: TaxParams): Assessment {
         agiCents: agi,
       },
       espp,
+      adjustments: workedOut,
       deduction: {
         used,
         amountCents: deduction,

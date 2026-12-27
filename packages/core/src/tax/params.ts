@@ -33,6 +33,8 @@ export interface TaxParams {
   standardDeduction: ByStatus;
   /** Cash gifts deductible without itemizing, and where the IRS says so. */
   nonItemizerCharity: ByStatus & { irs: string };
+  /** The most that can be deducted, and the modified AGI where that starts to shrink and where nothing is left. */
+  studentLoanInterest: { max: number; phaseOutFrom: ByStatus; phaseOutTo: ByStatus };
   saltCap: { cap: number; phaseDownThreshold: number; phaseDownRate: number; floor: number };
   charityFloor: { rateOfAgi: number };
   itemizedLimit: { numerator: number; denominator: number };

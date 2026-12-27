@@ -41,6 +41,7 @@ interface Profile {
   savings_growth: number;
   returns: { stocks: Rate; bonds: Rate; cash: Rate; inflation: number };
   tax: { earners: Earner[]; [k: string]: unknown } | null;
+  student_loan_interest: { year: number; paid_cents: number; qualified: boolean; from_relative?: boolean } | null;
 }
 interface PlanData {
   profile: Profile;
@@ -87,6 +88,7 @@ interface TaxResult {
   balanceDueCents: number;
   effectiveRate: number;
   marginal: { ordinaryRate: number; capitalGainsRate: number };
+  adjustments: { kind: string; paidCents: number; allowedCents: number; why: string | null }[];
   rsu: { incomeCents: number; taxCausedCents: number; withheldCents: number; gapCents: number } | null;
   room: { earners: { label: string; deferralLeftCents: number; totalLeftCents: number }[]; hsa: { leftCents: number; limitCents: number } | null };
   state: { taxCents: number; notes: string[] };
@@ -108,6 +110,7 @@ const MISSING_LABELS: Record<string, string> = {
   annual_savings: "Yearly savings by account type",
   retirement_spending_cents: "Spending in retirement (no complete month of spending on file)",
   state: "State",
+  student_loan_interest: "Student loan interest paid this year",
 };
 
 /** Run a projection; refetches when the profile changes, since every edit invalidates all queries. */
@@ -124,7 +127,7 @@ export function Plan() {
   const { data, error } = useGet<PlanData>("/api/plan");
   if (error) return <ErrorNote error={error} />;
   if (!data) return null;
-  const missing = [...new Set([...data.retirement.missing, ...data.tax.missing.filter((m) => m === "state")])];
+  const missing = [...new Set([...data.retirement.missing, ...data.tax.missing.filter((m) => m === "state" || m === "student_loan_interest")])];
 
   return (
     <>
@@ -401,6 +404,9 @@ function Tax({ data }: { data: PlanData }) {
           <ul className="mt-3 border-t border-line-soft px-4 py-2 text-[13px]">
             <Row label="Effective rate" value={`${(t.effectiveRate * 100).toFixed(1)}%`} />
             <Row label="Top bracket" value={`${Math.round(t.marginal.ordinaryRate * 100)}%`} />
+            {t.adjustments.map((a) => (
+              <Row key={a.kind} label="Student loan interest deducted" value={money(a.allowedCents, { whole: true })} note={a.why ? `of ${money(a.paidCents, { whole: true })} paid. ${a.why}` : undefined} />
+            ))}
             {t.rsu && t.rsu.gapCents > 0 && <Row label="RSU withholding short by" value={money(t.rsu.gapCents, { whole: true })} note={`tax on RSUs ${money(t.rsu.taxCausedCents, { whole: true })}, withheld ${money(t.rsu.withheldCents, { whole: true })}`} />}
             {t.room.earners.map((e) => (
               <Row key={e.label} label={`401(k) room left, ${e.label}`} value={money(e.deferralLeftCents, { whole: true })} />
@@ -830,6 +836,8 @@ const pctText = (r: number) => String(Math.round(r * 1000) / 10);
 function ProfileCard({ data }: { data: PlanData }) {
   const p = data.profile;
   const incomplete = data.retirement.missing.length > 0;
+  const taxYear = new Date().getFullYear();
+  const loan = p.student_loan_interest?.year === taxYear ? p.student_loan_interest : null;
   const initial = () => ({
     birth_year: p.birth_year ? String(p.birth_year) : "",
     filing_status: p.filing_status,
@@ -847,6 +855,7 @@ function ProfileCard({ data }: { data: PlanData }) {
     stocks: pctText(p.returns.stocks.realReturn),
     bonds: pctText(p.returns.bonds.realReturn),
     inflation: pctText(p.returns.inflation),
+    student_loan: loan ? String(loan.paid_cents / 100) : "",
   });
   const [f, setF] = useState(initial);
   const edit = useEdit();
@@ -872,7 +881,8 @@ function ProfileCard({ data }: { data: PlanData }) {
     const ss = f.ss_benefit.trim() === "" ? null : { annual_benefit_cents: parseDollars(f.ss_benefit), start_age: num(f.ss_age) };
     const claimAge = num(f.ss_age) ?? p.social_security_claim_age;
     const pct = (s: string) => (num(s) ?? 0) / 100;
-    const values = [...Object.values(savings), spending === null ? 0 : spending, ss ? ss.annual_benefit_cents : 0];
+    const interest = cents(f.student_loan);
+    const values = [...Object.values(savings), spending === null ? 0 : spending, ss ? ss.annual_benefit_cents : 0, interest];
     if (values.some((v) => v === null)) return null;
     const anySavings = Object.values(savings).some((v) => (v as number) > 0) || p.annual_savings !== null;
     return {
@@ -887,6 +897,8 @@ function ProfileCard({ data }: { data: PlanData }) {
       social_security_trust_fund_cut: f.ss_cut,
       annual_savings: anySavings ? savings : null,
       returns: { stocks: { ...p.returns.stocks, realReturn: pct(f.stocks) }, bonds: { ...p.returns.bonds, realReturn: pct(f.bonds) }, inflation: pct(f.inflation) },
+      // Left alone unless the amount changed: Claude may have saved more about the loan than this field shows.
+      ...(f.student_loan === initial().student_loan ? {} : { student_loan_interest: interest ? { qualified: true, from_relative: false, ...loan, year: taxYear, paid_cents: interest } : null }),
     };
   };
   const body = build();
@@ -930,6 +942,8 @@ function ProfileCard({ data }: { data: PlanData }) {
             <span className="text-muted">Only what the trust fund can pay after 2034 (about 83%)</span>
             <input type="checkbox" checked={f.ss_cut} onChange={(e) => setF({ ...f, ss_cut: e.target.checked })} />
           </label>
+          {field("student_loan", `Student loan interest paid in ${taxYear}`, "w-24", "none")}
+          <p className="text-xs text-faint">Only for a loan taken out for your own, your spouse's or a dependent's education, and not one from a relative or an employer's plan.</p>
           <div className="mt-1.5 text-xs font-medium text-muted">Saved each year, today's dollars</div>
           {field("traditional", "Pre-tax 401(k) and IRA")}
           {field("roth", "Roth")}

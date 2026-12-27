@@ -4,6 +4,7 @@ import { getSetting, setSetting } from "../db/seed.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
 import { anniversaryCreditsDetector } from "./anniversaryCredits.ts";
 import { benefitsDetector } from "./benefits.ts";
+import { bunchingDetector } from "./bunching.ts";
 import { contributionRoomDetector } from "./contributionRoom.ts";
 import { giftMatchesDetector } from "./giftMatches.ts";
 import { harvestDetector } from "./harvest.ts";
@@ -26,6 +27,7 @@ export const DETECTORS: readonly Detector[] = [
   withholdingDetector,
   contributionRoomDetector,
   harvestDetector,
+  bunchingDetector,
   giftMatchesDetector,
 ];
 

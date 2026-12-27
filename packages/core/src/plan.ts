@@ -28,6 +28,7 @@ import {
   type ReturnAssumption,
   simulateRetirement,
 } from "./projections/retirement.ts";
+import type { Adjustment } from "./tax/adjustments.ts";
 import { computeFederalTax, type EarnerInput, type FederalTaxInput } from "./tax/federal.ts";
 import { type FilingStatus, TAX_YEARS, taxParams } from "./tax/params.ts";
 import { capitalGainsForTax } from "./taxForms.ts";
@@ -72,6 +73,12 @@ export interface PlanProfile {
     inflation: number;
   };
   tax: TaxProfile | null;
+  /**
+   * Interest paid on student loans in one year, all loans together: no feed
+   * says it until the lender's Form 1098-E in January. `qualified`: only for
+   * education costs, and owed by the taxpayer or spouse. Counts for its year only.
+   */
+  student_loan_interest: { year: number; paid_cents: number; qualified: boolean; from_relative?: boolean; claimed_as_dependent?: boolean } | null;
 }
 
 const A = DEFAULT_RETIREMENT_ASSUMPTIONS;
@@ -95,6 +102,7 @@ export const DEFAULT_PLAN_PROFILE: PlanProfile = {
     inflation: A.inflation,
   },
   tax: null,
+  student_loan_interest: null,
 };
 
 /**
@@ -162,6 +170,13 @@ export function validateProfile(p: PlanProfile, thisYear: number): void {
   for (const k of ["stocks", "bonds", "cash"] as const) {
     const r = p.returns[k];
     if (!(r.realReturn > -0.5 && r.realReturn < 0.5) || !(r.volatility >= 0 && r.volatility < 1)) throw new InvalidInput(`returns.${k} looks wrong: realReturn and volatility are fractions, like 0.05 and 0.17`);
+  }
+  const loan = p.student_loan_interest;
+  if (loan) {
+    if (!Number.isInteger(loan.year) || loan.year < 2000 || loan.year > thisYear) throw new InvalidInput("student_loan_interest.year must be the year the interest was paid");
+    cents(loan.paid_cents ?? Number.NaN, "student_loan_interest.paid_cents");
+    if (typeof loan.qualified !== "boolean") throw new InvalidInput("student_loan_interest.qualified must be true or false");
+    for (const k of ["from_relative", "claimed_as_dependent"] as const) if (loan[k] !== undefined && typeof loan[k] !== "boolean") throw new InvalidInput(`student_loan_interest.${k} must be true or false`);
   }
   if (p.tax && !Array.isArray(p.tax.earners)) throw new InvalidInput("tax.earners must be a list of earners");
 }
@@ -477,6 +492,19 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
       sources.capitalGains = gains.source;
     }
   }
+  // Gifts recorded this year, unless entered in the profile. An employer's match is never the giver's.
+  if (tax.charitableCashCents === undefined) {
+    const given = await giftsGiven(db, year, p.filing_status);
+    if (given > 0) {
+      tax = { ...tax, charitableCashCents: given };
+      sources.charitableCashCents = `Gifts recorded on the Documents page for ${year}, counted as cash to charities that qualify.`;
+    }
+  }
+  const loan = p.student_loan_interest;
+  if (loan?.year === year && !tax.adjustments) {
+    tax = { ...tax, adjustments: [{ kind: "student_loan_interest", paidCents: loan.paid_cents, qualified: loan.qualified, fromRelative: loan.from_relative, claimedAsDependent: loan.claimed_as_dependent }] };
+    sources.studentLoanInterest = "Entered in the profile.";
+  }
   const state = p.state ?? facts.state;
   if (!state) missing.push("state");
   const earners: EarnerInput[] = tax.earners.map((e) => ({ ...e }));
@@ -500,12 +528,30 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   }
   if (paced.length) sources.restOfYearRegularWithholdingCents = `Withholding from the remaining paychecks for ${paced.join(" and ")} assumed at the same share of pay as so far this year.`;
   sources.state = p.state ? `Entered in the profile (${p.state.toUpperCase()}).` : (facts.sources.state ?? "No state set.");
+  const input: FederalTaxInput = { ...tax, earners, year: TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS), filingStatus: p.filing_status, state: stateTaxFor(state) };
+  if (!input.adjustments && (await owesStudentLoan(db))) {
+    // Only worth asking for when some of it would count at this income.
+    const most: Adjustment = { kind: "student_loan_interest", paidCents: taxParams(input.year).studentLoanInterest.max * 100, qualified: true };
+    if (computeFederalTax({ ...input, adjustments: [most] }).adjustments[0]!.allowedCents > 0) missing.push("student_loan_interest");
+  }
   return {
-    input: { ...tax, earners, year: TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS), filingStatus: p.filing_status, state: stateTaxFor(state) },
+    input,
     missing,
     sources,
   };
 }
+
+/** What a return's own gifts come to: everyone's on a joint return, one person's otherwise. */
+export async function giftsGiven(db: SqlDriver, year: number, status: FilingStatus): Promise<number> {
+  const [row] = await db.all<{ cents: number | null }>(`SELECT SUM(amount_cents) AS cents FROM gifts WHERE date BETWEEN ? AND ?${status === "mfj" ? "" : " AND person = ?"}`, [
+    `${year}-01-01`,
+    `${year}-12-31`,
+    ...(status === "mfj" ? [] : [DEFAULT_OWNER_ID]),
+  ]);
+  return row?.cents ?? 0;
+}
+
+const owesStudentLoan = async (db: SqlDriver) => (await db.all("SELECT 1 FROM accounts WHERE type = 'loan' AND LOWER(COALESCE(subtype, '')) = 'student' AND closed_at IS NULL LIMIT 1")).length > 0;
 
 export const PROJECTION_KINDS = [
   "tax",
