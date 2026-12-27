@@ -410,7 +410,7 @@ const READ: ToolDef[] = [
     description:
       "What is waiting in Review, grouped by merchant, biggest groups first. Each group carries the merchant key, Plaid's category and confidence, how this merchant was categorized before, a suggested category when its history agrees, any rule already on it, and `varies` (true for merchants like Amazon or Venmo whose charges mean different things). Enough to decide a group without more calls.",
     inputSchema: object({
-      reason: { type: "string", enum: ["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "flagged"], description: "Only this reason" },
+      reason: { type: "string", enum: ["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "overlap", "flagged"], description: "Only this reason. overlap: a row from an imported file that the bank feed may have sent too, so it may be counted twice" },
       limit: S.int("Most merchant groups, 1 to 100 (default 30)"),
       per_merchant: S.int("Most transactions listed per group (default 8)"),
     }),
@@ -537,7 +537,7 @@ const READ: ToolDef[] = [
   },
   {
     name: "run_sql",
-    description: `Run one read-only SELECT (or WITH ... SELECT) against the database, for questions no other tool answers. At most ${SQL_ROW_LIMIT} rows; stopped after 5 seconds. Main tables: transactions (amount_cents, posted_date, category_id, merchant_id, account_id, removed_at, is_split_parent, excluded, pending, note), categories, category_groups, merchants (normalized_key), accounts, balances (account_id, as_of, current_cents), holdings, securities, rules, changes. Leave out rows with removed_at set and split originals (is_split_parent = 1).`,
+    description: `Run one read-only SELECT (or WITH ... SELECT) against the database, for questions no other tool answers. At most ${SQL_ROW_LIMIT} rows; stopped after 5 seconds. Main tables: transactions (amount_cents, posted_date, category_id, merchant_id, account_id, removed_at, is_split_parent, excluded, pending, note), categories, category_groups, merchants (normalized_key), accounts, balances (account_id, as_of, current_cents), holdings, securities, rules, changes. Leave out rows with removed_at set (investment_transactions has it too) and split originals (is_split_parent = 1).`,
     inputSchema: object({ sql: S.text("One SELECT statement") }, ["sql"]),
     readOnly: true,
     async run(ctx, a) {

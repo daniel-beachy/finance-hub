@@ -54,7 +54,7 @@ export async function awardTicker(db: SqlDriver): Promise<string | null> {
     db,
     `SELECT s.ticker FROM investment_transactions i
      JOIN securities s ON s.id = i.security_id JOIN accounts a ON a.id = i.account_id
-     WHERE LOWER(COALESCE(a.subtype, '')) IN ('stock plan', 'stock_plan', 'esop') AND s.ticker IS NOT NULL
+     WHERE i.removed_at IS NULL AND LOWER(COALESCE(a.subtype, '')) IN ('stock plan', 'stock_plan', 'esop') AND s.ticker IS NOT NULL
        AND LOWER(COALESCE(s.type, '')) IN ('equity', 'stock', 'common stock')
      GROUP BY s.ticker ORDER BY COUNT(*) DESC LIMIT 1`,
   );
@@ -207,7 +207,7 @@ export async function stockRoutine(db: SqlDriver, today: string): Promise<StockR
     ? await db.all<TxRow>(
         `SELECT i.account_id, i.date, i.type, i.subtype, UPPER(s.ticker) AS ticker, LOWER(COALESCE(s.type, '')) AS sec_type, i.quantity, i.price, i.amount_cents, i.description
          FROM investment_transactions i LEFT JOIN securities s ON s.id = i.security_id
-         WHERE i.account_id IN (${plans.map(() => "?").join(",")}) AND i.date >= ? ORDER BY i.date, i.id`,
+         WHERE i.account_id IN (${plans.map(() => "?").join(",")}) AND i.removed_at IS NULL AND i.date >= ? ORDER BY i.date, i.id`,
         [...plans.map((p) => p.id), since],
       )
     : [];

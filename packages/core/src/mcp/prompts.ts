@@ -74,6 +74,7 @@ ${ADVISOR_STAFF_RULES}
    - Unambiguous merchant (varies is false) and you're confident: categorize_transactions with create_rule true, so it never comes back.
    - Merchant that varies (Amazon, Costco, Venmo, PayPal, checks, ATM): categorize only what you can tell from the amount and description, with remember false and no rule.
    - Large, unfamiliar or unusual charges that already have a sensible category: review_transactions to mark them reviewed, with a short note if it helps.
+   - Reason overlap: an imported file's row that the bank may have sent too. If the bank's own row is there, set excluded on the file's row; if not, mark it reviewed.
    - Anything you can't tell: leave it, and list it for me with why.
    - Anything that looks wrong (a duplicate, a charge I wouldn't recognize): review_transactions with flag suspicious and a note.
 3. Before any rule that would change more than 20 existing transactions, dry-run it and tell me the count.

@@ -206,19 +206,19 @@ export async function investmentIncome(db: SqlDriver, today: string): Promise<{ 
     [from],
   );
   const invInterest = await scale(
-    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE a.tax_treatment = 'taxable'",
-    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.subtype = 'interest' AND a.tax_treatment = 'taxable' AND i.date > ?`,
+    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND a.tax_treatment = 'taxable'",
+    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND i.subtype = 'interest' AND a.tax_treatment = 'taxable' AND i.date > ?`,
     [from],
   );
   const dividends = await scale(
-    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE a.tax_treatment = 'taxable'",
-    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ?`,
+    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND a.tax_treatment = 'taxable'",
+    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ?`,
     [from],
   );
   const qualified = await scale(
-    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE a.tax_treatment = 'taxable'",
+    "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND a.tax_treatment = 'taxable'",
     `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id LEFT JOIN securities s ON s.id = i.security_id
-     WHERE i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ? AND COALESCE(s.asset_class, 'us_stock') NOT IN ('bond', 'cash')`,
+     WHERE i.removed_at IS NULL AND i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ? AND COALESCE(s.asset_class, 'us_stock') NOT IN ('bond', 'cash')`,
     [from],
   );
   if (!interest.cents && !invInterest.cents && !dividends.cents) return null;
