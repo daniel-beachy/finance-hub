@@ -113,7 +113,7 @@ export interface CapitalGainsYear extends Gains {
   /** True when every account's numbers come from a final 1099 or a summary taken after the year ended. */
   final: boolean;
   /** The forms counted, one per account. */
-  from: { document_id: string; title: string; account: string; short_term_cents: number; long_term_cents: number; year_to_date: boolean; as_of: string | null }[];
+  from: { document_id: string; account_id: string | null; title: string; account: string; short_term_cents: number; long_term_cents: number; year_to_date: boolean; as_of: string | null }[];
   /** Loss carried in from the year before; null when that year has no forms. */
   carry_in: Gains | null;
   /** Loss carried to the next year, when this year is final. */
@@ -164,6 +164,7 @@ export async function capitalGainsByYear(db: SqlDriver, limitCents: number): Pro
     }
     const from = [...best.values()].map((f) => ({
       document_id: f.document_id,
+      account_id: f.account_id,
       title: f.title,
       account: f.account_name ?? (f.account_mask ? `··${f.account_mask}` : "an account"),
       ...net(f),
@@ -205,8 +206,10 @@ export async function capitalGainsForTax(
   db: SqlDriver,
   year: number,
   limitCents: number,
-  /** ESPP sale income on this year's pay stubs: the discount already taxed as pay. */
+  /** ESPP sale income that's taxed as pay, from the pay stubs or worked out from the sales. */
   esppIncomeCents = 0,
+  /** The part of it from shares held over a year, whose gain is long-term. */
+  esppLongTermCents = 0,
 ): Promise<(Gains & { source: string }) | null> {
   const all = await capitalGainsByYear(db, limitCents);
   const found = all.find((y) => y.year === year);
@@ -214,7 +217,7 @@ export async function capitalGainsForTax(
   // pay stubs already taxed. A final 1099 gives the adjusted basis instead; until then, take it out here.
   const summaries = found ? found.from.filter((f) => f.year_to_date) : [];
   const esppAdjust = summaries.length && esppIncomeCents > 0 ? esppIncomeCents : 0;
-  const thisYear = found && esppAdjust ? { ...found, short_term_cents: found.short_term_cents - esppAdjust } : found;
+  const thisYear = found && esppAdjust ? { ...found, short_term_cents: found.short_term_cents - (esppAdjust - esppLongTermCents), long_term_cents: found.long_term_cents - esppLongTermCents } : found;
   const last = all.find((y) => y.year === year - 1);
   const carry = last?.carry_out ?? null;
   const hasCarry = !!carry && (carry.short_term_cents !== 0 || carry.long_term_cents !== 0);

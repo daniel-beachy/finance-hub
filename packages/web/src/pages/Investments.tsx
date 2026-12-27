@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ContributionLine, EquityView, GrantView, InvestmentAccount, InvestmentsData, Position, StockLot, StockRoutine } from "../api.ts";
+import type { ContributionLine, EquityView, EsppSales, GrantView, InvestmentAccount, InvestmentsData, Position, StockLot, StockRoutine } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { ASSET_CLASS_OPTIONS, Meter, parseDollars, ShareBars } from "../components/wealth.tsx";
 import { money, shortDate } from "../lib/format.ts";
@@ -36,7 +36,7 @@ export function Investments() {
         <Positions data={data} />
         <div className="grid content-start gap-4">
           <Contributions lines={data.contributions} year={year} thisYear={thisYear} setYear={setYear} coverage={data.hsa_coverage} />
-          <Equity equity={data.equity} routine={data.routine} today={today} />
+          <Equity equity={data.equity} routine={data.routine} espp={data.espp} today={today} />
         </div>
       </div>
 
@@ -237,7 +237,7 @@ function Contributions({
   );
 }
 
-function Equity({ equity, routine, today }: { equity: EquityView; routine: StockRoutine; today: string }) {
+function Equity({ equity, routine, espp, today }: { equity: EquityView; routine: StockRoutine; espp: EsppSales; today: string }) {
   const [adding, setAdding] = useState(false);
   const edit = useEdit();
   return (
@@ -263,6 +263,7 @@ function Equity({ equity, routine, today }: { equity: EquityView; routine: Stock
         </div>
       )}
       {routine.lots.length > 0 && <Routine routine={routine} today={today} />}
+      {(espp.sales.length > 0 || espp.incomplete.length > 0) && <EsppSold espp={espp} today={today} />}
       {equity.grants.length > 0 && (
         <ul className="pt-2 pb-1">
           {equity.grants.map((g) => (
@@ -321,6 +322,36 @@ function Grant({ grant: g, today, onDelete }: { grant: GrantView; today: string;
         </div>
       )}
     </li>
+  );
+}
+
+/** This year's sales of ESPP shares, and how each is taxed: part as pay, the rest as a gain or loss. */
+function EsppSold({ espp, today }: { espp: EsppSales; today: string }) {
+  return (
+    <div className="px-4 pt-2">
+      <div className="eyebrow">ESPP shares sold this year</div>
+      <ul className="mt-1">
+        {espp.sales.map(({ sale: s, result: r, ticker, account_id }) => (
+          <li key={`${account_id}-${s.purchaseDate}-${s.saleDate}-${s.shares}`} className="flex items-baseline gap-3 py-0.5 text-[13px]">
+            <span className="num w-20 shrink-0 text-xs text-muted">{shortDate(s.saleDate, today)}</span>
+            <span className="min-w-0 flex-1">
+              {Math.round(s.shares * 1000) / 1000} {ticker}
+              <span className="ml-2 text-xs text-muted">
+                bought {shortDate(s.purchaseDate, today)}: {money(r.ordinaryIncomeCents, { whole: true })} taxed as pay, {money(Math.abs(r.capitalGainCents), { whole: true })} {r.longTerm ? "long" : "short"}-term{" "}
+                {r.capitalGainCents < 0 ? "loss" : "gain"}
+              </span>
+            </span>
+            <span className="num shrink-0 text-xs">{money(r.proceedsCents, { whole: true })}</span>
+          </li>
+        ))}
+      </ul>
+      {espp.incomplete.map((x) => (
+        <p key={x.text} className="mt-1 text-xs text-muted">
+          {x.text}
+        </p>
+      ))}
+      {espp.sales.length > 0 && <p className="mt-1 text-xs text-faint">An estimate by IRS Publication 525, counting the oldest shares as sold first. The broker's form decides if other shares were named.</p>}
+    </div>
   );
 }
 

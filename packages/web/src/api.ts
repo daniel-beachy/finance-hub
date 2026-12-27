@@ -42,6 +42,7 @@ import type {
   Snapshot,
   StockLot,
   StockRoutine,
+  EsppSales,
 } from "@finance-hub/core";
 
 export type {
@@ -88,6 +89,7 @@ export type {
   Snapshot,
   StockLot,
   StockRoutine,
+  EsppSales,
 };
 
 export interface RecurringData {
@@ -148,6 +150,7 @@ export interface InvestmentsData {
   hsa_coverage: "self" | "family";
   equity: EquityView;
   routine: StockRoutine;
+  espp: EsppSales;
 }
 
 export interface TasksData {

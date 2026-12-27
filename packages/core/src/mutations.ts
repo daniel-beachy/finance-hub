@@ -1586,6 +1586,9 @@ export interface GrantInput {
   /** Either the vests themselves or an even schedule. Both replace every vest; an empty list clears them. */
   vests?: Vest[];
   schedule?: GrantSchedule;
+  /** An ESPP offering: the market price on its first day and the plan's discount (0.15 at most). null clears either. */
+  offering_fmv_cents?: number | null;
+  discount_rate?: number | null;
   price_cents?: number | null;
   note?: string | null;
   owner_name?: string;
@@ -1607,7 +1610,17 @@ export async function saveEquityGrant(deps: Deps, input: GrantInput, options: { 
     if (v.shares === undefined && v.value_cents === undefined) throw new InvalidInput("each vest needs shares or value_cents");
     if (v.shares !== undefined && !(v.shares > 0)) throw new InvalidInput("vest shares must be more than 0");
     if (v.value_cents !== undefined && (!Number.isInteger(v.value_cents) || v.value_cents <= 0)) throw new InvalidInput("vest value_cents must be a whole number above 0");
+    for (const k of ["fmv_cents", "paid_cents"] as const) {
+      if (v[k] === undefined) continue;
+      if (kind !== "espp") throw new InvalidInput(`vest ${k} is only for an ESPP purchase`);
+      if (typeof v[k] !== "number" || !(v[k] > 0)) throw new InvalidInput(`vest ${k} must be cents a share, more than 0`);
+    }
+    if (v.fmv_cents !== undefined && v.paid_cents !== undefined && v.paid_cents > v.fmv_cents) throw new InvalidInput("paid_cents can't be more than fmv_cents, the market price that day");
   }
+  if ((input.offering_fmv_cents != null || input.discount_rate != null) && kind !== "espp") throw new InvalidInput("offering_fmv_cents and discount_rate are only for an ESPP grant");
+  if (input.offering_fmv_cents != null && !(typeof input.offering_fmv_cents === "number" && input.offering_fmv_cents > 0)) throw new InvalidInput("offering_fmv_cents must be cents a share, more than 0");
+  // IRS Publication 525, "Option granted at a discount": the price is never under 85% of the market price.
+  if (input.discount_rate != null && !(typeof input.discount_rate === "number" && input.discount_rate >= 0 && input.discount_rate <= 0.15)) throw new InvalidInput("discount_rate must be a fraction from 0 to 0.15");
   if (input.price_cents != null && (!Number.isInteger(input.price_cents) || input.price_cents <= 0)) throw new InvalidInput("price_cents must be a whole number above 0");
   return inBatch(deps, options.actor ?? "user", options.tool ?? "save_equity_grant", async (batch) => {
     const id = input.id ?? deps.newId();
@@ -1615,7 +1628,9 @@ export async function saveEquityGrant(deps: Deps, input: GrantInput, options: { 
     const owner = input.owner_name ? await ownerFor(deps, batch, input.owner_name) : ((existing?.owner_id as string | undefined) ?? DEFAULT_OWNER_ID);
     // What isn't given stays, including everything read from an employer's export.
     const details: GrantDetails = existing ? (JSON.parse(existing.details as string) as GrantDetails) : { vests: [] };
-    if (vests) details.vests = vests.map((v) => ({ date: v.date, ...(v.shares !== undefined ? { shares: v.shares } : {}), ...(v.value_cents !== undefined ? { value_cents: v.value_cents } : {}) }));
+    if (vests) details.vests = vests.map((v) => ({ date: v.date, ...(v.shares !== undefined ? { shares: v.shares } : {}), ...(v.value_cents !== undefined ? { value_cents: v.value_cents } : {}), ...(v.fmv_cents !== undefined ? { fmv_cents: v.fmv_cents } : {}), ...(v.paid_cents !== undefined ? { paid_cents: v.paid_cents } : {}) }));
+    if (input.offering_fmv_cents !== undefined) details.offering_fmv_cents = input.offering_fmv_cents ?? undefined;
+    if (input.discount_rate !== undefined) details.discount_rate = input.discount_rate ?? undefined;
     if (input.price_cents !== undefined) details.price_cents = input.price_cents ?? undefined;
     if (input.note !== undefined) details.note = input.note?.trim() || undefined;
     await changeRow(deps, batch, "equity_grants", { id }, GRANT_COLUMNS, {
