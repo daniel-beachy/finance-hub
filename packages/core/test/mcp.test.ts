@@ -343,6 +343,11 @@ describe("write tools", () => {
     const re = await tool("mark_transfer", { ids: [out.id, peer] });
     expect(re.kind).toBe("internal_transfer");
     await expect(tool("mark_transfer", { ids: [out.id] })).rejects.toThrow();
+    const purchases = (await deps.db.all<any>(
+      `SELECT MIN(id) AS id FROM transactions WHERE amount_cents < 0 AND removed_at IS NULL AND transfer_group_id IS NULL AND is_split_parent = 0
+         AND parent_id IS NULL GROUP BY account_id ORDER BY account_id LIMIT 2`,
+    )).map((r: any) => r.id);
+    await expect(tool("mark_transfer", { ids: purchases })).rejects.toThrow(/both take money out/);
   });
 
   it("records a categorizing run from the change log, ignoring what was undone", async () => {

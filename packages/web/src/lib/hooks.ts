@@ -102,9 +102,9 @@ export function useTransferEdit() {
   return useMutation({
     mutationFn: (input: { unmark: string } | { mark: [string, string] }) =>
       "unmark" in input
-        ? api<{ batch_id: string }>("/api/transfers/unmark", { id: input.unmark })
-        : api<{ batch_id: string }>("/api/transfers/mark", { ids: input.mark }),
-    onSuccess: (res, input) => offerUndo("unmark" in input ? "Transfer unpaired" : "Paired as a transfer", res.batch_id),
+        ? api<{ batch_id: string; warning?: string }>("/api/transfers/unmark", { id: input.unmark })
+        : api<{ batch_id: string; warning?: string }>("/api/transfers/mark", { ids: input.mark }),
+    onSuccess: (res, input) => offerUndo("unmark" in input ? "Transfer unpaired" : (res.warning ?? "Paired as a transfer"), res.batch_id),
     onSettled: () => client.invalidateQueries(),
   });
 }

@@ -10,6 +10,7 @@ import {
   listRules,
   markTransfer,
   settle,
+  splitTransaction,
   type SqlDriver,
   undo,
   unmarkTransfer,
@@ -264,6 +265,32 @@ describe("transfers", () => {
     expect([(await get(o)).transfer_group_id, (await get(i)).transfer_group_id]).toEqual([null, null]);
     expect(await cat(i)).toBe("uncategorized.uncategorized/manual");
     await expect(unmarkTransfer(deps, o)).rejects.toThrow(/isn't part of a transfer/);
+  });
+
+  it("refuses a hand-made pair that can't be one movement, and warns when the amounts differ", async () => {
+    const lunch = await tx({ account: "chk", cents: -5000, description: "LUNCH" });
+    const shoes = await tx({ account: "sav", cents: -7500, description: "SHOES" });
+    const refund = await tx({ account: "chk", cents: 5000, description: "REFUND" });
+    const arrived = await tx({ account: "sav", cents: 5000, description: "WIRE IN" });
+    const nothing = await tx({ account: "sav", cents: 0, description: "FEE WAIVED" });
+    await expect(markTransfer(deps, [lunch, shoes])).rejects.toThrow(/both take money out/);
+    await expect(markTransfer(deps, [refund, arrived])).rejects.toThrow(/both bring money in/);
+    await expect(markTransfer(deps, [lunch, nothing])).rejects.toThrow(/\$0/);
+    await expect(markTransfer(deps, [lunch, refund])).rejects.toThrow(/same account/);
+    const { children } = await splitTransaction(deps, shoes, [
+      { amount_cents: -5000, category_id: "shopping.general" },
+      { amount_cents: -2500, category_id: "shopping.home" },
+    ]);
+    await expect(markTransfer(deps, [shoes, refund])).rejects.toThrow(/split/);
+    await expect(markTransfer(deps, [children[0]!, refund])).rejects.toThrow(/split/);
+    expect(await db.all("SELECT 1 FROM transfer_groups")).toHaveLength(0);
+
+    expect((await markTransfer(deps, [lunch, arrived])).warning).toBeUndefined();
+    const sent = await tx({ account: "chk", cents: -102_500, description: "WIRE OUT" });
+    const got = await tx({ account: "sav", cents: 100_000, description: "WIRE IN" });
+    const paired = await markTransfer(deps, [sent, got]);
+    expect(paired.warning).toMatch(/\$25\.00/);
+    expect((await get(sent)).transfer_group_id).toBe((await get(got)).transfer_group_id);
   });
 
   it("a hand-set category takes one side out of its pair", async () => {

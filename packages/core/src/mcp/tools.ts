@@ -756,7 +756,7 @@ const WRITE: ToolDef[] = [
   {
     name: "mark_transfer",
     description:
-      "Pair two transactions as one movement between the user's own accounts (ids, two of them), or undo a pairing (unpair_id). The kind is worked out from the account types unless given. Unpairing leaves both sides uncategorized in Review.",
+      "Pair two transactions as one movement between the user's own accounts (ids, two of them), or undo a pairing (unpair_id). One side must take money out and the other bring it in, in two different accounts, and neither may be split. If the amounts differ, `warning` says by how much: check that a fee explains it, or undo. The kind is worked out from the account types unless given. Unpairing leaves both sides uncategorized in Review.",
     inputSchema: object({
       ids: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2, description: "The two sides" },
       kind: { type: "string", enum: ["internal_transfer", "card_payment", "investment_contribution"] },

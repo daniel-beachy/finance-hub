@@ -1,3 +1,4 @@
+import { dollars } from "./alerts.ts";
 import { isGenericMerchant, normalizeMerchant } from "./categorize/normalize.ts";
 import {
   DEFAULT_RULE_PRIORITY,
@@ -538,29 +539,48 @@ export const merchantRule = (merchantKey: string): RuleMatch => ({ merchant_key:
 
 /**
  * Pair two transactions by hand as one movement between Dan's accounts.
- * Both become locked, so nothing automatic splits them up again.
+ * Both become locked, so nothing automatic splits them up again. A pair drops
+ * out of spending and income, so two rows that can't be one movement are
+ * refused. Different amounts can be real (a wire fee) and come back with a warning.
  */
 export async function markTransfer(
   deps: Deps,
   ids: [string, string],
   options: { actor?: Actor; kind?: TransferKind } = {},
-): Promise<EditResult & { kind: TransferKind }> {
+): Promise<EditResult & { kind: TransferKind; warning?: string }> {
   const { db } = deps;
   if (ids[0] === ids[1]) throw new InvalidInput("A transfer needs two different transactions");
   if (options.kind !== undefined && !KINDS.has(options.kind)) throw new InvalidInput("Unknown transfer kind");
   return inBatch(deps, options.actor ?? "user", "mark_transfer", async (batch) => {
-    const sides: { id: string; type: string; removed_at: string | null; transfer_group_id: string | null }[] = [];
+    const sides: {
+      id: string;
+      type: string;
+      removed_at: string | null;
+      transfer_group_id: string | null;
+      account_id: string;
+      amount_cents: number;
+      parent_id: string | null;
+      is_split_parent: number;
+    }[] = [];
     for (const id of ids) {
       const row = await first<(typeof sides)[number]>(
         db,
-        `SELECT t.id, a.type, t.removed_at, t.transfer_group_id FROM transactions t
+        `SELECT t.id, a.type, t.removed_at, t.transfer_group_id, t.account_id, t.amount_cents, t.parent_id, t.is_split_parent FROM transactions t
          JOIN accounts a ON a.id = t.account_id WHERE t.id = ?`,
         [id],
       );
       if (!row || row.removed_at) throw new NotFound(`No transaction with id ${id}`);
       sides.push(row);
     }
-    const kind = options.kind ?? transferKind(sides[0]!.type, sides[1]!.type);
+    const [a, b] = sides as [(typeof sides)[number], (typeof sides)[number]];
+    if (sides.some((s) => s.is_split_parent || s.parent_id)) throw new InvalidInput("A split transaction can't be a transfer; remove the split first");
+    if (sides.some((s) => s.amount_cents === 0)) throw new InvalidInput("A transaction of $0 can't be one side of a transfer");
+    if (Math.sign(a.amount_cents) === Math.sign(b.amount_cents)) {
+      throw new InvalidInput(`Those two ${a.amount_cents < 0 ? "both take money out" : "both bring money in"}; a transfer needs one of each`);
+    }
+    if (a.account_id === b.account_id) throw new InvalidInput("Both are in the same account; a transfer needs two accounts");
+    const difference = a.amount_cents + b.amount_cents;
+    const kind = options.kind ?? transferKind(a.type, b.type);
     const before = [await snapshot(db, ids[0]), await snapshot(db, ids[1])];
     for (const side of sides) if (side.transfer_group_id) await dissolveGroup(db, side.transfer_group_id);
     const groupId = deps.newId();
@@ -572,7 +592,11 @@ export async function markTransfer(
     );
     for (const [i, id] of ids.entries()) await log(deps, batch, "transaction", id, before[i], await snapshot(db, id));
     await settle(deps);
-    return { ...done(batch), kind };
+    return {
+      ...done(batch),
+      kind,
+      ...(difference ? { warning: `The two amounts differ by ${dollars(difference)}, which now counts nowhere. Fine for a wire fee; undo it if these aren't the same movement.` } : {}),
+    };
   });
 }
 
