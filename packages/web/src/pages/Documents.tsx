@@ -88,7 +88,7 @@ interface Benefit {
 
 interface SocialSecurity {
   used_in_plan: { entered?: { annual_benefit_cents: number; start_age: number }; estimated?: { annualBenefitCents: number; startAge: number }; source?: string } | null;
-  by_claim_age: { claim_age: number; household_annual_cents: number; yours_monthly_cents: number }[];
+  by_claim_age: { claim_age: number; household_annual_cents: number; yours_monthly_cents: number; from_2034_annual_cents?: number }[];
   trust_fund_cut_applied: boolean;
   statement: {
     statement_date: string | null;
@@ -480,7 +480,7 @@ function SocialSecurityCard({ s }: { s: SocialSecurity }) {
             <div key={r.claim_age} className="rounded-md bg-raised px-3 py-2">
               <div className="text-xs text-faint">Starting at {r.claim_age}</div>
               <div className="num text-[15px]">{money(r.household_annual_cents, { whole: true })}</div>
-              <div className="text-xs text-faint">a year, household</div>
+              <div className="text-xs text-faint">a year, household{r.from_2034_annual_cents !== undefined && `; ${money(r.from_2034_annual_cents, { whole: true })} from 2034`}</div>
             </div>
           ))}
         </div>

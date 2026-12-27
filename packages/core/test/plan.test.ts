@@ -3,6 +3,7 @@ import {
   type CoreDeps,
   createApp,
   createMcpServer,
+  DEFAULT_OWNER_ID,
   DEFAULT_PLAN_PROFILE,
   generateDemoData,
   getPlanProfile,
@@ -125,6 +126,66 @@ describe("projections on real inputs", () => {
     const afford = await runProjection(deps.db, TODAY, "house_affordability", { downPaymentCents: 8_000_000, annualRate: 0.065, propertyTaxRate: 0.012, insuranceAnnualCents: 180_000 });
     expect((afford.inputs as any).grossMonthlyIncomeCents).toBe(1_500_000);
     expect((afford.result as any).maxPriceCents).toBeGreaterThan(0);
+  });
+});
+
+describe("Social Security in the retirement projection", () => {
+  const record = async (birthYear: number, years: number[], extra: Record<string, unknown> = {}) => {
+    await deps.db.run("DELETE FROM ss_earnings");
+    for (const y of years) await deps.db.run("INSERT INTO ss_earnings (person, year, ss_cents) VALUES (?, ?, 6000000)", [DEFAULT_OWNER_ID, y]);
+    await setPlanProfile(deps, {
+      birth_year: birthYear, filing_status: "single", retirement_age: 65, annual_savings: { taxableCents: 0, traditionalCents: 2_000_000, rothCents: 0, hsaCents: 0 }, retirement_spending_cents: 4_000_000, ...extra,
+    });
+  };
+  const span = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+  const benefit = (run: Awaited<ReturnType<typeof runProjection>>) => (run.inputs as any).socialSecurity;
+
+  it("counts working years only until the retirement age being tried", async () => {
+    await record(1990, span(2013, 2025));
+    const at65 = benefit(await runProjection(deps.db, TODAY, "retirement", {}, { runs: 20 }));
+    const at45run = await runProjection(deps.db, TODAY, "retirement", { retirementAge: 45 }, { runs: 20 });
+    // The same as a profile that says 45, and well under working to 65.
+    await setPlanProfile(deps, { retirement_age: 45 });
+    const profile45 = benefit(await runProjection(deps.db, TODAY, "retirement", {}, { runs: 20 }));
+    expect(benefit(at45run)).toEqual(profile45);
+    expect(benefit(at45run).annualBenefitCents).toBeLessThan(at65.annualBenefitCents * 0.8);
+    expect(at45run.sources.socialSecurity).toMatch(/until age 45/);
+    // A benefit given with the run, or entered in the profile, stays as given.
+    const given = await runProjection(deps.db, TODAY, "retirement", { retirementAge: 50, socialSecurity: { annualBenefitCents: 2_000_000 } }, { runs: 20 });
+    expect(benefit(given)).toMatchObject({ annualBenefitCents: 2_000_000, startAge: 67 });
+    await setPlanProfile(deps, { social_security: { annual_benefit_cents: 1_800_000, start_age: 66 } });
+    expect(benefit(await runProjection(deps.db, TODAY, "retirement", { retirementAge: 50 }, { runs: 20 }))).toEqual({ annualBenefitCents: 1_800_000, startAge: 66 });
+  });
+
+  it("finds the same earliest age whatever the profile's retirement age, and it agrees with a run at that age", async () => {
+    await record(1970, span(2000, 2025), { retirement_spending_cents: 3_600_000 });
+    const search = async () => (await runProjection(deps.db, TODAY, "retirement_earliest", {}, { runs: 100 })).result as any;
+    const from65 = await search();
+    await setPlanProfile(deps, { retirement_age: 58 });
+    const from58 = await search();
+    expect(from65.tried).toEqual(from58.tried);
+    expect(from65.age).not.toBeNull();
+    const direct = (await runProjection(deps.db, TODAY, "retirement", { retirementAge: from65.age }, { runs: 100 })).result as any;
+    expect(direct.monteCarlo.successProbability).toBe(from65.tried.at(-1).successProbability);
+  });
+
+  it("cuts a benefit already being paid when the trust fund runs short", async () => {
+    // Turns 67 in 2030 and 71 in 2034.
+    await record(1963, span(1990, 2025), { retirement_age: 67 });
+    const run = await runProjection(deps.db, TODAY, "retirement", {}, { runs: 20 });
+    const paid = new Map((run.result as any).deterministic.rows.map((r: any) => [r.age, r.socialSecurityCents]));
+    const full = paid.get(67) as number;
+    expect(full).toBeGreaterThan(0);
+    expect(paid.get(70)).toBe(full);
+    expect(paid.get(71)).toBe(Math.round(full * 0.83));
+    expect(paid.get(94)).toBe(Math.round(full * 0.83));
+    expect(run.sources.socialSecurity).toMatch(/83% from 2034/);
+    // Claiming in 2034 or later is cut from the start, as before; with the switch off nothing is.
+    const later = benefit(await runProjection(deps.db, TODAY, "retirement", { retirementAge: 68, socialSecurity: { annualBenefitCents: 2_400_000 } }, { runs: 20 }));
+    expect(later.cut).toBeUndefined();
+    await setPlanProfile(deps, { social_security_trust_fund_cut: false });
+    const uncut = (await runProjection(deps.db, TODAY, "retirement", {}, { runs: 20 })).result as any;
+    expect(uncut.deterministic.rows.find((r: any) => r.age === 94).socialSecurityCents).toBe(full);
   });
 });
 

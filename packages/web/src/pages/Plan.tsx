@@ -230,6 +230,9 @@ function Retirement({ data }: { data: PlanData }) {
       <p className="px-4 pb-1 text-xs text-muted">
         <span className="inline-block h-2 w-3 rounded-sm bg-series-1 align-middle" /> Middle outcome. Shaded: half the simulated markets land in the dark band, eight in ten in the light one.
       </p>
+      <p className="px-4 pt-1 pb-1 text-xs text-muted">
+        What changes this most is what your investments earn and how much you spend. One point a year less from stocks and bonds usually means working about three years longer.
+      </p>
       <Assumptions sources={run.data?.sources ?? data.retirement.sources} items={r ? [...r.monteCarlo.assumptions] : []} />
     </Card>
   );

@@ -959,6 +959,7 @@ Cruise week fixes (from Dec 27, 2026; items in `docs/cruise-queue.md`):
 - **B13 and B14, a year of pay.** `payroll.ts` adds signed lines within a kind, so corrections and refunds subtract; employer HSA money and other earnings labeled as a seed, lump sum or one-time payment count once unless the last two regular stubs both show them; on a shared pay day the stub with the higher year to date is the later one.
 - **R1, the retirement math.** `scripts/retirement-check.py` works it out again and compares; results and open points are in `docs/reviews/retirement-math.md`. Social Security now counts working years after 62.
 - **R2, the assumptions.** `scripts/retirement-assumptions.ts` switches them one at a time on the same 12 households; the table with sources is in the same review. The return and the spending matter most; the bond return is low for today's yields.
+- **R3, the benefit in the projection.** An estimated benefit is worked out for the retirement age being run (`socialSecurityAt` in the earliest-age search), and `socialSecurity.cut` lowers a benefit already being paid when the trust fund runs short in 2034. A benefit entered or given with a run stays as given. Verdict and limits at the top of the review.
 
 ## 13. The advisor (M10 to M15)
 
