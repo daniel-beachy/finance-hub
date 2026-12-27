@@ -192,7 +192,7 @@ export function ReceiptChoice({ receipts, today, onPick, className = "" }: { rec
               {r.store} receipt of {shortDate(r.ordered_on, today)}, <span className="num">{money(r.total_cents)}</span>
             </p>
             <p className="break-words text-xs text-muted">
-              {r.items.length > 0 && `${r.items.slice(0, 3).join(", ")}${r.items.length > 3 ? ` and ${r.items.length - 3} more` : ""}. `}
+              {r.items.length > 0 && `${r.items.slice(0, 3).join("; ")}${r.items.length > 3 ? ` and ${r.items.length - 3} more` : ""}. `}
               {r.other_charges > 0 ? `It fits ${r.other_charges === 1 ? "one other charge" : `${r.other_charges} other charges`} too.` : "Another receipt fits this charge too."}
             </p>
           </div>
@@ -286,7 +286,7 @@ const REASONS: Record<string, string> = {
   question: "Claude has a question",
   overlap: "May be counted twice",
   split_changed: "Split amount changed",
-  receipt: "Receipt fits two charges",
+  receipt: "Unclear receipt",
 };
 
 /** Why a transaction is waiting, plus its flag. Only flags wear the alert colour. */

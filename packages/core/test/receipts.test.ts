@@ -3,6 +3,7 @@ import {
   type CoreDeps,
   createApp,
   createMcpServer,
+  createRng,
   linkReceipt,
   listReceipts,
   listTransactions,
@@ -22,6 +23,7 @@ import {
   undo,
   updateTransaction,
 } from "../src/index.ts";
+import { HAND_WORK_SQL, moveHandWork } from "../src/sync/handWork.ts";
 import { makeDeps } from "./helpers.ts";
 
 // Everything here is made up.
@@ -140,6 +142,46 @@ describe("matching a receipt from any store", () => {
   });
 });
 
+describe("any mix of charges and receipts", () => {
+  it("uses a charge once, adds up to the cent, and gives the same answer in any order", () => {
+    const rng = createRng(11);
+    const merchants = ["HEARTH AND PINE", "HEARTH AND PINE PORTLAND", "CORNER DINER", "LANTERN SUPPLY"];
+    const day = () => `2026-10-${String(rng.int(1, 28)).padStart(2, "0")}`;
+    let matched = 0;
+    let asked = 0;
+    for (let run = 0; run < 1500; run++) {
+      // Few amounts, so clashes and sums by chance are common.
+      const cents = () => rng.int(1, 6) * 500;
+      const charges: MatchCharge[] = Array.from({ length: rng.int(0, 8) }, (_, n) => ({ id: `c${n}`, date: day(), amount_cents: rng.chance(0.15) ? cents() : -cents(), card_mask: rng.chance(0.5) ? "1111" : "2222", merchant_key: merchants[rng.int(0, 3)]! }));
+      const receipts: MatchReceipt[] = Array.from({ length: rng.int(1, 4) }, (_, n) => {
+        const items = Array.from({ length: rng.int(0, 3) }, (_, i) => ({ id: `r${n}:${i}`, name: `item ${i}`, total_cents: cents(), shipped_on: rng.chance(0.5) ? day() : null, shipment: i }));
+        return { id: `r${n}`, merchant_key: merchants[rng.int(0, 3)]!, kind: "retail", ordered_on: day(), card_mask: rng.chance(0.3) ? "1111" : null, gift_card: false, items, total_cents: items.length && rng.chance(0.7) ? items.reduce((t, i) => t + i.total_cents, 0) : cents() * 2, refunds: rng.chance(0.3) ? [{ id: `r${n}:r0`, refunded_on: day(), amount_cents: cents() }] : [] };
+      });
+      const out = matchReceipts(charges, receipts);
+      expect(matchReceipts([...charges].reverse(), [...receipts].reverse())).toEqual(out);
+      const used = out.matches.map((m) => m.transaction_id);
+      expect(new Set(used).size).toBe(used.length);
+      for (const r of out.rivals) expect(used).not.toContain(r.transaction_id);
+      for (const r of receipts) {
+        const mine = out.matches.filter((m) => m.order_id === r.id).map((m) => ({ ...m, charge: charges.find((c) => c.id === m.transaction_id)! }));
+        for (const m of mine) {
+          expect(m.kind === "refund").toBe(m.charge.amount_cents > 0);
+          if (r.card_mask) expect(m.charge.card_mask).toBe(r.card_mask);
+          if (m.kind === "refund") expect(m.charge.amount_cents).toBe(r.refunds[0]!.amount_cents);
+        }
+        const paid = mine.filter((m) => m.kind === "charge").reduce((t, m) => t - m.charge.amount_cents, 0);
+        const partly = r.items.reduce((t, i) => t + i.total_cents, 0) === r.total_cents;
+        if (paid) expect(paid === r.total_cents || (partly && paid < r.total_cents)).toBe(true);
+        matched += mine.length;
+      }
+      asked += out.rivals.length;
+    }
+    // It did both, so the rules above were really tried.
+    expect(matched).toBeGreaterThan(300);
+    expect(asked).toBeGreaterThan(100);
+  });
+});
+
 describe("saving receipts", () => {
   let deps: CoreDeps;
   let db: SqlDriver;
@@ -168,7 +210,7 @@ describe("saving receipts", () => {
     expect((await listReceipts(db)).receipts).toMatchObject([{ order_id, status: "unmatched", charges: [] }]);
     await tx("a", "2026-10-06", -6480);
     expect((await listReceipts(db)).receipts).toMatchObject([{ status: "matched", items: ["Cedar candle", "Wool throw"], charges: [{ transaction_id: "a", confidence: "exact" }] }]);
-    expect(await row("a")).toMatchObject({ note: "Cedar candle, Wool throw", order: { store: "Hearth & Pine", source: "receipt", items_add_up: false, charges: 1, in_note: true } });
+    expect(await row("a")).toMatchObject({ note: "Cedar candle; Wool throw", order: { store: "Hearth & Pine", source: "receipt", items_add_up: false, charges: 1, in_note: true } });
     expect((await listTransactions(db, { q: "wool throw" })).rows.map((r) => r.id)).toEqual(["a"]);
     // The owner takes the note off: it stays off.
     await updateTransaction(deps, "a", { note: null });
@@ -201,12 +243,12 @@ describe("saving receipts", () => {
     expect(await note("a")).toBe("Cedar candle");
     expect((await saveReceipt(deps, order({ items: [{ name: "Cedar candle" }] }))).status).toBe("unchanged");
     await undo(deps, again.batch_id);
-    expect(await note("a")).toBe("Cedar candle, Wool throw");
+    expect(await note("a")).toBe("Cedar candle; Wool throw");
     const gone = await removeReceipt(deps, first.order_id);
     expect(await note("a")).toBeNull();
     expect((await listReceipts(db)).total).toBe(0);
     expect(await undo(deps, gone.batch_id)).toMatchObject({ skipped: [] });
-    expect(await note("a")).toBe("Cedar candle, Wool throw");
+    expect(await note("a")).toBe("Cedar candle; Wool throw");
     expect(await undo(deps, first.batch_id)).toMatchObject({ skipped: [] });
     expect(await note("a")).toBeNull();
     for (const t of ["orders", "order_items", "order_matches", "receipt_rivals"]) expect(await db.all(`SELECT * FROM ${t}`), t).toEqual([]);
@@ -217,13 +259,33 @@ describe("saving receipts", () => {
     await tx("b", "2026-10-12", -2480);
     await tx("back", "2026-10-20", 2400);
     await saveReceipt(deps, order({ refunds: [{ refunded_on: "2026-10-18", amount_cents: 2400 }] }));
-    expect(await note("a")).toBe("Part of: Cedar candle, Wool throw");
-    expect(await note("b")).toBe("Part of: Cedar candle, Wool throw");
+    expect(await note("a")).toBe("Part of: Cedar candle; Wool throw");
+    expect(await note("b")).toBe("Part of: Cedar candle; Wool throw");
     expect(await note("back")).toBe("Refund: Wool throw");
     expect((await row("a")).order).toMatchObject({ charges: 2, order_total_cents: 6480, items_add_up: false });
     // A split charge keeps its parts as they are.
     await splitTransaction(deps, "a", [{ amount_cents: -3000, category_id: "shopping.home" }, { amount_cents: -1000, category_id: "shopping.general" }]);
     expect((await listReceipts(db)).receipts[0]).toMatchObject({ status: "matched", charges: [{ transaction_id: "a" }, { transaction_id: "b" }, { transaction_id: "back" }] });
+  });
+
+  it("moves with the charge when the bank's own row replaces a file's", async () => {
+    await tx("file", "2026-10-06", -6480);
+    const { order_id } = await saveReceipt(deps, order());
+    expect(await db.all(`SELECT t.id FROM transactions t WHERE ${HAND_WORK_SQL}`)).toEqual([]);
+    const replace = async (from: string, to: string) => {
+      await tx(to, "2026-10-06", -6480);
+      await moveHandWork(db, from, to, "2026-10-07T00:00:00Z");
+      await db.run("UPDATE transactions SET removed_at = '2026-10-07' WHERE id = ?", [from]);
+      await settle(deps);
+    };
+    await replace("file", "bank");
+    expect(await row("bank")).toMatchObject({ note: "Cedar candle; Wool throw", order: { in_note: true } });
+    // An answer given by hand comes along too.
+    await linkReceipt(deps, order_id, "bank");
+    expect(await db.all(`SELECT t.id FROM transactions t WHERE ${HAND_WORK_SQL}`)).toEqual([{ id: "bank" }]);
+    await replace("bank", "again");
+    expect(await db.all("SELECT * FROM receipt_links")).toEqual([{ transaction_id: "again", order_id }]);
+    expect(await note("again")).toBe("Cedar candle; Wool throw");
   });
 
   it("puts two equal charges in one week in Review, until someone says which", async () => {
@@ -240,7 +302,7 @@ describe("saving receipts", () => {
     expect(res.status).toBe(200);
     const answer = (await res.json()) as { batch_id: string };
     expect((await row("thu")).order).toMatchObject({ confidence: "exact" });
-    expect(await note("thu")).toBe("Cedar candle, Wool throw");
+    expect(await note("thu")).toBe("Cedar candle; Wool throw");
     for (const id of ["mon", "thu"]) expect((await row(id)).review_reasons, id).not.toContain("receipt");
     await undo(deps, answer.batch_id);
     expect(await note("thu")).toBeNull();
@@ -285,7 +347,7 @@ describe("saving receipts", () => {
     await saveReceipt(deps, order());
     await saveOrders(deps, history(4250, "111-1"), null);
     await settle(deps);
-    expect(await note("c")).toBe("Cedar candle, Wool throw");
+    expect(await note("c")).toBe("Cedar candle; Wool throw");
   });
 
   describe("through the tools", () => {

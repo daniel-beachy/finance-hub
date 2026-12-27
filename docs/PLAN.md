@@ -927,7 +927,7 @@ Added during M10: store order history, Amazon first (Opus, 2026-12-19). "AMAZON 
 - **Claude's part:** `order_charges` lists charges with a known order that nobody has categorized, and unexplained ones with nearby orders as hints. `find_purchases` searches every item ever bought. The morning run's bookkeeping files what `order_charges` returns.
 - **Hands-off:** the Downloads scan recognizes the zip, or the folder if it was unzipped. The original goes to `documents/orders/`. The `order_history` task asks for a new export each quarter, only if charges since the last one need it.
 - **Adding an importer later:** the hourly scan remembers every file it has looked at, recognized or not. A file that reached Downloads before its importer existed has to be imported by name once (`fh import <file>`).
-- **Left for M12:** matching emailed receipts can reuse `matchOrders` by saving them as `orders` with another `store`. The Venmo importer is built (see "Venmo statements" below). Tests: `test/orders.test.ts` in core and server, on `fixtures/amazon-orders/`.
+- **Receipts from any other store** are kept in the same tables since 2026-12-27 (section 13, M12). The Venmo importer is built (see "Venmo statements" below). Tests: `test/orders.test.ts` in core and server, on `fixtures/amazon-orders/`.
 - **On Dan's data:** most charges on the Amazon card are explained to the cent. Most of the rest are near orders partly paid by gift card.
 
 Added during M10: Venmo statements (Opus, 2026-12-22). Built from Dan's real statement (Jan 2023 to Dec 2026, 397 lines); the fixture copies its layout with made-up rows.
@@ -1148,6 +1148,14 @@ Accepted when:
 - An appointment on the calendar records its benefit use.
 - A renewal in mail appears as a deadline before it charges.
 - No email text is stored (checked by a test on the writer and a look at the table).
+
+Status (2026-12-27): receipt matching is built, without the mail. Nothing reads Gmail yet; the tools below are what a mail step will call.
+- **The input** (`orders/receipts.ts`, `save_receipt`): store, order number, date, total, card, items, refunds. Those fields are all there is. Any other field is refused, every text is one short line, and an order number can't hold spaces, so a message's own words can't be kept by mistake; a test looks through every table for them. A receipt with no number uses the message's id. The same store and number again changes that receipt. All undoable.
+- **Storage** (migration 0026): a receipt is an `orders` row with `source` `receipt`, so search, `order_charges` and the item list work as they do for Amazon. A store's own export replaces a receipt for the same order, never the other way round. Coverage and "unexplained" count only stores with an export.
+- **Matching** (`orders/matchReceipts.ts`, pure): the amount to the cent and the days (one before to seven after) come first, then the merchant's name. A receipt is tried whole, then by shipment, then as two to five charges at that merchant within 30 days that add up to it. `likely` is a name that only shares a word, one charge weeks later, or no name at all but the receipt's own card, amount and day.
+- **No guesses:** when more than one answer is left (two equal amounts in a week, say), nothing is matched. The charges wait in Review as "Unclear receipt", with a button to say which; `link_receipt` does the same. That answer is kept in `receipt_links` and always wins.
+- **Notes:** an exact match fills the charge's empty note with the items, once. A note anyone wrote or changed is never touched, and the filled one goes if the match goes (`order_matches.note` remembers it). "@" is taken out, so a store's text can't call Claude.
+- Tests: `test/receipts.test.ts`, with 1,500 random mixes that check no charge is used twice and every match adds up. Not covered: a tip added after the receipt (link it by hand), and attachments.
 
 #### M13: Cash and spending
 

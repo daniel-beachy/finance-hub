@@ -150,7 +150,7 @@ async function receiptCharges(db: SqlDriver, receipts: StoredOrder[], explained:
 function noteFor(order: StoredOrder, m: OrderMatch, charges: number): string | null {
   if (order.source !== "receipt" || m.confidence !== "exact") return null;
   const names = order.items.filter((i) => m.item_ids.includes(i.id)).map((i) => (i.name.length > 60 ? `${i.name.slice(0, 59).trimEnd()}…` : i.name));
-  const list = names.length ? `${names.slice(0, 4).join(", ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}` : `${order.store} order ${order.order_ref}`;
+  const list = names.length ? `${names.slice(0, 4).join("; ")}${names.length > 4 ? ` and ${names.length - 4} more` : ""}` : `${order.store} order ${order.order_ref}`;
   const shared = m.kind === "charge" && charges > 1 && names.length === order.items.length;
   return `${m.kind === "refund" ? "Refund: " : shared ? "Part of: " : ""}${list}`.replace(/@/g, "");
 }

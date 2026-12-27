@@ -20,7 +20,7 @@ interface HandRow {
 }
 
 /** True for a row `t` that carries something a person or Claude did to it. */
-export const HAND_WORK_SQL = `(t.category_source IN ('manual', 'claude') OR t.note IS NOT NULL OR t.claude_note IS NOT NULL
+export const HAND_WORK_SQL = `(t.category_source IN ('manual', 'claude') OR (t.note IS NOT NULL AND NOT EXISTS (SELECT 1 FROM order_matches om WHERE om.transaction_id = t.id AND om.note = t.note)) OR t.claude_note IS NOT NULL
   OR t.for_claude_at IS NOT NULL OR t.flag IS NOT NULL OR t.excluded = 1 OR t.reviewed_at IS NOT NULL OR t.is_split_parent = 1
   OR EXISTS (SELECT 1 FROM transaction_tags g WHERE g.transaction_id = t.id)
   OR EXISTS (SELECT 1 FROM benefit_uses u WHERE u.transaction_id = t.id)
@@ -34,6 +34,8 @@ export const HAND_WORK_SQL = `(t.category_source IN ('manual', 'claude') OR t.no
  * different notes are both kept. The caller soft-deletes the old row.
  */
 export async function moveHandWork(db: SqlDriver, fromId: string, toId: string, nowIso: string): Promise<void> {
+  // A note its receipt filled in isn't anyone's work: the receipt finds the new row and fills it again.
+  await db.run("UPDATE transactions SET note = NULL WHERE id = ? AND note = (SELECT om.note FROM order_matches om WHERE om.transaction_id = transactions.id)", [fromId]);
   const from = await first<HandRow>(db, "SELECT * FROM transactions WHERE id = ?", [fromId]);
   const to = await first<HandRow>(db, "SELECT * FROM transactions WHERE id = ?", [toId]);
   if (!from || !to) return;
