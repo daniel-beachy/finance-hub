@@ -48,6 +48,10 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 18:20 UTC | lock | R3
 
+2026-12-27 18:24 UTC | done | R3 | Two more real errors fixed, three tests that failed before: the benefit now follows the retirement age being tried (slider and earliest age), and the trust-fund cut reaches benefits already being paid in 2034. The Plan page has one sentence on what changes the answer most; seen at 1440, 1024 and 375 px. Verdict at the top of docs/reviews/retirement-math.md. The changed line on the Social Security card was not seen in a browser: the demo has no statement. No migration. Subagents: none
+
+2026-12-27 18:24 UTC | lock | B5
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -55,3 +59,5 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27, B15:** removing a stock grant also removes its recorded vests (undo brings back both), instead of refusing. To reverse: `deleteEquityGrant` in `packages/core/src/mutations.ts`.
 - **2026-12-27, R1:** the Social Security estimate now counts work after 62, so it can go up for a retirement age over 62. The page's 1,000 simulated lives use a draw that comes out about 2 points low; raising the number of lives is a default, so it's left for R3's list.
 - **2026-12-27:** the merged branches `claude/wip-B1`, `B2`, `B3`, `B4`, `B13` and `R1` are still on GitHub: deleting a branch is refused from the cloud (403). Everything on them is in `main`, so they can be deleted by hand. Later runs: a `wip` branch whose item is `done` is one of these, not unfinished work.
+- **2026-12-27, R3, defaults you might change** (none changed; effects are for the middle of 12 made-up households): bonds at 2.5% to 3% instead of 1.5%, in line with today's inflation-protected Treasuries (about 1 year sooner); spending that falls 1% a year in retirement, as studies find (about 3 years sooner); 10,000 simulated lives instead of 1,000 (the chance rises about 2 points, and the earliest age by up to a year sooner, but the search takes about ten times as long). Going the other way: make sure retirement spending includes health insurance before 65 and Medicare after.
+- **2026-12-27, R3:** the chance and the earliest age on the Plan page can change after this update. Retiring earlier than the profile's age now earns a smaller benefit, retiring later a larger one. To reverse: `benefitsByRetirementAge` and `tried` in `runProjection` (`packages/core/src/plan.ts`).
