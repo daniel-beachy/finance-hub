@@ -646,6 +646,17 @@ function buildTransactions(rng: Rng, start: string, asOf: string): Tx[] {
   for (const daysAgo of [74, 44, 14]) {
     add({ account: "harborCard", date: recent(daysAgo), cents: -899, description: "WAVELENGTH RADIO+", merchant: "Wavelength Radio", category: "entertainment.streaming" });
   }
+  // The same subscription twice: a second Tunebox on another card for the last four months.
+  for (let k = 0; k < 4; k++) {
+    add({ account: "summitCard", date: addMonths(recent(20), -k), cents: -1099, description: "TUNEBOX PREMIUM", merchant: "Tunebox", category: "entertainment.streaming" });
+  }
+  // A trial that turned paid: a month at a dollar, then the full price.
+  add({ account: "harborCard", date: recent(35), cents: -100, description: "PAGETURNER AUDIO TRIAL", merchant: "Pageturner Audio", category: "software.subscriptions" });
+  add({ account: "harborCard", date: recent(5), cents: -1495, description: "PAGETURNER AUDIO", merchant: "Pageturner Audio", category: "software.subscriptions" });
+  // A yearly subscription about to renew, with two years behind it.
+  for (const years of [1, 2]) {
+    add({ account: "harborCard", date: addMonths(addDays(asOf, 18), -12 * years), cents: -3600, description: "TRAILHEAD MAPS ANNUAL", merchant: "Trailhead Maps", category: "software.subscriptions" });
+  }
   // A look-alike that is not a subscription: the same price, but no steady gap.
   for (const daysAgo of [70, 52, 9]) {
     add({ account: "harborCard", date: recent(daysAgo), cents: -1200, description: "SPARKWASH CAR WASH", merchant: "Sparkwash", category: "transport.maintenance" });

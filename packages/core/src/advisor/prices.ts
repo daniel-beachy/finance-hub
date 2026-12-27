@@ -2,39 +2,54 @@ import { dollarsShort } from "../benefits.ts";
 import { type BillView, listBills } from "../bills.ts";
 import type { SqlDriver } from "../db/driver.ts";
 import { getSetting } from "../db/seed.ts";
-import { type Cadence, PER_YEAR } from "../recurring.ts";
+import { type Cadence, PER_YEAR, stepKind } from "../recurring.ts";
 import { addDays, shortDay } from "../util/money.ts";
 import { announced, lastTimeText, payeeName } from "./bills.ts";
+import { paidTrials } from "./trials.ts";
 import type { Detector, Watched } from "./types.ts";
 
 /** A higher price that costs this much more in a year is worth a brief; less stays on the list. */
 const NOTABLE_YEARLY_CENTS = 10_000;
 
-const EVERY: Record<Cadence, string> = { weekly: "a week", biweekly: "every two weeks", monthly: "a month", quarterly: "a quarter", yearly: "a year" };
+/** How long a jump that looks like a bigger plan is mentioned under "Not watched". */
+const PLAN_NOTE_DAYS = 60;
+
+export const EVERY: Record<Cadence, string> = { weekly: "a week", biweekly: "every two weeks", monthly: "a month", quarterly: "a quarter", yearly: "a year" };
 
 /**
  * Something that costs more than last time: said ahead in a bill or renewal
  * notice, or seen when a steady charge steps up. The two are one finding, so an
- * increase that was announced isn't raised again when it charges.
+ * increase that was announced isn't raised again when it charges. Tax added to
+ * the same price, a move to a bigger plan and a trial that ended aren't
+ * increases, unless a notice said so.
  */
 export const pricesDetector: Detector = {
   name: "prices",
   async detect(db, today) {
     const bills = await listBills(db, { from: addDays(today, -400) });
     const steps = await priceSteps(db, today);
+    const trials = new Set((await paidTrials(db, today)).map((t) => t.paid[0]!.id));
     const findings: Watched[] = [];
+    const gaps: string[] = [];
     for (const b of bills) if (announced(b, today)) findings.push(fromNotice(b, today));
     for (const s of steps) {
       const notice = bills.find((b) => b.rise_cents !== null && b.paid && b.paid.transaction_id === s.transaction_id);
       const extra = (s.to_cents - s.from_cents) * PER_YEAR[s.cadence];
       const [from, to] = [dollarsShort(s.from_cents), dollarsShort(s.to_cents)];
+      if (!notice) {
+        const what = stepKind(s.from_cents, s.to_cents, s.is_subscription);
+        if (what === "plan" && s.changed_on >= addDays(today, -PLAN_NOTE_DAYS)) {
+          gaps.push(`${s.label} went from ${from} to ${to} ${EVERY[s.cadence]} on ${shortDay(s.changed_on, today)}, which looks like a bigger plan, so it isn't raised as a price increase. If nobody changed the plan, ask for the old price.`);
+        }
+        if (what !== "rise" || (s.transaction_id && trials.has(s.transaction_id))) continue;
+      }
       findings.push({
         key: notice ? priceKey(notice) : `price:${s.id}:${s.changed_on}`,
         kind: s.is_subscription ? "subscription" : "spending",
         title: `${s.label} went up from ${from} to ${to} ${EVERY[s.cadence]}`,
         detail: `The new price first charged on ${shortDay(s.changed_on, today)}. It comes to ${dollarsShort(extra)} more a year.`,
         action: s.is_subscription ? "Still worth it? If not, cancel or ask for the old price." : "Ask for the old price or a cheaper plan, or compare with another company.",
-        sure: "Both prices are from the charges themselves. A change in tax or in the plan looks the same.",
+        sure: "Both prices are from the charges themselves. A change of plan can look the same.",
         math: { series_id: s.id, from_cents: s.from_cents, to_cents: s.to_cents, extra_per_year_cents: extra },
         sources: [`${s.label}'s charges`],
         priority: extra >= NOTABLE_YEARLY_CENTS ? "normal" : "low",
@@ -43,7 +58,7 @@ export const pricesDetector: Detector = {
         replaces: [`price_increase:${s.id}:${s.changed_on}`],
       });
     }
-    return { findings };
+    return { findings, gaps };
   },
 };
 

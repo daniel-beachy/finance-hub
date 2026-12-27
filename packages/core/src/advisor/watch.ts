@@ -11,6 +11,7 @@ import { giftMatchesDetector } from "./giftMatches.ts";
 import { harvestDetector } from "./harvest.ts";
 import { pricesDetector } from "./prices.ts";
 import { renewalsDetector } from "./renewals.ts";
+import { subscriptionsDetector } from "./subscriptions.ts";
 import { taxDatesDetector } from "./taxDates.ts";
 import type { Detector, Watched } from "./types.ts";
 import { withholdingDetector } from "./withholding.ts";
@@ -27,6 +28,7 @@ export const DETECTORS: readonly Detector[] = [
   billsDetector,
   renewalsDetector,
   pricesDetector,
+  subscriptionsDetector,
   taxDatesDetector,
   withholdingDetector,
   contributionRoomDetector,

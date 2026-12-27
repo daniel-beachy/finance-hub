@@ -7,7 +7,7 @@ import { addDays, shortDay } from "./util/money.ts";
 import { benefitAlerts, refreshPlanYear } from "./benefits.ts";
 import { equityAlerts } from "./equity.ts";
 import { taskAlerts } from "./tasks.ts";
-import { CADENCE_DAYS, type Cadence, graceDays } from "./recurring.ts";
+import { CADENCE_DAYS, type Cadence, graceDays, stepKind } from "./recurring.ts";
 import { REVIEW_DEFAULTS } from "./review.ts";
 import { LABEL_SQL } from "./queries.ts";
 
@@ -207,7 +207,7 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
       s.previous_amount_cents !== null &&
       s.price_changed_on &&
       s.price_changed_on >= since &&
-      -s.typical_amount_cents > -s.previous_amount_cents
+      stepKind(-s.previous_amount_cents, -s.typical_amount_cents, s.is_subscription === 1) === "rise"
     ) {
       const step = charges3.find((c) => c.posted_date === s.price_changed_on);
       out.push({

@@ -52,6 +52,20 @@ describe("synthetic data", () => {
     for (const f of tax) expect(f.sources.some((s) => s.startsWith("IRS ")), f.title).toBe(true);
   });
 
+  it("shows a subscription charged twice, a trial that turned paid, a price increase and a yearly renewal", async () => {
+    const SQL = await initSqlJs();
+    const db = createWasmDriver(new SQL.Database());
+    await migrate(db);
+    const { to } = await generateDemoData(db);
+    const found = (await listFindings(db, to)).filter((f) => f.created_by?.startsWith("watcher:") && f.kind === "subscription");
+    expect(found.map((f) => f.title).sort()).toEqual([
+      "Pageturner Audio went from a $1 first price to $14.95",
+      "Streamly went up from $15.99 to $17.99 a month",
+      "Trailhead Maps renews around Nov 28 for about $36",
+      "Two Tunebox subscriptions: $10.99 a month on Harbor Rewards Card and $10.99 a month on Summit Travel Card",
+    ]);
+  });
+
   it("shows a receipt on its charge, and one that waits for an answer", async () => {
     const SQL = await initSqlJs();
     const db = createWasmDriver(new SQL.Database());

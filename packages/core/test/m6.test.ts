@@ -130,7 +130,7 @@ describe("M6 on the demo household", () => {
     const series = await listRecurring(deps.db, TODAY);
     const active = series.filter((s) => s.status === "active");
     const subscriptions = active.filter((s) => s.is_subscription).map((s) => s.label).sort();
-    expect(subscriptions).toEqual(["CloudNest", "FitLoop", "Lumen AI", "Pixel Arcade", "Streamly", "The Daily Ledger", "Tunebox", "Wavelength Radio"]);
+    expect(subscriptions).toEqual(["CloudNest", "FitLoop", "Lumen AI", "Pixel Arcade", "Streamly", "The Daily Ledger", "Tunebox", "Tunebox", "Wavelength Radio"]);
     const bills = active.filter((s) => !s.is_subscription).map((s) => s.label).sort();
     expect(bills).toEqual(["Brightgrid Energy", "City Water & Waste", "Clearwave Mobile", "Fiberline", "PetPal Insurance", "Willow Creek Apartments"]);
     for (const s of active) expect(s.cadence).toBe("monthly");
