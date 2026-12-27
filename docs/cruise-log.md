@@ -118,6 +118,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 19:24 UTC | lock | F3
 
+2026-12-27 19:31 UTC | done | F3 | Two watchers. Withholding against the IRS safe-harbour rules ($1,000, 90%, 100% or 110% of last year), with what each paycheck left has to add; two earners and estimated payments from the bank count. Room left in a 401(k), HSA and IRAs against the paychecks left, quiet once filled. 19 tests with figures worked out by hand, all to the dollar; rules read on irs.gov today. Seen at 1440, 1024 and 375 px. No migration. Not covered: tax credits, state tax, the Roth income limit (each finding says what it leaves out). Subagents: none
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -130,4 +132,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27:** every bug in the code review list (B1 to B23) is done. The merged branches `claude/wip-R2`, `R3`, `B5`, `B6`, `B7`, `B9`, `B11` and `B16` can be deleted by hand too. An outage alert dismissed before this update shows once more, because alerts now belong to one outage each. Next in the queue is F2.
 - **2026-12-27, F2:** benefit warnings are findings on the Advisor page and in Needs you now, not alerts under "Worth a look", and one you dismissed gives no last call in December. You may get one repeat notification for a benefit after updating. To reverse: take `benefitsDetector` and `anniversaryCreditsDetector` out of `DETECTORS` in `packages/core/src/advisor/watch.ts`, and the alerts come back. The February broker forms stay a download task, so they are not a finding too.
 - **2026-12-27, F12:** once an employer has matched one gift, new gifts start as "match to request", unless the last gift to that charity had no match. Why: a forgotten match costs more than one extra click. To reverse: `firstMatch` in `packages/core/src/gifts.ts`. Recorded gifts do not feed the tax estimate; that belongs with F5.
-- **2026-12-27:** the merged branches `claude/wip-F2` and `claude/wip-F12` can be deleted by hand too. Next in the queue is F3.
+- **2026-12-27, F3:** the withholding finding leaves out credits (the child tax credit, say), because the tax engine has none, so it can say you owe more than you will. Room in a 401(k), HSA or IRA is raised from October. To reverse: take `withholdingDetector` or `contributionRoomDetector` out of `DETECTORS` in `packages/core/src/advisor/watch.ts`.
+- **2026-12-27:** from January 1 the withholding and room findings for 2027 stay quiet, and say so, until `packages/core/src/tax/params/2027.json` exists. No queue item covers that file yet.
+- **2026-12-27:** the merged branches `claude/wip-F2`, `F12` and `F3` can be deleted by hand too. Next in the queue is F4.
