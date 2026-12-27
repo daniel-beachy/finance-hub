@@ -6,7 +6,7 @@
  * chance the money lasts and in the earliest age at 90%. The results and
  * their sources are in docs/reviews/retirement-math.md (R2).
  *
- *     node scripts/retirement-assumptions.ts            # about a minute on four cores; the review used --lives 6000
+ *     node scripts/retirement-assumptions.ts            # about 40 seconds on four cores; the review used --lives 6000
  *     node scripts/retirement-assumptions.ts --lives 2000
  *
  * With nothing switched it must match the hub: to the dollar at a constant
@@ -269,6 +269,14 @@ export const CASES: { id: string; label: string; sw: Switches }[] = [
   { id: "ss-none", label: "No Social Security at all", sw: { benefit: () => 0 } },
   { id: "ss-wages", label: "Benefits grow with wages (1.2% a year over prices) until 60", sw: { benefit: (h) => 1.012 ** Math.max(0, 60 - h.currentAge) } },
   { id: "ss-working", label: "Benefits that start before retirement are saved, not dropped", sw: { benefitWhileWorking: true } },
+  {
+    id: "together",
+    label: "Together: bonds at 2.9%, spending falling 1% a year, benefits growing with wages, both health costs, tax on dividends",
+    sw: {
+      household: returnsBy(0, 0.014), spendingGrowth: -0.01, benefit: (h) => 1.012 ** Math.max(0, 60 - h.currentAge),
+      extra: (a) => (a >= 65 ? PART_B : insurance(a)), taxDrag: 0.004,
+    },
+  },
   { id: "alone", label: "Couples: one person left from 85 (two thirds of the benefit, 80% of spending)", sw: { aloneFrom: 85 } },
 ];
 
