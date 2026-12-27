@@ -3,6 +3,7 @@ import { type CoreDeps, localDate } from "../deps.ts";
 import { closeQuarter, refreshSecurityClasses } from "../wealth.ts";
 import { refreshAlerts } from "../alerts.ts";
 import { refreshRecurring } from "../recurring.ts";
+import { linkPaycheckDeposits } from "../documents/deposits.ts";
 import { refreshOrderMatches } from "../orders/store.ts";
 import { refreshAppPaymentMatches } from "../p2p/store.ts";
 import { refreshReviewQueue } from "../review.ts";
@@ -322,6 +323,8 @@ export async function settle(deps: Pick<CoreDeps, "db" | "now" | "newId">): Prom
     // Which order explains which charge; Review leaves explained charges to Claude.
     const orders_matched = await refreshOrderMatches(db);
     const app_payments_matched = await refreshAppPaymentMatches(db);
+    // A deposit often syncs after its pay stub was imported.
+    await linkPaycheckDeposits({ db });
     const queued = await refreshReviewQueue(db);
     // Recurring series depend on categories (transfers are left out), and alerts on both.
     const recurring = await refreshRecurring(deps);
