@@ -74,6 +74,16 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 18:31 UTC | lock | B10
 
+2026-12-27 18:34 UTC | done | B9 | One check for real calendar days wherever a person or Claude gives a date; balances and snapshots can't be dated after today, vests can. Tests failed before and pass now, through the tools too. Bank and Fidelity file dates aren't covered. Subagents: none
+
+2026-12-27 18:34 UTC | done | B10 | One connection alert per outage, raised as soon as a sync fails; dismissed stays dismissed until a good sync and a new outage. Tests failed before and pass now, for sign-in and for other errors. An outage already dismissed before the update shows once more. Subagents: none
+
+2026-12-27 18:34 UTC | lock | B11
+
+2026-12-27 18:34 UTC | lock | B12
+
+2026-12-27 18:34 UTC | lock | B21
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
