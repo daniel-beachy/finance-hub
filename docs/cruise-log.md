@@ -84,6 +84,22 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 18:34 UTC | lock | B21
 
+2026-12-27 18:37 UTC | done | B11 | A month's first own amount keeps the default's carry setting, and the tool returns the setting used. The case in the item gives $320. Subagents: none
+
+2026-12-27 18:37 UTC | done | B12 | Every fingerprint is worked out before the import's transaction opens; no other wait inside a transaction was found. The test saves a budget during an import that fails. Subagents: none
+
+2026-12-27 18:37 UTC | done | B21 | "Every month" takes this month's own amount off in the same edit; one undo restores both. Clicked through at 1440 and 375 px. Subagents: none
+
+2026-12-27 18:37 UTC | done | B22 | An amount or priority the form can't read is marked, explained and blocks Save; blank means no limit and no priority. Seen at 1440, 1024 and 375 px. Subagents: none
+
+2026-12-27 18:37 UTC | lock | B16
+
+2026-12-27 18:37 UTC | lock | B17
+
+2026-12-27 18:37 UTC | lock | B18
+
+2026-12-27 18:37 UTC | lock | B19
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
