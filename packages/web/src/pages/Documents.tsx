@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { api, type CapitalGainsYear, DEMO, type ManualTask, type TasksData, type TaxFormsOverview, type TaxFormView } from "../api.ts";
+import { GivingCard } from "../components/giving.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { money, shortDate } from "../lib/format.ts";
 import { useGet } from "../lib/hooks.ts";
@@ -165,6 +166,7 @@ export function Documents() {
         <div className="grid content-start gap-4">
           {tasks.data && tasks.data.tasks.length > 0 && <TasksCard tasks={tasks.data.tasks} today={tasks.data.today} />}
           {benefits.data && (benefits.data.benefits.length > 0 || docs.data.available) && <BenefitsCard rows={benefits.data.benefits} today={benefits.data.today} />}
+          <GivingCard />
           {ss.data && <SocialSecurityCard s={ss.data} />}
           {forms.data && forms.data.forms.length > 0 && <TaxFormsCard data={forms.data} />}
           <DocumentList docs={all} available={docs.data.available} />

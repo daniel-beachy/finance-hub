@@ -1200,6 +1200,7 @@ const ROW_TABLES = new Set([
   "benefit_uses",
   "facts",
   "findings",
+  "gifts",
 ]);
 
 const ACCOUNT_COLUMNS = [
@@ -1295,7 +1296,7 @@ async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
   const { table, key, cols } = JSON.parse(row.entity_id) as { table: string; key: Row; cols: string[] };
   if (!ROW_TABLES.has(table)) return `changes to ${table} can't be undone`;
   const current = await readRow(deps.db, table, key, cols);
-  if (table === "findings" && current && row.before && row.after) return reverseFinding(deps, key, current, JSON.parse(row.before) as Row, JSON.parse(row.after) as Row);
+  if (table in MOVING) return reverseMoving(deps, table, key, current, row);
   if (JSON.stringify(current) !== (row.after ?? "null")) return `the ${table.replace(/_/g, " ").replace(/s$/, "")} was changed again afterwards`;
   try {
     await writeRow(deps.db, table, key, cols, row.before ? (JSON.parse(row.before) as Row) : null);
@@ -1307,11 +1308,27 @@ async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
   return null;
 }
 
-/** A watcher rewrites a finding's wording as the data moves, so only what the change touched is checked and put back. */
-async function reverseFinding(deps: Deps, key: Row, current: Row, before: Row, after: Row): Promise<string | null> {
+/**
+ * Rows the hub itself keeps up to date: a watcher rewrites a finding's wording,
+ * and a gift finds its charge. So only what a change touched is checked and put
+ * back, and these columns don't stop a new row from being taken away again.
+ */
+const MOVING: Record<string, readonly string[]> = { findings: [], gifts: ["transaction_id"] };
+
+async function reverseMoving(deps: Deps, table: string, key: Row, current: Row | null, row: ChangeRow): Promise<string | null> {
+  const before = row.before ? (JSON.parse(row.before) as Row) : null;
+  const after = row.after ? (JSON.parse(row.after) as Row) : null;
+  const changed = `the ${table.replace(/s$/, "")} was changed again afterwards`;
+  if (!before || !after) {
+    // Added or removed: the whole row has to be as it was left.
+    const differs = after ? !current || Object.keys(after).some((c) => c !== "updated_at" && !MOVING[table]!.includes(c) && !same(current[c], after[c])) : current !== null;
+    if (differs) return changed;
+    await writeRow(deps.db, table, key, Object.keys(before ?? after ?? {}), before);
+    return null;
+  }
   const touched = Object.keys(before).filter((c) => c !== "updated_at" && !same(before[c], after[c]));
-  if (touched.some((c) => !same(current[c], after[c]))) return "the finding was changed again afterwards";
-  await writeRow(deps.db, "findings", key, [...touched, "updated_at"], { ...before, updated_at: deps.now().toISOString() });
+  if (!current || touched.some((c) => !same(current[c], after[c]))) return changed;
+  await writeRow(deps.db, table, key, [...touched, "updated_at"], { ...before, updated_at: deps.now().toISOString() });
   return null;
 }
 
@@ -1747,7 +1764,7 @@ const BENEFIT_USE_COLUMNS = ["benefit_id", "used_on", "amount_cents", "visits", 
 const BENEFIT_KINDS = new Set(["allowance", "visits", "lifetime", "account"]);
 
 /** A household member by name: an owner, or a person a document named ("Alex", "Alex Q Sample", "me"). */
-async function personNamed(db: SqlDriver, name: string): Promise<string> {
+export async function personNamed(db: SqlDriver, name: string): Promise<string> {
   const n = name.trim().toLowerCase();
   if (!n || n === "me") return DEFAULT_OWNER_ID;
   const people = await db.all<{ id: string; name: string }>("SELECT id, name FROM owners UNION ALL SELECT id, name FROM people");

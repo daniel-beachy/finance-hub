@@ -21,6 +21,7 @@ import { weeklyDigest } from "../digest.ts";
 import { listDocuments } from "../documents/importer.ts";
 import { stockRoutine } from "../equity.ts";
 import { InvalidInput, NotFound } from "../errors.ts";
+import { type GiftInput, listGifts, saveGift, updateGiftMatch } from "../gifts.ts";
 import {
   type AccountChoice,
   assignImportAccount,
@@ -469,6 +470,44 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
     return c.json(r);
   });
 
+  app.get("/api/gifts", async (c) => {
+    const year = Number(c.req.query("year"));
+    return c.json({ today: today(), ...(await listGifts(deps.db, today(), Number.isInteger(year) && year > 1900 ? { year } : {})) });
+  });
+
+  // Add (no id) or change a gift, and move its match along.
+  app.post("/api/gifts", async (c) => {
+    const { id: _id, ...body } = await readJson(c.req.raw);
+    const r = await saveGift(deps, giftBody(body), { tool: "dashboard" });
+    await refreshAlerts(deps);
+    return c.json(r);
+  });
+
+  app.patch("/api/gifts/:id", async (c) => {
+    const r = await saveGift(deps, { ...giftBody(await readJson(c.req.raw)), id: c.req.param("id") }, { tool: "dashboard" });
+    await refreshAlerts(deps);
+    return c.json(r);
+  });
+
+  app.patch("/api/gifts/:id/match", async (c) => {
+    const body = await readJson(c.req.raw);
+    const text = (k: string) => (typeof body[k] === "string" || body[k] === null ? (body[k] as string | null) : undefined);
+    const r = await updateGiftMatch(
+      deps,
+      {
+        id: c.req.param("id"),
+        status: text("status") ?? undefined,
+        match_cents: typeof body.match_cents === "number" || body.match_cents === null ? body.match_cents : undefined,
+        requested_on: text("requested_on"),
+        paid_on: text("paid_on"),
+        due_on: text("due_on"),
+      },
+      { tool: "dashboard" },
+    );
+    await refreshAlerts(deps);
+    return c.json(r);
+  });
+
   app.get("/api/paychecks", async (c) => {
     const t = today();
     const year = Number(c.req.query("year")) || Number(t.slice(0, 4));
@@ -620,6 +659,16 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
   app.all("/api/*", (c) => c.json({ error: "Not found" }, 404));
 
   return app;
+}
+
+/** The gift fields a page may send, each only when it has the right type. */
+function giftBody(body: Record<string, unknown>): GiftInput {
+  const out: Record<string, unknown> = {};
+  for (const k of ["person_name", "charity", "date"]) if (typeof body[k] === "string") out[k] = body[k];
+  for (const k of ["ein", "transaction_id", "document_id", "note"]) if (typeof body[k] === "string" || body[k] === null) out[k] = body[k];
+  if (typeof body.amount_cents === "number") out.amount_cents = body.amount_cents;
+  if (body.remove === true) out.remove = true;
+  return out as GiftInput;
 }
 
 async function readJson(req: Request): Promise<Record<string, unknown>> {
