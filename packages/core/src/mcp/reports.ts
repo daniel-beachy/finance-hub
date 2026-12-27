@@ -140,7 +140,7 @@ export async function syncStatus(db: SqlDriver) {
 // Review queue, grouped by merchant
 
 export interface ReviewQueueOptions {
-  /** Only transactions with this reason: uncategorized, large, unfamiliar, unusual, asked, question, overlap or flagged. */
+  /** Only transactions with this reason: uncategorized, large, unfamiliar, unusual, asked, question, overlap, split_changed or flagged. */
   reason?: string;
   /** Most merchant groups to return. */
   limit?: number;
@@ -172,7 +172,7 @@ interface QueueRow {
   merchant_default: string | null;
 }
 
-const REASONS = new Set(["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "overlap", "flagged"]);
+const REASONS = new Set(["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "overlap", "split_changed", "flagged"]);
 
 /**
  * Everything in Review, grouped by merchant, with what Claude needs to
@@ -181,7 +181,7 @@ const REASONS = new Set(["uncategorized", "large", "unfamiliar", "unusual", "ask
  */
 export async function reviewQueue(db: SqlDriver, opts: ReviewQueueOptions = {}) {
   if (opts.reason !== undefined && !REASONS.has(opts.reason)) {
-    throw new InvalidInput("reason must be uncategorized, large, unfamiliar, unusual, asked, question, overlap or flagged");
+    throw new InvalidInput("reason must be uncategorized, large, unfamiliar, unusual, asked, question, overlap, split_changed or flagged");
   }
   const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
   const perMerchant = Math.min(Math.max(opts.perMerchant ?? 8, 1), 50);

@@ -2,6 +2,7 @@ import type { SqlDriver } from "./db/driver.ts";
 import { getSetting, setSetting } from "./db/seed.ts";
 import { InvalidInput } from "./errors.ts";
 import { LABEL_SQL } from "./queries.ts";
+import { SPLIT_CHANGED } from "./sync/handWork.ts";
 
 /**
  * Decides which transactions deserve a look and why (docs/PLAN.md section 6).
@@ -10,7 +11,7 @@ import { LABEL_SQL } from "./queries.ts";
  */
 
 /** Duplicate charges are an M6 alert, not a reason here. */
-export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual" | "asked" | "question" | "overlap";
+export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual" | "asked" | "question" | "overlap" | "split_changed";
 
 /** Merchants Dan always wants to see, by normalized key (setting `review_always`). */
 export interface AlwaysReviewMerchant {
@@ -104,6 +105,8 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
     if (row.claude_note) why.push("question");
     // The bank's own history may hold it as well, so it may be counted twice.
     if (row.overlap) why.push("overlap");
+    // Set by a sync when the bank changed the amount of a split charge; it can't be worked out again, so it stays.
+    if (row.review_reasons?.includes(`"${SPLIT_CHANGED}"`)) why.push("split_changed");
     const next = why.length ? JSON.stringify(why) : null;
     if (next) queued++;
     if (next !== row.review_reasons) updates.push([row.id, next]);

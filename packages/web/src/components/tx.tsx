@@ -258,6 +258,7 @@ const REASONS: Record<string, string> = {
   asked: "Always ask",
   question: "Claude has a question",
   overlap: "May be counted twice",
+  split_changed: "Split amount changed",
 };
 
 /** Why a transaction is waiting, plus its flag. Only flags wear the alert colour. */
