@@ -184,6 +184,9 @@ export async function importFile(deps: CoreDeps, file: InboxFile): Promise<Impor
 
   const { db } = deps;
   const nowIso = deps.now().toISOString();
+  // Hashing waits outside the database, so it's all done before the transaction opens (see db/driver.ts).
+  const prints = new Map<FileAccount, Fingerprints>();
+  for (const { fa, account } of resolved) prints.set(fa, await fingerprints(fa, account.id));
   return db.transaction(async () => {
     const fileId = deps.newId();
     await db.run(
@@ -194,7 +197,7 @@ export async function importFile(deps: CoreDeps, file: InboxFile): Promise<Impor
     const accounts: { id: string; name: string; added: number; skipped: number }[] = [];
     let total = 0;
     for (const { fa, account } of resolved) {
-      const r = await writeAccount(deps, fa, account, fileId, nowIso);
+      const r = await writeAccount(deps, fa, account, prints.get(fa)!, fileId, nowIso);
       accounts.push({ id: account.id, name: account.name, added: r.added, skipped: r.skipped });
       total += rowCount(fa);
     }
@@ -227,7 +230,22 @@ function fingerprinter(accountId: string) {
   };
 }
 
-async function writeAccount(deps: CoreDeps, fa: FileAccount, account: AccountRow, fileId: string, nowIso: string) {
+/** One per row, in the file's order. */
+interface Fingerprints {
+  transactions: string[];
+  investment: string[];
+}
+
+async function fingerprints(fa: FileAccount, accountId: string): Promise<Fingerprints> {
+  const out: Fingerprints = { transactions: [], investment: [] };
+  const tx = fingerprinter(accountId);
+  for (const t of fa.transactions) out.transactions.push(await tx(t.posted_date, t.amount_cents, normalizeDescription(t.description)));
+  const inv = fingerprinter(accountId);
+  for (const t of fa.investment_transactions) out.investment.push(await inv(t.date, t.amount_cents, normalizeDescription(t.description), t.ticker, t.quantity));
+  return out;
+}
+
+async function writeAccount(deps: CoreDeps, fa: FileAccount, account: AccountRow, prints: Fingerprints, fileId: string, nowIso: string) {
   const { db } = deps;
   // One feed per account: a Plaid account takes file rows only from before
   // Plaid's first date. This is what prevents double counting.
@@ -236,11 +254,9 @@ async function writeAccount(deps: CoreDeps, fa: FileAccount, account: AccountRow
   let added = 0;
   let skipped = 0;
 
-  const txFingerprint = fingerprinter(account.id);
   let txAdded = 0;
-  for (const t of fa.transactions) {
-    const description = normalizeDescription(t.description);
-    const externalId = await txFingerprint(t.posted_date, t.amount_cents, description);
+  for (const [i, t] of fa.transactions.entries()) {
+    const externalId = prints.transactions[i]!;
     if (!accepts(t.posted_date)) continue;
     const res = await db.run(
       `INSERT INTO transactions (id, account_id, source, external_id, posted_date, amount_cents, currency,
@@ -252,10 +268,9 @@ async function writeAccount(deps: CoreDeps, fa: FileAccount, account: AccountRow
     txAdded += res.changes;
   }
 
-  const invFingerprint = fingerprinter(account.id);
   let invAdded = 0;
-  for (const t of fa.investment_transactions) {
-    const externalId = await invFingerprint(t.date, t.amount_cents, normalizeDescription(t.description), t.ticker, t.quantity);
+  for (const [i, t] of fa.investment_transactions.entries()) {
+    const externalId = prints.investment[i]!;
     if (!accepts(t.date)) continue;
     const securityId = await securityFor(deps, t.ticker, t.security_name, false);
     const res = await db.run(

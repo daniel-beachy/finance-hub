@@ -18,6 +18,7 @@ import {
   parseDate,
   parseNumber,
   processInbox,
+  setBudget,
 } from "../src/index.ts";
 import { makeDeps } from "./helpers.ts";
 
@@ -318,5 +319,36 @@ describe("importing", () => {
     expect(status.available).toBe(false);
     const res = await app.request("/api/imports/process", { method: "POST" });
     expect(res.status).toBe(400);
+  });
+});
+
+describe("an edit made while a file is being imported", () => {
+  it("survives when the import then fails", async () => {
+    const { deps } = await setup();
+    await addAccount(deps, { name: "Checking", mask: "1234", feed: "file" });
+    const ofxFile: InboxFile = {
+      name: "checking.ofx",
+      bytes: new TextEncoder().encode(
+        `OFXHEADER:100\nDATA:OFXSGML\n\n<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>Test Bank</FI></SONRS></SIGNONMSGSRSV1><BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>1<ACCTID>00001234<ACCTTYPE>CHECKING</BANKACCTFROM><BANKTRANLIST>${[1, 2, 3]
+          .map((n) => `<STMTTRN><TRNTYPE>DEBIT<DTPOSTED>2026100${n}<TRNAMT>-${n}.00<FITID>f${n}<NAME>SHOP ${n}</STMTTRN>`)
+          .join("")}</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`,
+      ),
+    };
+    // The import's own connection to the same database: its last write fails, and the moment it starts writing, someone saves a budget.
+    let saved: Promise<unknown> | undefined;
+    const db = Object.create(deps.db) as CoreDeps["db"];
+    db.run = async (sql, params) => {
+      if (sql.includes("INSERT INTO import_files")) {
+        saved = new Promise((done, fail) => setImmediate(() => setBudget(deps, { category_id: "food.coffee", month: null, amount_cents: 5_000 }).then(done, fail)));
+      }
+      if (sql.startsWith("UPDATE import_files")) throw new Error("disk full");
+      return deps.db.run(sql, params);
+    };
+    await expect(importFile({ ...deps, db }, ofxFile)).rejects.toThrow("disk full");
+    await saved;
+    expect(await deps.db.all("SELECT category_id, amount_cents FROM budgets")).toEqual([{ category_id: "food.coffee", amount_cents: 5_000 }]);
+    expect(await deps.db.all("SELECT id FROM transactions")).toEqual([]);
+    // Nothing of the failed import is left, so the same file imports afterwards.
+    expect(await importFile(deps, ofxFile)).toMatchObject({ status: "imported", rows_added: 3 });
   });
 });

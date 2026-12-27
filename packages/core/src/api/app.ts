@@ -552,7 +552,8 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
     const month = typeof body.month === "string" ? body.month : null;
     const amount = typeof body.amount_cents === "number" ? body.amount_cents : null;
     const rollover = typeof body.rollover === "boolean" ? body.rollover : undefined;
-    return c.json(await setBudget(deps, { category_id: body.category_id, month, amount_cents: amount, rollover }));
+    const clearMonth = typeof body.clear_month === "string" ? body.clear_month : undefined;
+    return c.json(await setBudget(deps, { category_id: body.category_id, month, amount_cents: amount, rollover, clear_month: clearMonth }));
   });
 
   app.get("/api/recurring", async (c) => {

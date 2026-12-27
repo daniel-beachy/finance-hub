@@ -806,7 +806,7 @@ const WRITE: ToolDef[] = [
   {
     name: "set_budget",
     description:
-      "Set, change or remove a spending category's budget. month YYYY-MM sets that month only; leave month out to set the default for every month without its own amount. amount_cents null removes it. rollover carries what's left (or overspent) into the next month. Returns batch_id for undo.",
+      "Set, change or remove a spending category's budget. month YYYY-MM sets that month only; leave month out to set the default for every month without its own amount. amount_cents null removes it. rollover carries what's left (or overspent) into the next month; left out, it stays as it is, and a month's first own amount takes the default's setting. Returns the setting used and batch_id for undo.",
     inputSchema: object(
       {
         category_id: S.text("A spending category id from list_categories"),

@@ -237,6 +237,43 @@ describe("M6 on the demo household", () => {
     await expect(setBudget(deps, { category_id: "food.coffee", month: null, amount_cents: 1.5 })).rejects.toThrow(/whole number/);
   });
 
+  it("keeps carrying over when one month gets its own amount and nobody says otherwise", async () => {
+    await deps.db.run("DELETE FROM budgets");
+    await deps.db.run("DELETE FROM transactions WHERE category_id = 'food.coffee'");
+    const coffee = async (month: string) => (await budgetStatus(deps.db, month, TODAY)).lines.find((l) => l.category_id === "food.coffee")!;
+    // $100 a month that rolls over since September, nothing spent: $200 carried into November.
+    await deps.db.run("INSERT INTO budgets (id, category_id, month, amount_cents, rollover, since_month) VALUES ('d', 'food.coffee', NULL, 10000, 1, '2026-09')");
+    expect(await coffee("2026-11")).toMatchObject({ carried_cents: 20_000, available_cents: 30_000 });
+    const set = await setBudget(deps, { category_id: "food.coffee", month: "2026-11", amount_cents: 12_000 });
+    expect(set.budget!.rollover).toBe(1);
+    expect(await coffee("2026-11")).toMatchObject({ rollover: true, carried_cents: 20_000, available_cents: 32_000 });
+    // Said out loud, it's off; and it stays off when only the amount changes.
+    await setBudget(deps, { category_id: "food.coffee", month: "2026-11", amount_cents: 12_000, rollover: false });
+    expect((await setBudget(deps, { category_id: "food.coffee", month: "2026-11", amount_cents: 13_000 })).budget!.rollover).toBe(0);
+    expect(await coffee("2026-11")).toMatchObject({ available_cents: 13_000 });
+  });
+
+  it("sets every month from a month with its own amount, in one edit", async () => {
+    await deps.db.run("DELETE FROM budgets");
+    const coffee = async (month: string) => (await budgetStatus(deps.db, month, TODAY)).lines.find((l) => l.category_id === "food.coffee")!;
+    await setBudget(deps, { category_id: "food.coffee", month: null, amount_cents: 40_000 });
+    await setBudget(deps, { category_id: "food.coffee", month: "2026-08", amount_cents: 60_000 });
+    await setBudget(deps, { category_id: "food.coffee", month: "2026-09", amount_cents: 70_000 });
+    const app = createApp(deps);
+    const res = await app.request("/api/budgets", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ category_id: "food.coffee", month: null, amount_cents: 50_000, rollover: true, clear_month: "2026-08" }),
+    });
+    const edit = (await res.json()) as { batch_id: string };
+    expect(await coffee("2026-08")).toMatchObject({ budget_cents: 50_000, rollover: true, source: "default" });
+    expect(await coffee("2026-10")).toMatchObject({ budget_cents: 50_000, rollover: true });
+    expect(await coffee("2026-09")).toMatchObject({ budget_cents: 70_000, rollover: false, source: "month" });
+    expect((await undo(deps, edit.batch_id)).skipped).toEqual([]);
+    expect(await coffee("2026-08")).toMatchObject({ budget_cents: 60_000, rollover: false, source: "month" });
+    expect(await coffee("2026-10")).toMatchObject({ budget_cents: 40_000, rollover: false });
+  });
+
   it("builds the weekly digest from the same numbers as everything else", async () => {
     const d = await weeklyDigest(deps.db, TODAY);
     expect(d).toMatchObject({ from: "2026-11-04", to: TODAY });
