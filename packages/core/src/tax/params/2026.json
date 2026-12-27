@@ -74,6 +74,7 @@
   "nonItemizerCharity": {
     "source": "https://www.govinfo.gov/content/pkg/PLAW-119publ21/html/PLAW-119publ21.htm",
     "cite": "Pub. L. 119-21, section 70424, amending IRC 170(p): cash gifts deductible without itemizing, for tax years after 2025",
+    "irs": "IRS Form 1040-ES (2026), Charitable contribution deductions for non-itemizers",
     "mfj": 2000,
     "single": 1000,
     "hoh": 1000,

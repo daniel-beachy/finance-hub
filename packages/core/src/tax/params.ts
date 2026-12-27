@@ -31,7 +31,8 @@ export interface TaxParams {
   capitalGains: { rates: number[]; maxZeroRate: ByStatus; max15Rate: ByStatus };
   capitalLossLimit: ByStatus;
   standardDeduction: ByStatus;
-  nonItemizerCharity: ByStatus;
+  /** Cash gifts deductible without itemizing, and where the IRS says so. */
+  nonItemizerCharity: ByStatus & { irs: string };
   saltCap: { cap: number; phaseDownThreshold: number; phaseDownRate: number; floor: number };
   charityFloor: { rateOfAgi: number };
   itemizedLimit: { numerator: number; denominator: number };

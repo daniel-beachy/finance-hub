@@ -23,7 +23,8 @@ interface HandRow {
 export const HAND_WORK_SQL = `(t.category_source IN ('manual', 'claude') OR t.note IS NOT NULL OR t.claude_note IS NOT NULL
   OR t.for_claude_at IS NOT NULL OR t.flag IS NOT NULL OR t.excluded = 1 OR t.reviewed_at IS NOT NULL OR t.is_split_parent = 1
   OR EXISTS (SELECT 1 FROM transaction_tags g WHERE g.transaction_id = t.id)
-  OR EXISTS (SELECT 1 FROM benefit_uses u WHERE u.transaction_id = t.id))`;
+  OR EXISTS (SELECT 1 FROM benefit_uses u WHERE u.transaction_id = t.id)
+  OR EXISTS (SELECT 1 FROM gifts f WHERE f.transaction_id = t.id))`;
 
 /**
  * Move everything a person or Claude did from one row to the row that takes
@@ -74,6 +75,7 @@ export async function moveHandWork(db: SqlDriver, fromId: string, toId: string, 
   }
   await db.run("UPDATE paychecks SET transaction_id = ? WHERE transaction_id = ?", [toId, fromId]);
   await db.run("UPDATE benefit_uses SET transaction_id = ? WHERE transaction_id = ?", [toId, fromId]);
+  await db.run("UPDATE gifts SET transaction_id = ? WHERE transaction_id = ?", [toId, fromId]);
 }
 
 /** The review reason on a split whose original changed its amount. It lasts until someone reviews it (review.ts). */

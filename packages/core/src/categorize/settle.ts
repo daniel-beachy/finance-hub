@@ -2,6 +2,7 @@ import type { SqlDriver } from "../db/driver.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
 import { closeQuarter, refreshSecurityClasses } from "../wealth.ts";
 import { refreshAlerts } from "../alerts.ts";
+import { linkGiftCharges } from "../gifts.ts";
 import { refreshRecurring } from "../recurring.ts";
 import { linkPaycheckDeposits } from "../documents/deposits.ts";
 import { refreshOrderMatches } from "../orders/store.ts";
@@ -325,6 +326,8 @@ export async function settle(deps: Pick<CoreDeps, "db" | "now" | "newId">): Prom
     const app_payments_matched = await refreshAppPaymentMatches(db);
     // A deposit often syncs after its pay stub was imported.
     await linkPaycheckDeposits({ db });
+    // And a gift may be entered before its charge.
+    await linkGiftCharges({ db });
     const queued = await refreshReviewQueue(db);
     // Recurring series depend on categories (transfers are left out), and alerts on both.
     const recurring = await refreshRecurring(deps);

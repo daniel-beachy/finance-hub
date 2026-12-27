@@ -55,6 +55,7 @@ import { taxFormsOverview } from "../taxForms.ts";
 import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
 import { CHECK_TOOLS } from "./checkTools.ts";
 import { ADVISOR_TOOLS } from "./advisorTools.ts";
+import { GIFT_TOOLS } from "./giftTools.ts";
 import { ORDER_TOOLS } from "./orderTools.ts";
 import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
@@ -1346,4 +1347,4 @@ const WRITE: ToolDef[] = [
   },
 ];
 
-export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...CHECK_TOOLS, ...ORDER_TOOLS, ...ADVISOR_TOOLS];
+export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...CHECK_TOOLS, ...ORDER_TOOLS, ...GIFT_TOOLS, ...ADVISOR_TOOLS];

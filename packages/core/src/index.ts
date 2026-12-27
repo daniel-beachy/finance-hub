@@ -28,6 +28,7 @@ export * from "./documents/taxForms.ts";
 export * from "./documents/types.ts";
 export * from "./equity.ts";
 export * from "./errors.ts";
+export * from "./gifts.ts";
 export * from "./import/csv.ts";
 export * from "./import/fidelity.ts";
 export * from "./import/importer.ts";
