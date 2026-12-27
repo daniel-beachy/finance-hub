@@ -325,7 +325,11 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=10_000, help="simulated lives per household, in both programs")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--households", action="store_true", help="print the 12 households as JSON and stop")
     args = ap.parse_args()
+    if args.households:
+        json.dump(HOUSEHOLDS, sys.stdout)
+        return
     with ProcessPoolExecutor(os.cpu_count()) as pool:
         results = list(pool.map(check, [(i, args.runs) for i in range(len(HOUSEHOLDS))]))
     if args.json:
