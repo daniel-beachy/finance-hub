@@ -16,6 +16,7 @@ import { addDays, toCents, toCentsOrNull } from "../util/money.ts";
 import { settleQuietly } from "../categorize/settle.ts";
 import { DEFAULT_OWNER_ID, getSetting } from "../db/seed.ts";
 import { classifySecurity } from "../wealth.ts";
+import { moveBackfillBoundary } from "./backfill.ts";
 
 export type SyncTrigger = "schedule" | "manual" | "mcp";
 
@@ -227,9 +228,9 @@ async function runSync(
             result.removed += res.changes;
           }
         }
-        await setBackfillBoundary(deps, connectionId);
       }
       if (investments) await applyInvestments(deps, accountIds, investments);
+      await moveBackfillBoundary(deps, connectionId, nowIso);
       await db.run(
         `UPDATE connections SET status = 'ok', last_error = NULL, last_synced_at = ?,
            consent_expires_at = ?, transactions_cursor = COALESCE(?, transactions_cursor)
@@ -540,21 +541,6 @@ async function carryOverFromPending(
   await db.run(
     "UPDATE transactions SET removed_at = COALESCE(removed_at, ?), is_split_parent = 0, updated_at = ? WHERE id = ?",
     [nowIso, nowIso, pending.id],
-  );
-}
-
-/** File imports for a Plaid-fed account are only accepted before this date. */
-async function setBackfillBoundary(deps: CoreDeps, connectionId: string): Promise<void> {
-  await deps.db.run(
-    `UPDATE accounts SET file_backfill_before = (
-       SELECT MIN(d) FROM (
-         SELECT MIN(posted_date) AS d FROM transactions t
-         WHERE t.account_id = accounts.id AND t.source = 'plaid' AND t.removed_at IS NULL
-         UNION ALL
-         SELECT MIN(date) FROM investment_transactions i
-         WHERE i.account_id = accounts.id AND i.source = 'plaid'))
-     WHERE connection_id = ? AND file_backfill_before IS NULL`,
-    [connectionId],
   );
 }
 

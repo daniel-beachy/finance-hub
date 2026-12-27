@@ -257,6 +257,7 @@ const REASONS: Record<string, string> = {
   duplicate: "Possible duplicate",
   asked: "Always ask",
   question: "Claude has a question",
+  overlap: "May be counted twice",
 };
 
 /** Why a transaction is waiting, plus its flag. Only flags wear the alert colour. */

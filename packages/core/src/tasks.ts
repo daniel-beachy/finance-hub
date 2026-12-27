@@ -336,7 +336,7 @@ async function taxSummaryTask(db: SqlDriver, today: string): Promise<ManualTask 
   const sale = await first<{ date: string | null; n: number }>(
     db,
     `SELECT MIN(i.date) AS date, COUNT(*) AS n FROM investment_transactions i JOIN accounts a ON a.id = i.account_id
-     WHERE i.type = 'sell' AND a.tax_treatment = 'taxable' AND i.date > ? AND i.date >= ?`,
+     WHERE i.removed_at IS NULL AND i.type = 'sell' AND a.tax_treatment = 'taxable' AND i.date > ? AND i.date >= ?`,
     [since, `${year}-01-01`],
   );
   const base = {

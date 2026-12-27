@@ -4,13 +4,19 @@ import {
   completeLink,
   disconnect,
   ESPP_ACCOUNTS_SETTING,
+  importFile,
   inEsppPurchaseWindow,
+  listTransactions,
+  markTransfer,
   type PlaidTransaction,
   setSetting,
   SlotConfirmationRequired,
   slotsUsed,
+  splitTransaction,
   syncAll,
   syncConnection,
+  undo,
+  updateTransaction,
 } from "../src/index.ts";
 import { FakePlaidFailure, fakePlaid, makeDeps } from "./helpers.ts";
 
@@ -385,5 +391,198 @@ describe("an ESPP account that blinks to $0", () => {
   it("knows the purchase window", () => {
     expect(["2026-12-25", "2026-12-31", "2027-01-02", "2027-01-15", "2026-03-31", "2026-07-10"].every(inEsppPurchaseWindow)).toBe(true);
     expect(["2026-11-18", "2026-12-24", "2027-01-16", "2027-02-28"].some(inEsppPurchaseWindow)).toBe(false);
+  });
+});
+
+describe("bank history that arrives after a file import", () => {
+  const investmentAccount = recorded.investment_transactions.investment_transactions[0].account_id as string;
+
+  /** One bank file for an account, by its last four digits. */
+  const ofx = (mask: string, rows: [date: string, amount: string, name: string][]) => ({
+    name: `bank-${rows.length}-${rows[0]![0]}.qfx`,
+    bytes: new TextEncoder().encode(
+      `OFXHEADER:100\nDATA:OFXSGML\n\n<OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>Harbor Bank<FID>1</FI></SONRS></SIGNONMSGSRSV1>
+<BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>USD<BANKACCTFROM><BANKID>0<ACCTID>99999${mask}<ACCTTYPE>CHECKING</BANKACCTFROM>
+<BANKTRANLIST>${rows
+        .map(([date, amount, name], i) => `<STMTTRN><TRNTYPE>OTHER<DTPOSTED>${date.replaceAll("-", "")}<TRNAMT>${amount}<FITID>F${i}<NAME>${name}</STMTTRN>`)
+        .join("\n")}</BANKTRANLIST></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`,
+    ),
+  });
+  const maskOf = (id: string) => recorded.accounts.accounts.find((a: any) => a.account_id === id).mask as string;
+
+  /** First sync reaches back to Oct 20, a file fills in October 1 to 19, then `later` arrives. */
+  async function overlapping(rows: [string, string, string][], later: PlaidTransaction[]) {
+    const ctx = await linked(
+      healthy((body) => (body.cursor ? page({ added: later, next_cursor: "c2" }) : page({ added: [tx("recent", { date: "2026-10-20", amount: 9 })] }))),
+    );
+    const out = await importFile(ctx.deps, ofx(maskOf(checking), rows));
+    expect(out).toMatchObject({ status: "imported", rows_added: rows.length });
+    const accountId = (await ctx.deps.db.all<any>("SELECT id FROM accounts WHERE plaid_account_id = ?", [checking]))[0].id as string;
+    const fileRow = async (cents: number) =>
+      (await ctx.deps.db.all<any>("SELECT * FROM transactions WHERE source = 'file' AND amount_cents = ? ORDER BY posted_date", [cents]))[0];
+    const bankRow = async (id: string) => (await ctx.deps.db.all<any>("SELECT * FROM transactions WHERE external_id = ?", [id]))[0];
+    const total = async () =>
+      (
+        await ctx.deps.db.all<any>(
+          "SELECT COALESCE(SUM(amount_cents), 0) AS n FROM transactions WHERE account_id = ? AND removed_at IS NULL AND is_split_parent = 0 AND excluded = 0",
+          [accountId],
+        )
+      )[0].n as number;
+    const boundary = async () => (await ctx.deps.db.all<any>("SELECT file_backfill_before AS b FROM accounts WHERE id = ?", [accountId]))[0].b;
+    return { ...ctx, accountId, fileRow, bankRow, total, boundary };
+  }
+
+  it("counts a deposit once when the bank sends it after the file did", async () => {
+    const t = await overlapping([["2026-10-15", "2500.00", "EXAMPLE PAYROLL"]], [tx("pay", { date: "2026-10-15", amount: -2500 })]);
+    expect(await t.boundary()).toBe("2026-10-20");
+    expect(await t.total()).toBe(250_000 - 900);
+    await syncConnection(t.deps, t.connectionId);
+    expect(await t.total()).toBe(250_000 - 900);
+    expect(await t.boundary()).toBe("2026-10-15");
+    expect((await t.fileRow(250_000)).removed_at).not.toBeNull();
+  });
+
+  it("keeps file rows from before the bank's new first date, and never moves the date later", async () => {
+    const t = await overlapping(
+      [["2026-10-03", "-40.00", "OLD SHOP"], ["2026-10-15", "-25.00", "CORNER CAFE"]],
+      [tx("cafe", { date: "2026-10-15", amount: 25 })],
+    );
+    await syncConnection(t.deps, t.connectionId);
+    expect((await t.fileRow(-4000)).removed_at).toBeNull();
+    expect(await t.total()).toBe(-4000 - 2500 - 900);
+    await t.deps.db.run("UPDATE transactions SET removed_at = 'x' WHERE external_id = 'cafe'");
+    await syncConnection(t.deps, t.connectionId);
+    expect(await t.boundary()).toBe("2026-10-15");
+  });
+
+  it("moves everything a person did to the bank's row", async () => {
+    const t = await overlapping([["2026-10-15", "-25.00", "CORNER CAFE"]], [tx("first", { date: "2026-10-10", amount: 1 }), tx("cafe", { date: "2026-10-16", amount: 25 })]);
+    const file = await t.fileRow(-2500);
+    await updateTransaction(t.deps, file.id, { category_id: "food.restaurants", note: "Lunch with Sam", tags: ["team"], flag: "suspicious", reviewed: true });
+    await updateTransaction(t.deps, file.id, { claude_note: "Was this work?" }, "claude");
+    const before = await t.fileRow(-2500);
+    await syncConnection(t.deps, t.connectionId);
+    const bank = await t.bankRow("cafe");
+    expect(bank).toMatchObject({
+      category_id: "food.restaurants",
+      category_source: "manual",
+      note: "Lunch with Sam",
+      claude_note: "Was this work?",
+      flag: "suspicious",
+      reviewed_at: before.reviewed_at,
+      removed_at: null,
+    });
+    expect(bank.reviewed_at).not.toBeNull();
+    expect((await t.deps.db.all<any>("SELECT transaction_id AS id FROM transaction_tags"))).toEqual([{ id: bank.id }]);
+    expect(await t.total()).toBe(-2500 - 900 - 100);
+  });
+
+  it("moves a split, and undoing the split afterwards says why it can't", async () => {
+    const t = await overlapping([["2026-10-15", "-25.00", "CORNER CAFE"]], [tx("first", { date: "2026-10-10", amount: 1 }), tx("cafe", { date: "2026-10-16", amount: 25 })]);
+    const split = await splitTransaction(t.deps, (await t.fileRow(-2500)).id, [
+      { amount_cents: -2000, category_id: "food.restaurants" },
+      { amount_cents: -500, category_id: "food.groceries" },
+    ]);
+    await syncConnection(t.deps, t.connectionId);
+    const bank = await t.bankRow("cafe");
+    expect(bank.is_split_parent).toBe(1);
+    const parts = await t.deps.db.all<any>("SELECT amount_cents, posted_date, removed_at FROM transactions WHERE parent_id = ? ORDER BY amount_cents", [bank.id]);
+    expect(parts).toEqual([
+      { amount_cents: -2000, posted_date: "2026-10-16", removed_at: null },
+      { amount_cents: -500, posted_date: "2026-10-16", removed_at: null },
+    ]);
+    expect(await t.total()).toBe(-2500 - 900 - 100);
+    const undone = await undo(t.deps, split.batch_id);
+    expect(undone.undone).toEqual([]);
+    expect(undone.skipped[0]!.reason).toMatch(/bank/);
+    expect(await t.total()).toBe(-2500 - 900 - 100);
+  });
+
+  it("moves a transfer paired by hand, and a benefit recorded against the charge", async () => {
+    const t = await overlapping([["2026-10-15", "-25.00", "CORNER CAFE"]], [tx("cafe", { date: "2026-10-15", amount: 25 })]);
+    const { db } = t.deps;
+    const other = (await db.all<any>("SELECT id FROM accounts WHERE id != ? LIMIT 1", [t.accountId]))[0].id;
+    await db.run(
+      `INSERT INTO transactions (id, account_id, source, external_id, posted_date, amount_cents, description_raw, created_at, updated_at)
+       VALUES ('other-side', ?, 'plaid', 'other-side', '2026-10-15', 2500, 'IN', 'x', 'x')`,
+      [other],
+    );
+    const file = await t.fileRow(-2500);
+    await markTransfer(t.deps, [file.id, "other-side"]);
+    await db.run(
+      "INSERT INTO benefits (id, key, person, plan, name, kind, period, source, created_at, updated_at) VALUES ('b', 'b', 'p', 'P', 'B', 'allowance', 'calendar_year', 'user', 'x', 'x')",
+    );
+    await db.run("INSERT INTO benefit_uses (id, benefit_id, used_on, transaction_id, source, created_at) VALUES ('u', 'b', '2026-10-15', ?, 'user', 'x')", [file.id]);
+    await syncConnection(t.deps, t.connectionId);
+    const bank = await t.bankRow("cafe");
+    const pair = await db.all<any>("SELECT id FROM transactions WHERE transfer_group_id = ? ORDER BY id", [bank.transfer_group_id]);
+    expect(pair.map((r) => r.id).sort()).toEqual([bank.id, "other-side"].sort());
+    expect(bank.category_source).toBe("manual");
+    expect((await db.all<any>("SELECT transaction_id AS id FROM benefit_uses"))[0].id).toBe(bank.id);
+  });
+
+  it("keeps a row with hand work that fits no single bank row, and asks about it in Review", async () => {
+    const t = await overlapping(
+      [["2026-10-15", "-5.00", "CORNER CAFE"], ["2026-10-16", "-30.00", "BOOK SHOP"], ["2026-10-17", "-8.00", "PLAIN"]],
+      // Two rows of $5 are close enough, and nothing matches the $30 one.
+      [tx("a", { date: "2026-10-14", amount: 5 }), tx("b", { date: "2026-10-16", amount: 5 })],
+    );
+    for (const cents of [-500, -3000]) {
+      await updateTransaction(t.deps, (await t.fileRow(cents)).id, { category_id: "food.restaurants", note: "Mine", reviewed: true });
+    }
+    await syncConnection(t.deps, t.connectionId);
+    expect((await t.fileRow(-800)).removed_at).not.toBeNull();
+    for (const cents of [-500, -3000]) {
+      const row = await t.fileRow(cents);
+      expect(row).toMatchObject({ removed_at: null, reviewed_at: null, note: "Mine" });
+      expect(JSON.parse(row.review_reasons)).toContain("overlap");
+    }
+    const waiting = (await listTransactions(t.deps.db, { review: "all" })).rows.map((r) => r.amount_cents);
+    expect(waiting).toEqual(expect.arrayContaining([-500, -3000]));
+
+    // Answered: it stays as it is, and later syncs leave it alone.
+    await updateTransaction(t.deps, (await t.fileRow(-3000)).id, { reviewed: true });
+    await updateTransaction(t.deps, (await t.fileRow(-500)).id, { excluded: true });
+    await syncConnection(t.deps, t.connectionId);
+    expect(await t.fileRow(-3000)).toMatchObject({ removed_at: null });
+    expect((await t.fileRow(-3000)).reviewed_at).not.toBeNull();
+    expect(JSON.parse((await t.fileRow(-500)).review_reasons ?? "[]")).not.toContain("overlap");
+  });
+
+  it("gives an account at an investment-only connection a first date, so older files can fill in", async () => {
+    const item = structuredClone(recorded.item);
+    item.item.products = ["investments"];
+    item.item.billed_products = ["investments"];
+    let history = recorded.investment_transactions.investment_transactions.filter((t: any) => t.account_id === investmentAccount);
+    const early = structuredClone(history[0]);
+    history = [{ ...history[0], date: "2026-10-20" }];
+    const t = await linked({
+      ...healthy(() => page({})),
+      "/item/get": () => item,
+      "/investments/holdings/get": () => recorded.holdings,
+      "/investments/transactions/get": () => ({ ...recorded.investment_transactions, investment_transactions: history, total_investment_transactions: history.length }),
+    });
+    expect(t.plaid.endpoints()).not.toContain("/transactions/sync");
+    const { db } = t.deps;
+    const account = async () => (await db.all<any>("SELECT * FROM accounts WHERE plaid_account_id = ?", [investmentAccount]))[0];
+    expect((await account()).file_backfill_before).toBe("2026-10-20");
+    expect(await importFile(t.deps, ofx(maskOf(investmentAccount), [["2026-10-03", "12.00", "DIVIDEND"], ["2026-10-25", "13.00", "DIVIDEND"]]))).toMatchObject({
+      status: "imported",
+      rows_added: 1,
+    });
+
+    // The same for investment activity from a file that Plaid later sends itself.
+    const id = (await account()).id;
+    for (const [n, date] of [["old", "2026-09-01"], ["double", "2026-10-10"]]) {
+      await db.run(
+        "INSERT INTO investment_transactions (id, account_id, external_id, date, type, subtype, amount_cents, source) VALUES (?, ?, ?, ?, 'cash', 'contribution', 5000, 'file')",
+        [n!, id, n!, date!],
+      );
+    }
+    history = [...history, { ...early, investment_transaction_id: "sent-later", date: "2026-10-10" }];
+    await syncConnection(t.deps, t.connectionId);
+    expect((await account()).file_backfill_before).toBe("2026-10-10");
+    const live = await db.all<any>("SELECT id FROM investment_transactions WHERE source = 'file' AND removed_at IS NULL");
+    expect(live).toEqual([{ id: "old" }]);
   });
 });

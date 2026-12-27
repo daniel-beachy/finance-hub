@@ -1002,6 +1002,13 @@ export async function undo(deps: Deps, changeOrBatchId: string): Promise<UndoRes
   });
 }
 
+const REPLACED = "the bank has sent this charge itself since, and its row replaced the file's; change that one instead";
+
+/** A file's row gave way to the bank's own (sync/backfill.ts), and the edits moved with it. */
+async function replacedByBank(db: SqlDriver, id: string): Promise<boolean> {
+  return Boolean(await first(db, "SELECT 1 FROM transactions WHERE id = ? AND source = 'file' AND removed_at IS NOT NULL", [id]));
+}
+
 /** Put one entity back. Returns why not, or null when done. */
 async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<string | null> {
   const { db } = deps;
@@ -1011,6 +1018,7 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
     case "transaction": {
       const current = await snapshot(db, row.entity_id);
       if (!current || !before) return "the transaction no longer exists";
+      if (await replacedByBank(db, row.entity_id)) return REPLACED;
       for (const key of INTENT) {
         if (after && key in after && JSON.stringify(current[key]) !== JSON.stringify(after[key])) {
           return `${key} was changed again afterwards`;
@@ -1035,6 +1043,7 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
     case "split": {
       const parent = await first<{ is_split_parent: number }>(db, "SELECT is_split_parent FROM transactions WHERE id = ?", [row.entity_id]);
       if (!parent) return "the transaction no longer exists";
+      if (await replacedByBank(db, row.entity_id)) return REPLACED;
       const children = await db.all<{ id: string }>("SELECT id FROM transactions WHERE parent_id = ?", [row.entity_id]);
       const expected = ((after?.children ?? []) as SplitChild[]).map((c) => c.id).sort();
       if (JSON.stringify(children.map((c) => c.id).sort()) !== JSON.stringify(expected)) return "the split was changed again afterwards";

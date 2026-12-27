@@ -10,7 +10,7 @@ import { LABEL_SQL } from "./queries.ts";
  */
 
 /** Duplicate charges are an M6 alert, not a reason here. */
-export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual" | "asked" | "question";
+export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual" | "asked" | "question" | "overlap";
 
 /** Merchants Dan always wants to see, by normalized key (setting `review_always`). */
 export interface AlwaysReviewMerchant {
@@ -35,6 +35,8 @@ interface Row {
   note: string | null;
   for_claude_at: string | null;
   account_since: string;
+  /** 1 for a file's row from a date the bank feed covers too (sync/backfill.ts). */
+  overlap: number;
 }
 
 /**
@@ -51,9 +53,11 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
   const always = new Set((await getSetting<AlwaysReviewMerchant[]>(db, "review_always", [])).map((m) => m.key));
   const rows = await db.all<Row>(
     `SELECT t.id, t.account_id, COALESCE(t.merchant_id, ${LABEL_SQL}) AS merchant, m.normalized_key AS merchant_key, t.posted_date, t.amount_cents,
-       t.category_id, c.kind, t.reviewed_at, t.review_reasons, t.claude_note, t.note, t.for_claude_at, substr(a.created_at, 1, 10) AS account_since
+       t.category_id, c.kind, t.reviewed_at, t.review_reasons, t.claude_note, t.note, t.for_claude_at, substr(a.created_at, 1, 10) AS account_since,
+       (COALESCE(p.source, t.source) = 'file' AND a.feed = 'plaid' AND t.excluded = 0 AND t.posted_date >= COALESCE(a.file_backfill_before, '9999')) AS overlap
      FROM transactions t
      JOIN accounts a ON a.id = t.account_id
+     LEFT JOIN transactions p ON p.id = t.parent_id
      LEFT JOIN categories c ON c.id = t.category_id
      LEFT JOIN merchants m ON m.id = t.merchant_id
      WHERE t.removed_at IS NULL AND t.is_split_parent = 0
@@ -98,6 +102,8 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
     }
     // Claude put it back with a question for Dan.
     if (row.claude_note) why.push("question");
+    // The bank's own history may hold it as well, so it may be counted twice.
+    if (row.overlap) why.push("overlap");
     const next = why.length ? JSON.stringify(why) : null;
     if (next) queued++;
     if (next !== row.review_reasons) updates.push([row.id, next]);

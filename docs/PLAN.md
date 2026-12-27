@@ -339,7 +339,7 @@ For Fidelity accounts Plaid can't reach, and for history older than Plaid's 24 m
 - Each parser declares a `detect(headerRow)` function and returns normalized rows. The first parser whose `detect` matches wins. An unmatched file stays in the inbox and raises an alert.
 - The account is matched by the account number or name inside the file. If it can't be matched, the import stops and the dashboard asks Dan to pick the account once; the choice is remembered in `settings`.
 - **Fingerprint:** `sha256(account_id | posted_date | amount_cents | normalized description | n)`, where `n` counts identical rows within the same file, so two identical coffee purchases on one day both survive and a re-export of the same period adds nothing.
-- **One feed per account.** A `plaid` account accepts file rows only for dates before `file_backfill_before`, which is set to the earliest Plaid transaction date at first sync. A `file` account accepts everything. This rule is what prevents double counting; don't replace it with fuzzy matching.
+- **One feed per account.** A `plaid` account accepts file rows only for dates before `file_backfill_before`, which is the earliest date Plaid has sent, and moves earlier when a later sync brings older history (file rows it then covers are soft-deleted; see section 12, "Cruise week fixes"). A `file` account accepts everything. This rule is what prevents double counting; don't replace it with fuzzy matching.
 
 Parsers to build, in this order:
 
@@ -701,7 +701,7 @@ Added while building M3 (file import):
 - **A file that names several accounts** (Fidelity positions) imports only when all of them are matched, in one transaction. `import_files.account_id` is null for such files.
 - **Fidelity history rows all go to `investment_transactions`.** Rows that move cash without buying or selling (card spending, transfers, dividends paid in cash) also go to `transactions`, so they show in spending and income. NetBenefits rows go to `investment_transactions` only.
 - **Positions write a balance per account** equal to the sum of Current Value, including the core money market and Pending Activity: that is the total Fidelity shows. Holdings for that day are replaced, not merged.
-- **The one-feed rule covers balances and holdings too:** a Plaid account takes them from a file only if dated before `file_backfill_before`. A Plaid account with no Plaid history yet refuses files until it has synced. `file_backfill_before` now also looks at Plaid investment transactions.
+- **The one-feed rule covers balances and holdings too:** a Plaid account takes them from a file only if dated before `file_backfill_before`. A Plaid account with no Plaid history yet refuses files until it has synced. `file_backfill_before` now also looks at Plaid investment transactions, on connections without the transactions product too.
 - **Migration 0002** adds the `import` alert kind (raised once per unreadable file, dismissed when it imports or is discarded) and `source`, `import_file_id` on `investment_transactions`.
 - **Parsers 2 to 4 were written from Fidelity's published export format**, before Dan's files were available. Their header rows still need checking against real downloads; NetBenefits is the least certain.
 - **The fingerprint for investment rows** adds ticker and quantity to the transaction fingerprint, so a buy and a dividend of the same amount on one day stay apart.
@@ -951,6 +951,10 @@ Added after M10: full pay on the Spending page (Opus, 2026-12-26). The chart of 
 - **Task:** `tax_return` asks for last year's filed return from April 20, for a year with pay stubs.
 - **Review:** the owner can't close a charge that has no category without a note or a category (`updateTransaction`).
 - **Demo:** made-up pay stubs for every payroll deposit but the bonus. Tests: `test/moneyFlow.test.ts`.
+
+Cruise week fixes (from Dec 27, 2026; items in `docs/cruise-queue.md`):
+
+- **B1, bank history that arrives after a file.** `file_backfill_before` is worked out after every sync (`sync/backfill.ts`) and only moves earlier. File rows on or after it are soft-deleted. One with hand work first gives it to the bank's row, when exactly one has the same amount within 3 days (`sync/handWork.ts`); otherwise it stays and waits in Review with the reason `overlap` ("May be counted twice") until it's reviewed or excluded. Matching is only used to move hand work, never to decide what is a double. Undo refuses an edit whose file row was replaced. Migration 0022 adds `investment_transactions.removed_at`; every reader of that table must leave those rows out.
 
 ## 13. The advisor (M10 to M15)
 

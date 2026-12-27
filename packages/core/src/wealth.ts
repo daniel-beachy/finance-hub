@@ -365,7 +365,7 @@ export async function contributions(db: SqlDriver, year: number): Promise<Contri
      FROM investment_transactions i
      JOIN accounts a ON a.id = i.account_id
      JOIN owners o ON o.id = a.owner_id
-     WHERE i.type = 'cash' AND i.subtype IN ('contribution', 'deposit') AND i.amount_cents > 0
+     WHERE i.removed_at IS NULL AND i.type = 'cash' AND i.subtype IN ('contribution', 'deposit') AND i.amount_cents > 0
        AND i.date BETWEEN ? AND ?
        AND upper(COALESCE(i.description, '')) NOT LIKE '%ROLLOVER%'
        AND upper(COALESCE(i.description, '')) NOT LIKE '%RECHARACTER%'
@@ -568,7 +568,7 @@ export async function latestPrice(db: SqlDriver, ticker: string): Promise<Price 
   );
   const traded = await db.all<{ price: number; date: string }>(
     `SELECT i.price, i.date FROM investment_transactions i JOIN securities s ON s.id = i.security_id
-     WHERE UPPER(s.ticker) = UPPER(?) AND i.price IS NOT NULL AND i.price > 0 ORDER BY i.date DESC LIMIT 1`,
+     WHERE UPPER(s.ticker) = UPPER(?) AND i.removed_at IS NULL AND i.price IS NOT NULL AND i.price > 0 ORDER BY i.date DESC LIMIT 1`,
     [ticker],
   );
   const h = held[0];
