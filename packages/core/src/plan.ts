@@ -24,6 +24,7 @@ import {
   earliestRetirementAge,
   projectRetirement,
   type RetirementInput,
+  type SocialSecurityBenefit,
   type ReturnAssumption,
   simulateRetirement,
 } from "./projections/retirement.ts";
@@ -231,13 +232,16 @@ export async function investmentIncome(db: SqlDriver, today: string): Promise<{ 
   };
 }
 
+/** What the trust fund can pay once it runs short, from SSA's Trustees Report (the retirement and disability funds together). */
+const TRUST_FUND = { year: 2034, share: 0.83 };
+
 /** Social Security for the household, from the earnings record, or null when there isn't one. */
 export async function socialSecurityDefault(
   db: SqlDriver,
   today: string,
   p: PlanProfile,
   facts: DerivedFacts,
-): Promise<{ benefit: { annualBenefitCents: number; startAge: number }; source: string; estimate: ReturnType<typeof estimateSocialSecurity> } | null> {
+): Promise<{ benefit: SocialSecurityBenefit; source: string; estimate: ReturnType<typeof estimateSocialSecurity> } | null> {
   const birthYear = p.birth_year ?? facts.birth_year;
   if (!birthYear) return null;
   const rows = await db.all<{ year: number; ss_cents: number }>("SELECT year, ss_cents FROM ss_earnings WHERE person = ? ORDER BY year", [DEFAULT_OWNER_ID]);
@@ -269,11 +273,19 @@ export async function socialSecurityDefault(
       parts.push(`${spouse[0].name}: a spousal benefit of $${Math.round(spousal / 1200).toLocaleString("en-US")}/month (half of yours at full retirement age) until their own Social Security Statement is imported; assumed to start the same year.`);
     }
   }
-  if (p.social_security_trust_fund_cut && year + (est.claimAge - (year - birthYear)) >= 2034) {
-    annual = Math.round(annual * 0.83);
-    parts.push("Cut to 83%: what the trust fund can pay from 2034 unless Congress acts (turn this off in the profile).");
+  let cut: SocialSecurityBenefit["cut"];
+  if (p.social_security_trust_fund_cut) {
+    const share = `${Math.round(TRUST_FUND.share * 100)}%`;
+    if (birthYear + est.claimAge >= TRUST_FUND.year) {
+      annual = Math.round(annual * TRUST_FUND.share);
+      parts.push(`Cut to ${share}: what the trust fund can pay from ${TRUST_FUND.year} unless Congress acts (turn this off in the profile).`);
+    } else {
+      // Paid in full until the fund runs short: the cut reaches people already claiming too.
+      cut = { fromAge: TRUST_FUND.year - birthYear, share: TRUST_FUND.share };
+      parts.push(`Paid in full at first, then ${share} from ${TRUST_FUND.year}: what the trust fund can pay unless Congress acts (turn this off in the profile).`);
+    }
   }
-  return { benefit: { annualBenefitCents: annual, startAge: est.claimAge }, source: `${parts.join(" ")} Today's dollars.`, estimate: est };
+  return { benefit: { annualBenefitCents: annual, startAge: est.claimAge, ...(cut ? { cut } : {}) }, source: `${parts.join(" ")} Today's dollars.`, estimate: est };
 }
 
 /** The Social Security picture for the Claude tool and the Plan page: claiming ages side by side, plus the statement's other benefits. */
@@ -281,12 +293,12 @@ export async function socialSecurityView(db: SqlDriver, today: string, options: 
   const p = await getPlanProfile(db);
   const facts = await derivedFacts(db, today);
   const profile = { ...p, retirement_age: options.stopWorkingAge ?? p.retirement_age };
-  const byAge: { claim_age: number; household_annual_cents: number; yours_monthly_cents: number }[] = [];
+  const byAge: { claim_age: number; household_annual_cents: number; yours_monthly_cents: number; from_2034_annual_cents?: number }[] = [];
   let detail: Awaited<ReturnType<typeof socialSecurityDefault>> = null;
   for (const age of [62, 63, 64, 65, 66, 67, 68, 69, 70]) {
     const r = await socialSecurityDefault(db, today, { ...profile, social_security_claim_age: age }, facts);
     if (!r) continue;
-    byAge.push({ claim_age: age, household_annual_cents: r.benefit.annualBenefitCents, yours_monthly_cents: r.estimate.monthlyCents });
+    byAge.push({ claim_age: age, household_annual_cents: r.benefit.annualBenefitCents, yours_monthly_cents: r.estimate.monthlyCents, ...(r.benefit.cut ? { from_2034_annual_cents: Math.round(r.benefit.annualBenefitCents * r.benefit.cut.share) } : {}) });
     if (age === p.social_security_claim_age) detail = r;
   }
   const people = await db.all<{ data: string | null }>("SELECT data FROM people WHERE id = ?", [DEFAULT_OWNER_ID]);
@@ -323,6 +335,13 @@ export async function recentSpending(db: SqlDriver, today: string): Promise<{ an
   if (months.length === 0) return null;
   const total = months.reduce((n, m) => n + m.spending_cents, 0);
   return { annual_cents: Math.round((total / months.length) * 12), months: months.map((m) => m.month) };
+}
+
+/** The estimated benefit for every retirement age the search may try. */
+async function benefitsByRetirementAge(db: SqlDriver, today: string, p: PlanProfile, facts: DerivedFacts, input: RetirementInput): Promise<(age: number) => SocialSecurityBenefit | undefined> {
+  const byAge = new Map<number, SocialSecurityBenefit | undefined>();
+  for (let age = input.currentAge; age < input.endAge; age++) byAge.set(age, (await socialSecurityDefault(db, today, { ...p, retirement_age: age }, facts))?.benefit);
+  return (age) => byAge.get(age);
 }
 
 export async function retirementDefaults(db: SqlDriver, today: string, profile?: PlanProfile, derived?: DerivedFacts): Promise<RetirementDefaults> {
@@ -560,13 +579,24 @@ export async function runProjection(db: SqlDriver, today: string, kind: Projecti
     return { kind, inputs: { ...input, state: input.state?.code, whatif }, result, missing: d.missing, sources: d.sources, notice: ESTIMATE_NOTICE };
   }
   if (kind === "retirement" || kind === "retirement_earliest") {
-    const d = await retirementDefaults(db, today);
+    const profile = await getPlanProfile(db);
+    const facts = await derivedFacts(db, today);
+    // An estimated benefit depends on how long one works, so it follows the retirement age being tried.
+    const estimated = !profile.social_security && overrides.socialSecurity === undefined;
+    const tried = typeof overrides.retirementAge === "number" && estimated ? { ...profile, retirement_age: overrides.retirementAge } : profile;
+    const d = await retirementDefaults(db, today, tried, facts);
+    // A benefit given with the run is taken as given, without the trust-fund cut.
+    if (overrides.socialSecurity !== undefined && d.input.socialSecurity?.cut) d.input.socialSecurity = { annualBenefitCents: d.input.socialSecurity.annualBenefitCents, startAge: d.input.socialSecurity.startAge };
     const input = overlay(d.input, overrides);
     const mc = { seed: options.seed ?? 1, runs: options.runs ?? 1000 };
     const result =
       kind === "retirement"
         ? { deterministic: projectRetirement(input), monteCarlo: simulateRetirement(input, mc) }
-        : earliestRetirementAge(input, { ...mc, target: typeof overrides.target === "number" ? overrides.target : 0.9 });
+        : earliestRetirementAge(input, {
+            ...mc,
+            target: typeof overrides.target === "number" ? overrides.target : 0.9,
+            ...(estimated ? { socialSecurityAt: await benefitsByRetirementAge(db, today, profile, facts, input) } : {}),
+          });
     return { kind, inputs: input, result, missing: d.missing, sources: d.sources, notice: ESTIMATE_NOTICE };
   }
   const sources: Record<string, string> = {};

@@ -25,6 +25,12 @@ export interface ReturnAssumption {
   volatility: number;
 }
 
+export interface SocialSecurityBenefit {
+  annualBenefitCents: number;
+  startAge: number;
+  cut?: { fromAge: number; share: number };
+}
+
 export interface RetirementInput {
   /** Age now. A household is modeled as one person of this age. */
   currentAge: number;
@@ -43,8 +49,12 @@ export interface RetirementInput {
   savingsGrowth?: number;
   /** Spending each year in retirement, after tax. */
   retirementSpendingCents: number;
-  /** The household's yearly benefit in today's dollars and the age it starts. */
-  socialSecurity?: { annualBenefitCents: number; startAge: number };
+  /**
+   * The household's yearly benefit in today's dollars and the age it starts.
+   * `cut`: from this age only a share of it is paid, for a benefit already
+   * running when the trust fund runs short.
+   */
+  socialSecurity?: SocialSecurityBenefit;
   assetClasses: ReturnAssumption[];
   /** Correlation between each pair of asset classes. Default 0. */
   correlation?: number;
@@ -153,7 +163,7 @@ export const RETIREMENT_SIMPLIFICATIONS: readonly string[] = [
   "The largest taxable share of Social Security benefits (85 percent) is taxed in every case, which overstates tax at low incomes.",
   "Traditional withdrawals before age 60 pay the 10 percent early-distribution tax. Roth and HSA withdrawals never do, though the real rules can charge it on Roth earnings before 59 and a half.",
   "Not modeled: required minimum distributions, Roth conversions, state tax, tax on dividends and interest while the taxable account is held, Medicare premiums and surcharges, pensions, annuities, selling a home, and changes in spending with age.",
-  "Income tax while working is not modeled: yearly savings are the amounts given.",
+  "Income tax while working is not modeled: yearly savings are the amounts given. Social Security that starts before retirement isn't counted until retirement, which understates the result unless it's included in those savings.",
   "Every account holds the same mix of assets, rebalanced yearly, and the mix never changes with age.",
   "Monte Carlo draws each year's return independently from a lognormal distribution with the portfolio's mean and volatility. Real markets have fatter tails and runs of bad years.",
 ];
@@ -260,6 +270,7 @@ function simulate(input: RetirementInput, params: TaxParams, returnFor: (yearInd
 
     if (retired) {
       benefit = ss && age >= ss.startAge ? ss.annualBenefitCents : 0;
+      if (ss?.cut && age >= ss.cut.fromAge) benefit = Math.round(benefit * ss.cut.share);
       const gainShare = b.taxableCents > 0 ? Math.max(0, 1 - basis / b.taxableCents) : 0;
       // Tax depends on the withdrawals and the withdrawals on the tax, so repeat until they agree.
       for (let pass = 0; pass < 60; pass++) {
@@ -331,7 +342,7 @@ function assumptionsFor(input: RetirementInput, portfolio: Portfolio, extra: str
   return [
     `Age ${input.currentAge} now, retiring at ${input.retirementAge}, planning to age ${input.endAge}. Filing status ${FILING_STATUS_LABELS[input.filingStatus]}, ${input.taxYear} tax rules.`,
     `Spending in retirement: ${dollars(input.retirementSpendingCents)} a year after tax. Savings until then: ${dollars(sum(input.annualSavings))} a year${input.savingsGrowth ? `, growing ${pct(input.savingsGrowth)} a year beyond inflation` : ""}.`,
-    ss ? `Social Security: ${dollars(ss.annualBenefitCents)} a year from age ${ss.startAge}.` : "No Social Security income.",
+    ss ? `Social Security: ${dollars(ss.annualBenefitCents)} a year from age ${ss.startAge}${ss.cut ? `, cut to ${Math.round(ss.cut.share * 100)}% from age ${ss.cut.fromAge}` : ""}.` : "No Social Security income.",
     `Portfolio: ${input.assetClasses.map((a) => `${pct(a.weight)} ${a.name} (${pct(a.realReturn)} real return, ${pct(a.volatility)} volatility)`).join(", ")}. Together: ${pct(portfolio.meanRealReturn)} expected real return, ${pct(portfolio.volatility)} volatility. Inflation ${pct(input.inflation)}.`,
     ...extra,
     ...RETIREMENT_SIMPLIFICATIONS,
@@ -428,7 +439,13 @@ export function simulateRetirement(input: RetirementInput, options: MonteCarloOp
  */
 export function earliestRetirementAge(
   input: RetirementInput,
-  options: MonteCarloOptions & { target?: number; minAge?: number; maxAge?: number } = {},
+  options: MonteCarloOptions & {
+    target?: number;
+    minAge?: number;
+    maxAge?: number;
+    /** The benefit for each retirement age, when it depends on how long one works. Default: the input's, for every age. */
+    socialSecurityAt?: (retirementAge: number) => SocialSecurityBenefit | undefined;
+  } = {},
 ): EarliestRetirementResult {
   const runs = options.runs ?? 1000;
   const seed = options.seed ?? 1;
@@ -440,8 +457,9 @@ export function earliestRetirementAge(
   const portfolio = portfolioOf(input);
   const tried: { age: number; successProbability: number }[] = [];
   let found: number | null = null;
+  const at = (age: number): RetirementInput => ({ ...input, retirementAge: age, ...(options.socialSecurityAt ? { socialSecurity: options.socialSecurityAt(age) } : {}) });
   for (let age = first; age <= last; age++) {
-    const p = monteCarlo({ ...input, retirementAge: age }, params, portfolio, runs, seed, false).successProbability;
+    const p = monteCarlo(at(age), params, portfolio, runs, seed, false).successProbability;
     tried.push({ age, successProbability: p });
     if (p >= target) {
       found = age;
@@ -454,7 +472,7 @@ export function earliestRetirementAge(
     tried,
     runs,
     seed,
-    assumptions: assumptionsFor({ ...input, retirementAge: found ?? last }, portfolio, [
+    assumptions: assumptionsFor(at(found ?? last), portfolio, [
       `Earliest age from ${first} to ${last} at which at least ${(target * 100).toFixed(0)}% of ${runs.toLocaleString("en-US")} random runs (seed ${seed}) met spending every year to age ${input.endAge}. Savings continue until the retirement age being tried.`,
     ]),
     notice: ESTIMATE_NOTICE,

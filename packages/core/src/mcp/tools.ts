@@ -982,7 +982,7 @@ const WRITE: ToolDef[] = [
   {
     name: "social_security",
     description:
-      "Social Security from the imported statement's earnings record plus this year's pay stubs, figured the way SSA does (wage-indexed top 35 years, bend points) in today's dollars: the benefit the Plan uses with its source, the household benefit at each claiming age 62 to 70 (with a spousal benefit for a spouse with no record here, and the 2034 trust-fund cut when the profile has it on), the statement's disability and survivor amounts, and the earnings by year. stop_working_age overrides the profile's retirement age. An estimate, not advice.",
+      "Social Security from the imported statement's earnings record plus this year's pay stubs, figured the way SSA does (wage-indexed top 35 years, bend points) in today's dollars: the benefit the Plan uses with its source, the household benefit at each claiming age 62 to 70 (with a spousal benefit for a spouse with no record here, and the trust-fund cut from 2034 when the profile has it on; from_2034_annual_cents is what's left for claims that start earlier), the statement's disability and survivor amounts, and the earnings by year. stop_working_age overrides the profile's retirement age. An estimate, not advice.",
     inputSchema: object({ stop_working_age: { type: "integer" } }, []),
     readOnly: true,
     async run(ctx, a) {
