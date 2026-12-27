@@ -1,9 +1,8 @@
 import { dollarsShort } from "../benefits.ts";
 import type { SqlDriver } from "../db/driver.ts";
-import { type TaxDates, taxDates } from "../tax/dates.ts";
-import { taxParams, TAX_YEARS } from "../tax/params.ts";
+import { taxDates } from "../tax/dates.ts";
 import { addDays, shortDay } from "../util/money.ts";
-import { contributions, type LimitKind } from "../wealth.ts";
+import { irsPayments, looksEstimated } from "./irsPayments.ts";
 import type { Detector, Watched, WatchResult } from "./types.ts";
 
 /** Days before the return is due that it's raised, and that it becomes important. */
@@ -14,42 +13,21 @@ const ESTIMATE_NOTICE_DAYS = 21;
 const ESTIMATE_FINAL_DAYS = 7;
 
 /**
- * Tax days a household can miss: an estimated payment, the return itself, and
- * the last day to put money in an IRA or HSA for the year before. The dates
- * come from `tax/dates.ts` and the limits from `tax/params/`, each with its
- * IRS source. The yearly forms from brokers are a manual task already.
+ * Tax days a household can miss: an estimated payment and the return itself.
+ * The dates come from `tax/dates.ts`, each with its IRS source. The yearly
+ * forms from brokers are a manual task already, and the last day for IRA and
+ * HSA money is with the room left in them (`contributionRoom.ts`).
  */
 export const taxDatesDetector: Detector = {
   name: "tax_dates",
   async detect(db, today) {
-    const parts = [await estimatedPayment(db, today), await filing(db, today), await lastYearsRoom(db, today)];
+    const parts = [await estimatedPayment(db, today), await filing(db, today)];
     return { findings: parts.flatMap((p) => p.findings), gaps: parts.flatMap((p) => p.gaps ?? []) };
   },
 };
 
 const NOTHING: WatchResult = { findings: [] };
 const yearOf = (day: string) => Number(day.slice(0, 4));
-
-/** Payments to the IRS as banks name them. A refund is money in, so it isn't one. */
-async function irsPayments(db: SqlDriver, from: string, to: string): Promise<{ date: string; cents: number }[]> {
-  const rows = await db.all<{ date: string; cents: number; text: string }>(
-    `SELECT t.posted_date AS date, -t.amount_cents AS cents, UPPER(t.description_raw || ' ' || COALESCE(t.merchant_raw, '')) AS text
-     FROM transactions t WHERE t.removed_at IS NULL AND t.parent_id IS NULL AND t.excluded = 0 AND t.amount_cents < 0 AND t.posted_date BETWEEN ? AND ?
-     ORDER BY t.posted_date`,
-    [from, to],
-  );
-  return rows.filter((r) => /\bIRS\b|INTERNAL REVENUE|USATAXPYMT/.test(r.text)).map(({ date, cents }) => ({ date, cents }));
-}
-
-/**
- * Whether a payment was made around the June, September or January date. One in
- * April may only settle the return, so it doesn't show that a household pays
- * estimates.
- */
-const looksEstimated = (date: string) => {
-  const day = date.slice(5);
-  return (day >= "05-25" && day <= "06-20") || (day >= "08-25" && day <= "09-20") || day >= "12-15" || day <= "01-20";
-};
 
 /** The next estimated payment, for a household that has been making them. */
 async function estimatedPayment(db: SqlDriver, today: string): Promise<WatchResult> {
@@ -126,61 +104,3 @@ async function filing(db: SqlDriver, today: string): Promise<WatchResult> {
 
 /** Only worth saying in the months when the date would matter. */
 const noFilingDate = (year: number, today: string): WatchResult => (today.slice(5) < "05-01" ? { findings: [], gaps: [`The due date of the ${year} return: the IRS date isn't on file.`] } : NOTHING);
-
-const ROOM: Partial<Record<LimitKind, { name: string; source: (d: TaxDates) => string; limitSource: string; check: string }>> = {
-  ira: {
-    name: "IRA",
-    source: (d) => d.iraSource,
-    limitSource: "IRS Notice 2025-67",
-    check: "Income can lower what's allowed in a Roth IRA or deductible in a traditional one, and age 50 raises the limit; neither is counted here.",
-  },
-  hsa: {
-    name: "HSA",
-    source: (d) => d.hsaSource,
-    limitSource: "IRS Rev. Proc. 2025-19",
-    check: "The limit is for a full year on a high-deductible plan, counts an employer's money, and leaves out the extra allowed from age 55.",
-  },
-};
-
-/** From January to the filing day: IRA and HSA money that can still count for last year. */
-async function lastYearsRoom(db: SqlDriver, today: string): Promise<WatchResult> {
-  const year = yearOf(today) - 1;
-  if (today.slice(5) >= "05-01") return NOTHING;
-  const [last, earlier, since] = [await contributions(db, year), await contributions(db, year - 1), await contributions(db, year + 1)];
-  // Someone who put money in a year ago but none last year may have forgotten.
-  const people = new Map([...earlier, ...last].filter((l) => ROOM[l.kind]).map((l) => [`${l.owner_id}|${l.kind}`, l]));
-  if (!people.size) return NOTHING;
-  const dates = taxDates(year);
-  if (!dates?.filing || !TAX_YEARS.includes(year)) return { findings: [], gaps: [`IRA and HSA room for ${year}: the IRS limits or dates aren't on file.`] };
-  if (today > dates.filing) return NOTHING;
-  const params = taxParams(year);
-  const by = shortDay(dates.filing, today);
-  const findings: Watched[] = [];
-  for (const [who, line] of people) {
-    const rule = ROOM[line.kind]!;
-    const now = last.find((l) => `${l.owner_id}|${l.kind}` === who);
-    // Every line of a kind has the same limit, whichever year it came from; last year's is the one that counts.
-    const limit = now?.limit_cents ?? (line.kind === "ira" ? params.ira.limit * 100 : null);
-    if (limit === null) continue;
-    const put = now?.cents ?? 0;
-    const room = limit - put;
-    if (room <= 0) continue;
-    const recent = since.find((l) => `${l.owner_id}|${l.kind}` === who)?.cents ?? 0;
-    findings.push({
-      key: `tax:room:${line.kind}:${year}:${line.owner_id}`,
-      kind: "tax",
-      title: `${line.owner_name === "Me" ? "You" : line.owner_name.split(" ")[0]} can still put up to ${dollarsShort(room)} in an ${rule.name} for ${year}`,
-      detail: `${dollarsShort(put)} of the ${dollarsShort(limit)} limit went in during ${year}, and money added by ${by} can still count for ${year}.${
-        recent ? ` ${dollarsShort(recent)} went in since January; if that was marked for ${year}, there's less room.` : ""
-      }`,
-      action: `Decide by ${by} whether to add more, and tell the provider it's for ${year}.`,
-      sure: `The limit and the date are the IRS's; the room is only what linked accounts show. ${rule.check}`,
-      math: { limit_cents: limit, contributed_cents: put, contributed_since_january_cents: recent },
-      sources: [rule.source(dates), dates.filingSource, rule.limitSource, "Contributions in linked accounts"],
-      priority: dates.filing <= addDays(today, FILING_NOTICE_DAYS) ? "normal" : "low",
-      due_on: dates.filing,
-      value_cents: room,
-    });
-  }
-  return { findings };
-}

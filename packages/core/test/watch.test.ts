@@ -324,40 +324,12 @@ describe("tax dates", () => {
     expect(await titles()).toEqual([]);
   });
 
-  it("raises last year's IRA and HSA room until the filing day", async () => {
-    await account("roth", "Roth IRA", "roth ira");
-    await account("hsa", "HSA", "hsa");
-    await account("k", "401(k)", "401k");
-    await contribute("roth", "2026-05-01", 600000);
-    await contribute("hsa", "2026-05-01", 875000);
-    await contribute("k", "2026-05-01", 1000000);
-    expect(await titles()).toEqual([]);
-    setDay("2027-01-10");
-    await refreshFindings(deps);
-    // The HSA is full (family limit) and a 401(k) closes on December 31.
-    expect((await open()).map((f) => [f.title, f.value_cents, f.due_on, f.priority])).toEqual([["Jordan can still put up to $1,500 in an IRA for 2026", 150000, "2027-04-15", "low"]]);
-    await contribute("roth", "2027-01-12", 150000);
-    await refreshFindings(deps);
-    expect((await open())[0]!.detail).toContain("$1,500 went in since January; if that was marked for 2026, there's less room.");
-    setDay("2027-04-16");
-    expect(await titles()).toEqual([]);
-  });
-
-  it("raises someone who skipped the year, and not an account nobody pays into", async () => {
-    await account("roth", "Roth IRA", "roth ira");
-    await account("old", "Rollover IRA", "rollover ira");
-    await contribute("roth", "2025-03-01", 700000);
-    setDay("2027-01-10");
-    await refreshFindings(deps);
-    expect((await open()).map((f) => f.value_cents)).toEqual([750000]);
-  });
-
   it("says so, and stays quiet, for a year whose IRS dates aren't on file", async () => {
     await account("roth", "Roth IRA", "roth ira");
     await contribute("roth", "2027-05-01", 600000);
     await paycheck("2027-12-15");
     setDay("2028-03-05");
     expect(await titles()).toEqual([]);
-    expect(await watchGaps(db)).toEqual(["The due date of the 2027 return: the IRS date isn't on file.", "IRA and HSA room for 2027: the IRS limits or dates aren't on file."]);
+    expect(await watchGaps(db)).toEqual(["The due date of the 2027 return: the IRS date isn't on file.", "401(k), IRA and HSA room for 2027: the IRS limits or dates aren't on file."]);
   });
 });
