@@ -17,6 +17,7 @@ import { settleQuietly } from "../categorize/settle.ts";
 import { DEFAULT_OWNER_ID, getSetting } from "../db/seed.ts";
 import { classifySecurity } from "../wealth.ts";
 import { moveBackfillBoundary } from "./backfill.ts";
+import { followOriginal, moveHandWork } from "./handWork.ts";
 
 export type SyncTrigger = "schedule" | "manual" | "mcp";
 
@@ -226,6 +227,13 @@ async function runSync(
               [nowIso, nowIso, r.transaction_id, connectionId],
             );
             result.removed += res.changes;
+            const split = await first<{ id: string }>(
+              db,
+              `SELECT id FROM transactions WHERE external_id = ? AND is_split_parent = 1
+                 AND account_id IN (SELECT id FROM accounts WHERE connection_id = ?)`,
+              [r.transaction_id, connectionId],
+            );
+            if (split) await followOriginal(db, split.id, nowIso);
           }
         }
       }
@@ -480,6 +488,7 @@ async function upsertTransaction(
        WHERE id = ?`,
       [...shared, nowIso, existing.id],
     );
+    await followOriginal(db, existing.id, nowIso);
     return "updated";
   }
   const id = deps.newId();
@@ -510,37 +519,12 @@ async function carryOverFromPending(
   nowIso: string,
 ): Promise<void> {
   const { db } = deps;
-  const pending = await first<{
-    id: string;
-    category_id: string | null;
-    category_source: string | null;
-    note: string | null;
-    excluded: number;
-    reviewed_at: string | null;
-    flag: string | null;
-    is_split_parent: number;
-  }>(db, "SELECT * FROM transactions WHERE account_id = ? AND external_id = ?", [accountId, pendingExternalId]);
+  const pending = await first<{ id: string }>(db, "SELECT id FROM transactions WHERE account_id = ? AND external_id = ?", [accountId, pendingExternalId]);
   if (!pending) return;
-  const locked = pending.category_source === "manual" || pending.category_source === "claude";
+  await moveHandWork(db, pending.id, postedId, nowIso);
   await db.run(
-    `UPDATE transactions SET category_id = COALESCE(?, category_id), category_source = COALESCE(?, category_source),
-       note = ?, excluded = ?, reviewed_at = ?, flag = ?, is_split_parent = ? WHERE id = ?`,
-    [
-      locked ? pending.category_id : null,
-      locked ? pending.category_source : null,
-      pending.note,
-      pending.excluded,
-      pending.reviewed_at,
-      pending.flag,
-      pending.is_split_parent,
-      postedId,
-    ],
-  );
-  await db.run("UPDATE transaction_tags SET transaction_id = ? WHERE transaction_id = ?", [postedId, pending.id]);
-  await db.run("UPDATE transactions SET parent_id = ? WHERE parent_id = ?", [postedId, pending.id]);
-  await db.run(
-    "UPDATE transactions SET removed_at = COALESCE(removed_at, ?), is_split_parent = 0, updated_at = ? WHERE id = ?",
-    [nowIso, nowIso, pending.id],
+    "UPDATE transactions SET removed_at = COALESCE(removed_at, ?), is_split_parent = 0, updated_at = ? WHERE id = ? OR parent_id = ?",
+    [nowIso, nowIso, pending.id, pending.id],
   );
 }
 

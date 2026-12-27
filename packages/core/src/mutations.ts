@@ -24,6 +24,7 @@ import { getPlanProfile, mergeProfile, PLAN_PROFILE_SETTING, type PlanProfile, P
 import { getTransaction, type TransactionView } from "./queries.ts";
 import { addMonths } from "./recurring.ts";
 import { UNCATEGORIZED } from "./seed/categories.ts";
+import { followOriginal } from "./sync/handWork.ts";
 import { ASSET_CLASSES, type AssetClass, BUCKETS, classifySecurity, type GrantDetails, TAX_TREATMENTS, type TaxTreatment, type Vest } from "./wealth.ts";
 
 /**
@@ -656,7 +657,7 @@ const CHILD_COLUMNS = [
 
 async function childrenOf(db: SqlDriver, parentId: string): Promise<SplitChild[]> {
   return db.all<SplitChild>(
-    `SELECT ${CHILD_COLUMNS.join(", ")} FROM transactions WHERE parent_id = ? ORDER BY external_id`,
+    `SELECT ${CHILD_COLUMNS.join(", ")} FROM transactions WHERE parent_id = ? AND removed_at IS NULL ORDER BY external_id`,
     [parentId],
   );
 }
@@ -1051,6 +1052,8 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
       const restore = (before?.children ?? []) as SplitChild[];
       for (const child of restore) await insertChild(db, child);
       await db.run("UPDATE transactions SET is_split_parent = ?, updated_at = ? WHERE id = ?", [restore.length ? 1 : 0, now, row.entity_id]);
+      // The bank may have changed the amount or removed the charge since those parts were made.
+      await followOriginal(db, row.entity_id, now);
       return null;
     }
     case "merchant": {

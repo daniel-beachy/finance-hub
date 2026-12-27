@@ -5,9 +5,6 @@ import { dissolveGroup, isLocked } from "../categorize/settle.ts";
 /** What a person or Claude can set on a transaction, plus what the move needs to know. */
 interface HandRow {
   id: string;
-  pending: number;
-  posted_date: string;
-  authorized_date: string | null;
   category_id: string | null;
   category_source: string | null;
   transfer_group_id: string | null;
@@ -30,7 +27,8 @@ export const HAND_WORK_SQL = `(t.category_source IN ('manual', 'claude') OR t.no
 
 /**
  * Move everything a person or Claude did from one row to the row that takes
- * its place, for the same amount. What the new row already has wins, and two
+ * its place: the posted version of a pending charge, or the bank's row for a
+ * file's. What the new row already has wins, and two
  * different notes are both kept. The caller soft-deletes the old row.
  */
 export async function moveHandWork(db: SqlDriver, fromId: string, toId: string, nowIso: string): Promise<void> {
@@ -69,15 +67,57 @@ export async function moveHandWork(db: SqlDriver, fromId: string, toId: string, 
   await db.run("DELETE FROM transaction_tags WHERE transaction_id = ?", [fromId]);
 
   if (from.is_split_parent && !to.is_split_parent) {
-    await db.run(
-      "UPDATE transactions SET parent_id = ?, pending = ?, posted_date = ?, authorized_date = ?, updated_at = ? WHERE parent_id = ?",
-      [toId, to.pending, to.posted_date, to.authorized_date, nowIso, fromId],
-    );
+    await db.run("UPDATE transactions SET parent_id = ? WHERE parent_id = ?", [toId, fromId]);
     await db.run("UPDATE transactions SET is_split_parent = 1 WHERE id = ?", [toId]);
     await db.run("UPDATE transactions SET is_split_parent = 0 WHERE id = ?", [fromId]);
+    await followOriginal(db, toId, nowIso);
   }
   await db.run("UPDATE paychecks SET transaction_id = ? WHERE transaction_id = ?", [toId, fromId]);
   await db.run("UPDATE benefit_uses SET transaction_id = ? WHERE transaction_id = ?", [toId, fromId]);
+}
+
+/** The review reason on a split whose original changed its amount. It lasts until someone reviews it (review.ts). */
+export const SPLIT_CHANGED = "split_changed";
+
+/**
+ * Bring the parts of a split in line with their original after a sync: the
+ * same pending state, dates and `removed_at`, and the same total. A changed
+ * amount goes on the largest part. If that would leave it at zero or turn its
+ * sign, the split comes off and the original counts whole again. Either way
+ * what is left waits in Review.
+ */
+export async function followOriginal(db: SqlDriver, originalId: string, nowIso: string): Promise<void> {
+  const original = await first<{ pending: number; posted_date: string; authorized_date: string | null; amount_cents: number; removed_at: string | null }>(
+    db,
+    "SELECT pending, posted_date, authorized_date, amount_cents, removed_at FROM transactions WHERE id = ? AND is_split_parent = 1",
+    [originalId],
+  );
+  if (!original) return;
+  await db.run("UPDATE transactions SET pending = ?, posted_date = ?, authorized_date = ?, removed_at = ?, updated_at = ? WHERE parent_id = ?", [
+    original.pending,
+    original.posted_date,
+    original.authorized_date,
+    original.removed_at,
+    nowIso,
+    originalId,
+  ]);
+  const parts = await db.all<{ id: string; amount_cents: number }>(
+    "SELECT id, amount_cents FROM transactions WHERE parent_id = ? ORDER BY ABS(amount_cents) DESC, external_id",
+    [originalId],
+  );
+  const largest = parts[0];
+  const difference = original.amount_cents - parts.reduce((sum, p) => sum + p.amount_cents, 0);
+  if (!largest || difference === 0) return;
+  const reason = JSON.stringify([SPLIT_CHANGED]);
+  const amount = largest.amount_cents + difference;
+  const fits = parts.every((p) => Math.sign(p.id === largest.id ? amount : p.amount_cents) === Math.sign(original.amount_cents));
+  if (fits) {
+    await db.run("UPDATE transactions SET amount_cents = ? WHERE id = ?", [amount, largest.id]);
+    await db.run("UPDATE transactions SET reviewed_at = NULL, review_reasons = ? WHERE parent_id = ?", [reason, originalId]);
+  } else {
+    await db.run("UPDATE transactions SET removed_at = COALESCE(removed_at, ?) WHERE parent_id = ?", [nowIso, originalId]);
+    await db.run("UPDATE transactions SET is_split_parent = 0, reviewed_at = NULL, review_reasons = ? WHERE id = ?", [reason, originalId]);
+  }
 }
 
 function bothNotes(kept: string | null, moved: string | null): string | null {

@@ -955,6 +955,7 @@ Added after M10: full pay on the Spending page (Opus, 2026-12-26). The chart of 
 Cruise week fixes (from Dec 27, 2026; items in `docs/cruise-queue.md`):
 
 - **B1, bank history that arrives after a file.** `file_backfill_before` is worked out after every sync (`sync/backfill.ts`) and only moves earlier. File rows on or after it are soft-deleted. One with hand work first gives it to the bank's row, when exactly one has the same amount within 3 days (`sync/handWork.ts`); otherwise it stays and waits in Review with the reason `overlap` ("May be counted twice") until it's reviewed or excluded. Matching is only used to move hand work, never to decide what is a double. Undo refuses an edit whose file row was replaced. Migration 0022 adds `investment_transactions.removed_at`; every reader of that table must leave those rows out.
+- **B2, parts of a split.** `followOriginal` (`sync/handWork.ts`) runs whenever a sync removes, returns, changes or posts a split charge: parts take its pending state, dates and `removed_at`, and a changed amount goes on the largest part. If no part can hold the difference, the split comes off. Both wait in Review with the reason `split_changed`, which a sync sets and only a review clears. Pending to posted and file to bank row share `moveHandWork`.
 
 ## 13. The advisor (M10 to M15)
 

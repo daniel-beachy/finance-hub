@@ -586,3 +586,97 @@ describe("bank history that arrives after a file import", () => {
     expect(live).toEqual([{ id: "old" }]);
   });
 });
+
+describe("the parts of a split follow the original", () => {
+  /** A $50 charge split 20 + 30, then one page of news about it per further sync. */
+  async function split(first: Partial<PlaidTransaction>, ...news: Parameters<typeof page>[0][]) {
+    const t = await linked(healthy((_, n) => (n === 0 ? page({ added: [tx("shop", { amount: 50, ...first })] }) : page({ next_cursor: `c${n + 1}`, ...news[n - 1] }))));
+    const { db } = t.deps;
+    const row = async (id: string) => (await db.all<any>("SELECT * FROM transactions WHERE external_id = ?", [id]))[0];
+    const done = await splitTransaction(t.deps, (await row("shop")).id, [
+      { amount_cents: -2000, category_id: "food.groceries", note: "Snacks" },
+      { amount_cents: -3000, category_id: "food.restaurants" },
+    ]);
+    const parts = () =>
+      db.all<any>("SELECT amount_cents, pending, posted_date, review_reasons, reviewed_at FROM transactions WHERE parent_id IS NOT NULL AND removed_at IS NULL ORDER BY amount_cents DESC");
+    const total = async () => (await listTransactions(db, {})).sum_cents;
+    return { ...t, row, parts, total, batch: done.batch_id, next: () => syncConnection(t.deps, t.connectionId) };
+  }
+
+  it("goes when the bank removes the charge, and comes back with it", async () => {
+    const t = await split({}, { removed: [{ transaction_id: "shop" }] }, { added: [tx("shop", { amount: 50 })] });
+    expect(await t.total()).toBe(-5000);
+    await t.next();
+    expect(await t.parts()).toHaveLength(0);
+    expect(await t.total()).toBe(0);
+    await t.next();
+    expect((await t.parts()).map((p) => p.amount_cents)).toEqual([-2000, -3000]);
+    expect(await t.total()).toBe(-5000);
+  });
+
+  it("puts a changed amount on the largest part and asks about it", async () => {
+    const t = await split({}, { modified: [tx("shop", { amount: 60 })] });
+    await t.next();
+    const parts = await t.parts();
+    expect(parts.map((p) => p.amount_cents)).toEqual([-2000, -4000]);
+    for (const p of parts) {
+      expect(p.reviewed_at).toBeNull();
+      expect(JSON.parse(p.review_reasons)).toContain("split_changed");
+    }
+    expect(await t.total()).toBe(-6000);
+    // The reason lasts through later syncs until someone marks the part reviewed.
+    await t.next();
+    expect(JSON.parse((await t.parts())[0].review_reasons)).toContain("split_changed");
+  });
+
+  it("follows a pending charge that posts at another amount", async () => {
+    const t = await split(
+      { pending: true, date: "2026-11-04" },
+      { added: [tx("posted", { amount: 60, date: "2026-11-06", pending_transaction_id: "shop" })], removed: [{ transaction_id: "shop" }] },
+    );
+    await t.next();
+    expect(await t.parts()).toMatchObject([
+      { amount_cents: -2000, pending: 0, posted_date: "2026-11-06" },
+      { amount_cents: -4000, pending: 0, posted_date: "2026-11-06" },
+    ]);
+    expect((await t.row("posted")).is_split_parent).toBe(1);
+    expect(await t.total()).toBe(-6000);
+  });
+
+  it("follows it too when the pending charge is removed a sync before it posts", async () => {
+    const t = await split(
+      { pending: true },
+      { removed: [{ transaction_id: "shop" }] },
+      { added: [tx("posted", { amount: 50, pending_transaction_id: "shop" })] },
+    );
+    await t.next();
+    await t.next();
+    expect((await t.parts()).map((p) => [p.amount_cents, p.pending])).toEqual([[-2000, 0], [-3000, 0]]);
+    expect((await t.parts()).every((p) => p.reviewed_at !== null)).toBe(true);
+  });
+
+  it("takes the split off when no part can hold the difference, and asks about the whole charge", async () => {
+    const t = await split({}, { modified: [tx("shop", { amount: 5 })] });
+    await t.next();
+    expect(await t.parts()).toHaveLength(0);
+    const shop = await t.row("shop");
+    expect(shop).toMatchObject({ is_split_parent: 0, reviewed_at: null, amount_cents: -500 });
+    expect(JSON.parse(shop.review_reasons)).toContain("split_changed");
+    expect(await t.total()).toBe(-500);
+    // Splitting it again starts clean.
+    await splitTransaction(t.deps, shop.id, [{ amount_cents: -200, category_id: "food.groceries" }, { amount_cents: -300, category_id: "food.restaurants" }]);
+    expect(await t.total()).toBe(-500);
+  });
+
+  it("still adds up when an older split is put back after the amount changed", async () => {
+    const t = await split({}, { modified: [tx("shop", { amount: 60 })] });
+    const again = await splitTransaction(t.deps, (await t.row("shop")).id, [
+      { amount_cents: -1000, category_id: "food.groceries" },
+      { amount_cents: -4000, category_id: "food.restaurants" },
+    ]);
+    await t.next();
+    expect((await undo(t.deps, again.batch_id)).skipped).toEqual([]);
+    expect((await t.parts()).map((p) => p.amount_cents)).toEqual([-2000, -4000]);
+    expect(await t.total()).toBe(-6000);
+  });
+});
