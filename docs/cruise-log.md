@@ -130,6 +130,10 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 20:17 UTC | lock | F6
 
+2026-12-27 20:22 UTC | done | F6 | Sales of ESPP shares are built from the grants and the account's own sales, oldest shares first. Examples 10 and 11 in IRS Publication 525 match, and a sale across two purchases was worked out by hand. The tax estimate counts each sale once, whether the pay stub, the broker's tax summary, both or neither already has it. Shares sold without their prices are listed, with what's missing. Shown on the Investments page, in `equity_grants` and in the Plan's sources; seen at 1440, 1024 and 375 px with a temporary made-up sale that isn't in the demo. No migration. Not covered: Form 3922 isn't read by itself, and shares moved to another account aren't followed. Subagents: none
+
+2026-12-27 20:22 UTC | lock | F7
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -148,3 +152,4 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27, F4:** any purchase inside the 30 days keeps a loss quiet, even a small reinvested dividend that would only cost a small part of it; the reason shows under "Not watched yet" on the Advisor page. Why: quiet is the safe reading. Losses are raised from October. To reverse: take `harvestDetector` out of `DETECTORS` in `packages/core/src/advisor/watch.ts`. The merged branch `claude/wip-F4` can be deleted by hand.
 - **2026-12-27, F5:** recorded gifts now count in the tax estimate, up to the limit for people who don't itemize, or on Schedule A. An amount entered in the profile's tax inputs still wins. To reverse: take the `giftsGiven` block out of `taxDefaults` in `packages/core/src/plan.ts`.
 - **2026-12-27, F5:** the Plan asks for student loan interest only if a student loan is among the accounts and the income leaves something to deduct. Typing an amount on the page says the loan qualifies and isn't from a relative; the note under the field says so. The merged branch `claude/wip-F5` can be deleted by hand.
+- **2026-12-27, F6:** ESPP sales need four figures from Form 3922 (the market price when the offering began and on the purchase day, the discount, the price paid). Ask Claude to read a kept form and save them with `save_equity_grant`; the Plan says when they're missing. The merged branch `claude/wip-F6` can be deleted by hand.
