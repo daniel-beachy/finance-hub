@@ -63,7 +63,7 @@ export const ADVISOR_TOOLS: ToolDef[] = [
   {
     name: "advisor_context",
     description:
-      "Start every advisor run here: everything the run needs in one call. Its last run of this kind (with cursors: where it stopped reading mail and the calendar), what changed since (new charges, documents, alerts), the Review counts, Needs you (everything waiting on Dan, most important first), brief (whether today needs a morning brief, why, and what is urgent enough for Mac Hub), open findings, facts (what the hub knows about Dan: preferences, routines, merchants), dans_notes (what he typed in Tell the hub, to handle this run) and this week's usage by run kind.",
+      "Start every advisor run here: everything the run needs in one call. Its last run of this kind (with cursors: where it stopped reading mail and the calendar), what changed since (new charges, documents, alerts), the Review counts, Needs you (everything waiting on Dan, most important first), brief (whether today needs a morning brief, why, and what is urgent enough for Mac Hub), open findings, not_watched (what the hub's own watchers couldn't check), facts (what the hub knows about Dan: preferences, routines, merchants), dans_notes (what he typed in Tell the hub, to handle this run) and this week's usage by run kind.",
     inputSchema: object({ run_kind: e(RUN_KINDS, "The kind of run asking: morning, weekly, monthly, research, fetch") }, ["run_kind"]),
     readOnly: true,
     run: async (ctx, a) => advisorContext(ctx.read, ctx.deps.now(), (a.run_kind as RunKind) ?? "morning"),
@@ -96,7 +96,7 @@ export const ADVISOR_TOOLS: ToolDef[] = [
   {
     name: "save_finding",
     description:
-      "Raise or refresh a finding: something worth Dan's attention (owner dan) or an agent's follow-up (owner agent). key is stable and unique, so the same thing is raised once (for example 'benefit:glasses:2026' or 'tax:hsa-room:2026'); saving the same key again updates it, and a finding Dan dismissed, finished or snoozed stays that way. kind: deadline, use_it_or_lose_it, tax, cash, spending, subscription, fraud, sync, document, idea, other. Give a one-line title, detail (why it matters), action (what to do), math (the numbers as an object), sources (documents, transactions, web pages), priority (urgent only for money at risk within days, possible fraud, a bill about to be missed or a bank not syncing), due_on and value_cents (what's at stake). These are estimates, not advice. Returns batch_id for undo.",
+      "Raise or refresh a finding: something worth Dan's attention (owner dan) or an agent's follow-up (owner agent). key is stable and unique, so the same thing is raised once (for example 'benefit:glasses:2026' or 'tax:hsa-room:2026'); saving the same key again updates it, and a finding Dan dismissed, finished or snoozed stays that way. A finding whose created_by starts with watcher is the hub's own and is rewritten from the data after every sync: add to it under a key of your own, or in the brief. kind: deadline, use_it_or_lose_it, tax, cash, spending, subscription, fraud, sync, document, idea, other. Give a one-line title, detail (why it matters), action (what to do), math (the numbers as an object), sources (documents, transactions, web pages), priority (urgent only for money at risk within days, possible fraud, a bill about to be missed or a bank not syncing), due_on and value_cents (what's at stake). These are estimates, not advice. Returns batch_id for undo.",
     inputSchema: object(
       {
         key: t("Stable unique key"),

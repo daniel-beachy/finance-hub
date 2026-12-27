@@ -21,6 +21,7 @@ import { appPaymentPeople } from "./0020_app_payment_people.ts";
 import { agentCheck } from "./0021_agent_check.ts";
 import { investmentRemoved } from "./0022_investment_removed.ts";
 import { investmentSync } from "./0023_investment_sync.ts";
+import { findingResolved } from "./0024_finding_resolved.ts";
 
 export interface Migration {
   id: number;
@@ -57,4 +58,5 @@ export const migrations: Migration[] = [
   { id: 21, name: "0021_agent_check", sql: agentCheck },
   { id: 22, name: "0022_investment_removed", sql: investmentRemoved },
   { id: 23, name: "0023_investment_sync", sql: investmentSync },
+  { id: 24, name: "0024_finding_resolved", sql: findingResolved },
 ];

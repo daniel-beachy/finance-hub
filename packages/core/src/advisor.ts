@@ -1,3 +1,4 @@
+import { watchGaps } from "./advisor/watch.ts";
 import { listAlerts } from "./alerts.ts";
 import { first, type SqlDriver, type SqlValue } from "./db/driver.ts";
 import type { CoreDeps } from "./deps.ts";
@@ -67,9 +68,12 @@ export interface Finding {
   status: FindingStatus;
   snoozed_until: string | null;
   value_cents: number | null;
+  /** `watcher:<name>` when the hub's own code raised it, else the run that did, `agent` or `dan`. */
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  /** When a watcher last saw that the reason had gone. Empty while it holds. */
+  resolved_at: string | null;
 }
 
 export interface AgentRun {
@@ -332,9 +336,9 @@ export async function updateFinding(
   return { ...r, finding: toFinding(row!) };
 }
 
-/** Open findings: new, briefed or accepted, and snoozed ones whose date has come. */
+/** Open findings: new, briefed or accepted, and snoozed ones whose date has come. Not ones whose reason has gone. */
 export async function listFindings(db: SqlDriver, today: string, opts: { all?: boolean; owner?: "dan" | "agent"; limit?: number } = {}): Promise<Finding[]> {
-  const where = opts.all ? ["1 = 1"] : ["(status IN ('new', 'briefed', 'accepted') OR (status = 'snoozed' AND snoozed_until <= ?))"];
+  const where = opts.all ? ["1 = 1"] : ["resolved_at IS NULL AND (status IN ('new', 'briefed', 'accepted') OR (status = 'snoozed' AND snoozed_until <= ?))"];
   const args: SqlValue[] = opts.all ? [] : [today];
   if (opts.owner) {
     where.push("owner = ?");
@@ -635,6 +639,8 @@ export async function needsYou(db: SqlDriver, today: string, now: Date): Promise
   for (const a of await listAlerts(db)) {
     const priority = ALERT_PRIORITY[a.kind];
     if (!priority || (a.kind === "connection" && items.some((i) => i.id === `sync:${a.connection_id}`))) continue;
+    // The task itself is in the list already.
+    if (a.kind === "task" && items.some((i) => i.id === `task:${a.data.task}`)) continue;
     const link =
       a.kind === "benefit" || a.kind === "task" || a.kind === "equity"
         ? "/documents"
@@ -684,7 +690,7 @@ export async function briefDecision(db: SqlDriver, today: string, now: Date, ite
   const last = await first<{ date: string; kind: string }>(db, "SELECT date, kind FROM briefs ORDER BY date DESC, created_at DESC LIMIT 1");
   const briefedToday = !!(await first(db, "SELECT 1 AS n FROM briefs WHERE kind = 'morning' AND date = ?", [today]));
   const urgent = list.filter((i) => i.priority === "urgent");
-  const fresh = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM findings WHERE owner = 'dan' AND (status = 'new' OR (status = 'snoozed' AND snoozed_until <= ?))", [today]);
+  const fresh = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM findings WHERE owner = 'dan' AND resolved_at IS NULL AND (status = 'new' OR (status = 'snoozed' AND snoozed_until <= ?))", [today]);
   const dueSoon = list.filter((i) => i.due_on && i.due_on <= plusDays(today, 3));
   const reasons: string[] = [];
   if (urgent.length) reasons.push(`${urgent.length} urgent item${urgent.length === 1 ? "" : "s"}`);
@@ -736,6 +742,7 @@ export async function advisorContext(db: SqlDriver, now: Date, kind: RunKind) {
     needs_you: items,
     brief: await briefDecision(db, today, now, items),
     findings: await listFindings(db, today),
+    not_watched: await watchGaps(db),
     facts: await listFacts(db, { today }),
     dans_notes: await listNotes(db, { unhandled: true }),
     usage_this_week: await usageSummary(db, now),
@@ -751,6 +758,7 @@ export async function advisorView(db: SqlDriver, now: Date) {
     needs_you: items,
     brief: await briefDecision(db, today, now, items),
     findings: await listFindings(db, today),
+    not_watched: await watchGaps(db),
     briefs: await listBriefs(db, { limit: 14 }),
     facts: await listFacts(db, { today }),
     notes: await listNotes(db, { limit: 20 }),

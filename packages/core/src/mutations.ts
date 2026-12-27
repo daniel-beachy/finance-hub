@@ -1295,6 +1295,7 @@ async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
   const { table, key, cols } = JSON.parse(row.entity_id) as { table: string; key: Row; cols: string[] };
   if (!ROW_TABLES.has(table)) return `changes to ${table} can't be undone`;
   const current = await readRow(deps.db, table, key, cols);
+  if (table === "findings" && current && row.before && row.after) return reverseFinding(deps, key, current, JSON.parse(row.before) as Row, JSON.parse(row.after) as Row);
   if (JSON.stringify(current) !== (row.after ?? "null")) return `the ${table.replace(/_/g, " ").replace(/s$/, "")} was changed again afterwards`;
   try {
     await writeRow(deps.db, table, key, cols, row.before ? (JSON.parse(row.before) as Row) : null);
@@ -1303,6 +1304,14 @@ async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
     if (err instanceof Error && /FOREIGN KEY/i.test(err.message)) return `the ${table.replace(/_/g, " ").replace(/s$/, "")} is still in use`;
     throw err;
   }
+  return null;
+}
+
+/** A watcher rewrites a finding's wording as the data moves, so only what the change touched is checked and put back. */
+async function reverseFinding(deps: Deps, key: Row, current: Row, before: Row, after: Row): Promise<string | null> {
+  const touched = Object.keys(before).filter((c) => c !== "updated_at" && !same(before[c], after[c]));
+  if (touched.some((c) => !same(current[c], after[c]))) return "the finding was changed again afterwards";
+  await writeRow(deps.db, "findings", key, [...touched, "updated_at"], { ...before, updated_at: deps.now().toISOString() });
   return null;
 }
 
