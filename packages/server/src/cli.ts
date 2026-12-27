@@ -10,6 +10,7 @@ import {
   generateDemoData,
   getPlaidEnv,
   type ImportOutcome,
+  findingsToNotify,
   listAlerts,
   listDocuments,
   listConnections,
@@ -622,11 +623,11 @@ async function importCommand(paths: string[], opts: { preview: boolean; all: boo
 }
 
 /**
- * A notification for each new alert that asks something of a person: a benefit
- * about to reset unused (once about three months out, once in the last three
- * weeks, since each stage is its own alert), vested shares waiting for the
- * usual sell and move (once per vest), and a manual task coming due (a stock
- * award export or pay stub to download).
+ * A notification for each new alert that asks something of a person: vested
+ * shares waiting for the usual sell and move (once per vest), and a manual
+ * task coming due (a stock award export or pay stub to download). The same for
+ * findings the hub's watchers raise (a benefit about to reset unused, a
+ * renewal, a tax date): once, and again when one becomes important.
  */
 const NOTIFY_KINDS = new Set(["benefit", "equity", "task"]);
 async function notifyAlerts(ctx: AppContext): Promise<void> {
@@ -634,7 +635,11 @@ async function notifyAlerts(ctx: AppContext): Promise<void> {
   const sent = await getSetting<string[]>(ctx.deps.db, "benefit_alerts_notified", []);
   const fresh = (await listAlerts(ctx.deps.db)).filter((a) => NOTIFY_KINDS.has(a.kind) && !sent.includes(a.id));
   for (const a of fresh) await notify(a.message);
-  if (fresh.length) await setSetting(ctx.deps.db, "benefit_alerts_notified", [...sent, ...fresh.map((a) => a.id)].slice(-100));
+  const findings = await findingsToNotify(ctx.deps.db, localDate(ctx.deps.now()), sent);
+  for (const { finding } of findings) await notify([finding.title, finding.action].filter(Boolean).join(". "));
+  if (fresh.length || findings.length) {
+    await setSetting(ctx.deps.db, "benefit_alerts_notified", [...sent, ...fresh.map((a) => a.id), ...findings.map((f) => f.mark)].slice(-300));
+  }
 }
 
 /** Print what a document import did; on scheduled runs, tell Dan about new pay stubs and failures. */

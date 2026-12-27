@@ -7,6 +7,7 @@ import {
   deriveBenefits,
   importDocument,
   listAlerts,
+  listFindings,
   listBenefits,
   readEnrollment,
   readSpd,
@@ -209,8 +210,9 @@ describe("benefits", () => {
     expect(vision.message).toBe(
       "Last call: Jordan's EyeMed vision: the whole $300 glasses and contacts allowance and the eye exam are still unused, and it resets on Dec 31 (21 days).",
     );
-    // Importing the documents already raised this year's notices (the clock reads Nov 10).
-    expect((await listAlerts(deps.db)).filter((a) => a.kind === "benefit")).toHaveLength(4);
+    // Importing the documents already raised this year's (the clock reads Nov 10), as findings in place of the alerts.
+    expect((await listAlerts(deps.db)).filter((a) => a.kind === "benefit")).toHaveLength(0);
+    expect((await listFindings(deps.db, "2026-11-10")).map((f) => f.key).sort()).toEqual(notice.map((a) => a.key.replace(/:notice$/, "")).sort());
   });
 
   it("counts uses, clears the alert when nothing is left to lose, and undoes", async () => {

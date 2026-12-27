@@ -251,7 +251,8 @@ async function manualBalanceTask(db: SqlDriver, today: string): Promise<ManualTa
     title: "Update manual balances",
     how: "Cars, loans and anything else entered by hand: the Net worth page, or the quarterly update with Claude.",
     status: stale.length ? "due" : "ok",
-    due_since: stale.length ? addDays(oldest!, MANUAL_STALE_DAYS) : null,
+    // An account with no balance at all has been due since it was added.
+    due_since: stale.length && oldest ? addDays(oldest, MANUAL_STALE_DAYS) : null,
     next_due: stale.length ? null : oldest ? addDays(oldest, MANUAL_STALE_DAYS) : null,
     last_done: oldest,
     cadence: "Each quarter",

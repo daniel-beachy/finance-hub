@@ -1,3 +1,4 @@
+export * from "./advisor/watch.ts";
 export * from "./advisor.ts";
 export * from "./agentCheck.ts";
 export * from "./alerts.ts";
@@ -63,6 +64,7 @@ export * from "./seed/categories.ts";
 export * from "./sync/replay.ts";
 export * from "./sync/sync.ts";
 export * from "./tasks.ts";
+export * from "./tax/dates.ts";
 export * from "./tax/espp.ts";
 export * from "./tax/federal.ts";
 export * from "./tax/params.ts";

@@ -311,6 +311,8 @@ export interface BenefitView {
   document_id: string | null;
   document_title: string | null;
   note: string | null;
+  /** "MM-DD" when the benefit year starts on a day other than January 1, as card credits do. */
+  resets_on: string | null;
 }
 
 interface BenefitRow {
@@ -443,6 +445,7 @@ export async function listBenefits(db: SqlDriver, today: string, filter: { perso
       document_id: b.document_id,
       document_title: b.document_title,
       note: b.note,
+      resets_on: b.resets_on,
     });
   }
   return out;
@@ -470,7 +473,8 @@ async function possibleUses(db: SqlDriver, b: BenefitRow, from: string, to: stri
 // --- alerts --------------------------------------------------------------------
 
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-const dollars = (cents: number) => usd.format(cents / 100).replace(/\.00$/, "");
+/** `$1,234.56`, or `$300` when it is whole dollars. */
+export const dollarsShort = (cents: number) => usd.format(cents / 100).replace(/\.00$/, "");
 const monthDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 
 export interface BenefitAlert {
@@ -479,26 +483,31 @@ export interface BenefitAlert {
   data: Record<string, unknown>;
 }
 
-function describe(b: BenefitView): string {
+/** What is left of one benefit, in words: "the eye exam", "$180 of the $300 glasses allowance". */
+export function describeLeft(b: BenefitView): string {
   const name = b.name.toLowerCase();
   if (b.kind === "visits") {
     if (b.left_visits === b.visits) return b.visits === 1 ? `the ${name}` : b.visits === 2 ? `both ${name}` : `all ${b.visits} ${name}`;
     return `${b.left_visits} of ${b.visits} ${name}`;
   }
   if (b.kind === "account") {
-    const carry = b.carryover_cents ? ` (beyond the ${dollars(b.carryover_cents)} that carries over)` : "";
-    return `${dollars(b.at_risk_cents)} of FSA money${carry}`;
+    const carry = b.carryover_cents ? ` (beyond the ${dollarsShort(b.carryover_cents)} that carries over)` : "";
+    return `${dollarsShort(b.at_risk_cents)} of FSA money${carry}`;
   }
-  return b.left_cents === b.amount_cents ? `the whole ${dollars(b.amount_cents ?? 0)} ${name} allowance` : `${dollars(b.left_cents ?? 0)} of the ${dollars(b.amount_cents ?? 0)} ${name} allowance`;
+  return b.left_cents === b.amount_cents ? `the whole ${dollarsShort(b.amount_cents ?? 0)} ${name} allowance` : `${dollarsShort(b.left_cents ?? 0)} of the ${dollarsShort(b.amount_cents ?? 0)} ${name} allowance`;
 }
 
-const list = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+/** "Jordan's", or "Your" for the owner before any document gave a name. */
+export const whose = (name: string) => (name === "Me" ? "Your" : `${name}'s`);
 
-/**
- * One alert per person and plan whose money or visits reset soon: a notice
- * from about three months out, and a last call in the final three weeks.
- */
-export async function benefitAlerts(db: SqlDriver, today: string): Promise<BenefitAlert[]> {
+/** "a, b and c". */
+export const wordList = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+
+/** What a person's plan is known by in alerts and findings: `benefit:<person>:<plan>:<day it resets>`. */
+export const benefitGroupKey = (b: BenefitView) => `benefit:${b.person}:${b.plan.toLowerCase().replace(/[^a-z0-9]+/g, "-")}:${b.period_end}`;
+
+/** Benefits that reset within the notice days with something left to lose, grouped by person, plan and reset day; money before visits. */
+export async function benefitsAtRisk(db: SqlDriver, today: string): Promise<BenefitView[][]> {
   const groups = new Map<string, BenefitView[]>();
   for (const b of await listBenefits(db, today)) {
     if (b.status !== "active" || b.period_end === null || b.days_left === null) continue;
@@ -507,27 +516,36 @@ export async function benefitAlerts(db: SqlDriver, today: string): Promise<Benef
     const k = `${b.person}|${b.plan}|${b.period_end}`;
     groups.set(k, [...(groups.get(k) ?? []), b]);
   }
+  return [...groups.values()].map((g) => [...g].sort((a, b) => Number(a.kind === "visits") - Number(b.kind === "visits")));
+}
+
+/** Up to two charges that may have been a use nobody recorded: "$85 at Corner Optical on Nov 3". */
+export function possibleUsesText(items: BenefitView[]): string {
+  const uses = [...new Map(items.flatMap((b) => b.possible_uses).map((p) => [p.transaction_id, p])).values()].slice(0, 2);
+  return uses.map((h) => `${dollarsShort(-h.amount_cents)} at ${h.description} on ${monthDay(h.date)}`).join(" and ");
+}
+
+/**
+ * One alert per person and plan whose money or visits reset soon: a notice
+ * from about three months out, and a last call in the final three weeks.
+ */
+export async function benefitAlerts(db: SqlDriver, today: string): Promise<BenefitAlert[]> {
   const out: BenefitAlert[] = [];
-  for (const group of groups.values()) {
-    // Money first: "the $500 allowance and the eye exam".
-    const items = [...group].sort((a, b) => Number(a.kind === "visits") - Number(b.kind === "visits"));
+  for (const items of await benefitsAtRisk(db, today)) {
     const b0 = items[0]!;
     const final = b0.days_left! <= BENEFIT_DEFAULTS.finalDays;
     const stage = final ? "final" : "notice";
-    const possible = items.flatMap((b) => b.possible_uses);
-    const hints = [...new Map(possible.map((p) => [p.transaction_id, p])).values()].slice(0, 2);
-    const unused = items.map(describe);
+    const hints = possibleUsesText(items);
+    const unused = items.map(describeLeft);
     const one = items.length === 1 && (b0.kind === "visits" ? b0.left_visits === 1 : !/^both|^all/.test(unused[0]!));
     const verb = one ? "is" : "are";
     const when = b0.days_left === 0 ? "today" : `on ${monthDay(b0.period_end!)} (${b0.days_left} day${b0.days_left === 1 ? "" : "s"})`;
     const claims = items.find((b) => b.kind === "account" && b.claims_by);
-    let message = `${final ? "Last call: " : ""}${b0.person_name}'s ${b0.plan}: ${list(unused)} ${verb} still unused, and ${b0.kind === "account" ? "it runs out" : "it resets"} ${when}.`;
+    let message = `${final ? "Last call: " : ""}${whose(b0.person_name)} ${b0.plan}: ${wordList(unused)} ${verb} still unused, and ${b0.kind === "account" ? "it runs out" : "it resets"} ${when}.`;
     if (claims?.claims_by) message += ` Claims for it can be filed until ${monthDay(claims.claims_by)}.`;
-    if (hints.length) {
-      message += ` ${hints.map((h) => `${dollars(-h.amount_cents)} at ${h.description} on ${monthDay(h.date)}`).join(" and ")} may have used some; tell Claude what was used.`;
-    }
+    if (hints) message += ` ${hints} may have used some; tell Claude what was used.`;
     out.push({
-      key: `benefit:${b0.person}:${b0.plan.toLowerCase().replace(/[^a-z0-9]+/g, "-")}:${b0.period_end}:${stage}`,
+      key: `${benefitGroupKey(b0)}:${stage}`,
       message,
       data: {
         person: b0.person,

@@ -60,6 +60,7 @@ interface DocumentView {
 }
 
 interface Benefit {
+  document_id: string | null;
   id: string;
   person: string;
   person_name: string;
@@ -326,7 +327,7 @@ function BenefitsCard({ rows, today }: { rows: Benefit[]; today: string }) {
   const people = [...new Set(rows.map((b) => b.person))];
   const soon = (b: Benefit) => b.status === "active" && b.days_left !== null && b.days_left <= 92 && (b.at_risk_cents > 0 || b.at_risk_visits > 0);
   return (
-    <Card title="Benefits" className="scroll-mt-4" action={<span className="text-xs text-faint">from plan documents</span>}>
+    <Card title="Benefits" className="scroll-mt-4" action={rows.some((b) => b.document_id) ? <span className="text-xs text-faint">from plan documents</span> : undefined}>
       <div id="benefits" />
       {rows.length === 0 ? (
         <Empty>Save your employer's Summary Plan Description and benefits enrollment summary as PDFs in Downloads. The hub reads the vision, dental and FSA terms from them and warns before an allowance resets unused.</Empty>
@@ -343,10 +344,12 @@ function BenefitsCard({ rows, today }: { rows: Benefit[]; today: string }) {
                     <li key={b.id}>
                       <button type="button" className="flex w-full items-baseline gap-3 rounded-md py-1 text-left text-[13px] hover:bg-raised" onClick={() => setOpen(open === b.id ? null : b.id)}>
                         <span className="min-w-0 flex-1">
-                          {b.name} <span className="text-xs text-faint">{b.plan}</span>
+                          {b.name} <span className="block text-xs text-faint">{b.plan}</span>
                         </span>
-                        <span className="num text-right">{left(b)}</span>
-                        <span className={`w-28 text-right text-xs ${soon(b) ? (b.days_left! <= 21 ? "text-alert" : "text-ink") : "text-faint"}`}>{when(b, today)}</span>
+                        <span className="max-w-[62%] text-right">
+                          <span className="num block">{left(b)}</span>
+                          <span className={`block text-xs ${soon(b) ? (b.days_left! <= 21 ? "text-alert" : "text-ink") : "text-faint"}`}>{when(b, today)}</span>
+                        </span>
                       </button>
                       {open === b.id && <BenefitDetail b={b} today={today} />}
                     </li>

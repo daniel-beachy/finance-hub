@@ -12,6 +12,7 @@ interface AdvisorData {
   needs_you: NeedsYouItem[];
   brief: BriefDecision;
   findings: Finding[];
+  not_watched: string[];
   briefs: Brief[];
   facts: Fact[];
   notes: HubNote[];
@@ -211,6 +212,7 @@ export function Advisor() {
                 </div>
                 {f.detail && <p className="mt-1 text-[13px] text-muted">{f.detail}</p>}
                 {f.action && <p className="mt-1 text-[13px]">{f.action}</p>}
+                {typeof f.math?.sure === "string" && <p className="mt-1 text-xs text-faint">How sure: {f.math.sure}</p>}
                 {f.sources.length > 0 && <p className="mt-1 text-xs text-faint">From: {f.sources.join("; ")}</p>}
                 <div className="mt-2 flex flex-wrap gap-2">
                   <button type="button" className="btn" onClick={() => setFinding(f, { status: "done" }, "Marked done")}>
@@ -227,6 +229,7 @@ export function Advisor() {
             ))}
           </ul>
         )}
+        {data.not_watched.length > 0 && <p className="border-t border-line-soft px-4 py-2.5 text-xs text-faint">Not watched yet: {data.not_watched.join(" ")}</p>}
       </Card>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">

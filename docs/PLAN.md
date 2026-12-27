@@ -1097,6 +1097,12 @@ Accepted when:
 - In real use, the run in the last week of November or December surfaces the year-end moves that apply, with sources, before Dec 31.
 - Each tax finding names the IRS source of its rule and amounts, read from the source, not from memory.
 
+Status (2026-12-27): the frame and the deadline detectors are built; the tax detectors (withholding, this year's room, losses, giving) are next.
+- **The frame.** One file per detector in `packages/core/src/advisor/`; `watch.ts` runs them from `refreshAlerts`, so after every sync, import and edit. A detector only reads. `refreshFindings` stores what it returns under a stable key with `created_by` `watcher:<name>`, never touches a finding someone else made, keeps an answer (dismissed, done, snoozed) for good, and sets `resolved_at` when the reason goes (cleared if it comes back). A finding names the alerts it stands in for, so the same thing is never both. One already in a brief goes in once more when it becomes important.
+- **Detectors so far:** `benefits` (allowances, visits, FSA money at the plan year's end), `anniversary_credits` (anything with `resets_on`, such as card credits), `renewals` (yearly subscriptions and insurance, 30 days ahead), `tax_dates` (estimated payments for a household that makes them, the return, last year's IRA and HSA room until the filing day). The February broker forms stay a manual task.
+- **IRS dates** are in `packages/core/src/tax/dates.ts`, each with the form or publication it was read from. A year without them isn't watched, and `not_watched` in `advisor_context` and on the Advisor page says so. To add a year: the due dates in Form 1040-ES and Publication 509.
+- **Adding a detector:** return `Watched` items (what to do, by when, the value, how sure, the sources), add it to `DETECTORS`, and test a case where it fires and a look-alike where it doesn't (`packages/core/test/watch.test.ts`).
+
 #### M12: The secretary (mail and calendar)
 
 Build:
