@@ -63,7 +63,7 @@ async function estimatedPayment(db: SqlDriver, today: string): Promise<WatchResu
     action: `Work out the amount and pay it at irs.gov/payments by ${by}.`,
     sure: "The date is the IRS's. The amount is only what was paid last time, and a payment from an account that isn't linked wouldn't show here.",
     math: { last_payment_cents: usual.cents, last_payment_on: usual.date },
-    sources: [next.source, "Payments to the IRS in linked accounts"],
+    sources: [next.source, "IRS Instructions for Form 2210 (penalty even with a refund)", "Payments to the IRS in linked accounts"],
     priority: next.date <= addDays(today, ESTIMATE_FINAL_DAYS) ? "high" : "normal",
     due_on: next.date,
     value_cents: usual.cents,

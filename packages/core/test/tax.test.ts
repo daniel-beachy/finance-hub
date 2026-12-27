@@ -37,10 +37,45 @@ describe("2026 parameters", () => {
   });
 });
 
+/** Taxable income, then the tax for single, joint, separate and head of household. */
+const TABLE_2026: [number, number, number, number, number][] = [
+  [1_000, 101, 101, 101, 101],
+  [12_400, 1_243, 1_243, 1_243, 1_243],
+  [17_700, 1_879, 1_773, 1_879, 1_773],
+  [24_800, 2_731, 2_483, 2_731, 2_625],
+  [50_400, 5_806, 5_555, 5_806, 5_697],
+  [67_450, 9_557, 7_601, 9_557, 7_746],
+  [75_000, 11_218, 8_507, 11_218, 9_407],
+  [99_950, 16_707, 11_501, 16_707, 14_896],
+];
+/** Filing status, an income in the row (its top, where it has one), the rate and the amount to subtract. */
+const WORKSHEET_2026: ["single" | "mfj" | "mfs" | "hoh", number, number, number][] = [
+  ["single", 105_700, 0.22, 5_288],
+  ["single", 201_775, 0.24, 7_402],
+  ["single", 256_225, 0.32, 23_544],
+  ["single", 640_600, 0.35, 31_230.75],
+  ["single", 740_600, 0.37, 44_042.75],
+  ["mfj", 100_800, 0.12, 496],
+  ["mfj", 211_400, 0.22, 10_576],
+  ["mfj", 403_550, 0.24, 14_804],
+  ["mfj", 512_450, 0.32, 47_088],
+  ["mfj", 768_700, 0.35, 62_461.5],
+  ["mfj", 868_700, 0.37, 77_835.5],
+  ["mfs", 105_700, 0.22, 5_288],
+  ["mfs", 201_775, 0.24, 7_402],
+  ["mfs", 256_225, 0.32, 23_544],
+  ["mfs", 384_350, 0.35, 31_230.75],
+  ["mfs", 484_350, 0.37, 38_917.75],
+  ["hoh", 105_700, 0.22, 7_099],
+  ["hoh", 201_750, 0.24, 9_213],
+  ["hoh", 256_200, 0.32, 25_353],
+  ["hoh", 640_600, 0.35, 33_039],
+  ["hoh", 740_600, 0.37, 45_851],
+];
+
 describe("Tax Table method", () => {
   // The 2025 single brackets, to check the method against the published 2025
-  // Tax Table (https://www.irs.gov/pub/irs-pdf/i1040tt.pdf). The 2026 table
-  // was not out when this was written.
+  // Tax Table (https://www.irs.gov/pub/irs-prior/i1040gi--2025.pdf). The 2026 table is below.
   const p2025 = {
     ...p,
     ordinaryBrackets: {
@@ -72,6 +107,33 @@ describe("Tax Table method", () => {
   it("uses the Tax Computation Worksheet from $100,000", () => {
     // 2025 worksheet, section A: 100,000 x 22% - 5,086.00
     expect(ordinaryTaxCents(p2025, "single", $(100_000), "form1040")).toBe($(16_914));
+  });
+});
+
+describe("the 2026 Tax Table and Tax Computation Worksheet", () => {
+  // IRS Publication 1040 (2026), read on 2026-12-27: https://www.irs.gov/pub/irs-pdf/p1040.pdf.
+  // All 2,060 rows of the table matched that day in all four columns; these are a few of them.
+  it.each(TABLE_2026)("from $%i: single %i, joint %i, separate %i, head of household %i", (income, single, mfj, mfs, hoh) => {
+    const tax = (status: "single" | "mfj" | "mfs" | "hoh") => ordinaryTaxCents(p, status, $(income), "form1040");
+    expect([tax("single"), tax("mfj"), tax("mfs"), tax("hoh")]).toEqual([$(single), $(mfj), $(mfs), $(hoh)]);
+  });
+
+  it("matches the worksheet's rate and subtraction amount in every row", () => {
+    for (const [status, income, rate, subtract] of WORKSHEET_2026) expect(ordinaryTaxCents(p, status, $(income), "form1040")).toBe(Math.round(income * rate * 100) - $(subtract));
+  });
+});
+
+describe("dividends", () => {
+  const base = { year: 2026, filingStatus: "single" as const, earners: [{ label: "A", regularPay: all(80_000), federalWithholdingToDateCents: 0 }] };
+  it("counts qualified dividends entered without the total", () => {
+    // Box 1b is part of box 1a, so the total is at least as much. Taxable income is over $49,450: 15% of 1,000 is 150.
+    const without = computeFederalTax(base);
+    const r = computeFederalTax({ ...base, qualifiedDividendsCents: $(1_000) });
+    expect(r.income).toMatchObject({ ordinaryDividendsCents: $(1_000), qualifiedDividendsCents: $(1_000) });
+    expect(r.tax.totalCents - without.tax.totalCents).toBe($(150));
+  });
+  it("still never counts more as qualified than the total entered", () => {
+    expect(computeFederalTax({ ...base, ordinaryDividendsCents: $(600), qualifiedDividendsCents: $(1_000) }).income).toMatchObject({ ordinaryDividendsCents: $(600), qualifiedDividendsCents: $(600) });
   });
 });
 

@@ -1,6 +1,6 @@
 import initSqlJs from "sql.js";
 import { describe, expect, it } from "vitest";
-import { createWasmDriver, generateDemoData, migrate } from "../src/index.ts";
+import { createWasmDriver, generateDemoData, listFindings, migrate } from "../src/index.ts";
 
 async function build(seed: number): Promise<{ bytes: Uint8Array; transactions: number }> {
   const SQL = await initSqlJs();
@@ -40,5 +40,15 @@ describe("synthetic data", () => {
       "SELECT COUNT(*) AS n FROM connections WHERE source = 'plaid'",
     );
     expect(real[0]!.n).toBe(0);
+  });
+
+  it("shows the year-end tax moves on the Advisor page, each with its IRS source", async () => {
+    const SQL = await initSqlJs();
+    const db = createWasmDriver(new SQL.Database());
+    await migrate(db);
+    const { to } = await generateDemoData(db);
+    const tax = (await listFindings(db, to)).filter((f) => f.created_by?.startsWith("watcher:") && f.kind === "tax");
+    expect([...new Set(tax.map((f) => f.created_by))].sort()).toEqual(["watcher:contribution_room", "watcher:harvest", "watcher:withholding"]);
+    for (const f of tax) expect(f.sources.some((s) => s.startsWith("IRS ")), f.title).toBe(true);
   });
 });

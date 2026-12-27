@@ -108,14 +108,20 @@ async function plans(db: SqlDriver, y: Year): Promise<Watched[]> {
     const fits = Math.min(open, spare * left.length);
     if (fits < SMALLEST_CENTS) continue;
     const last = shortDay(left.at(-1)!, y.today);
-    const saved = input && !entered && input.earners[i] ? -whatIfChange401k(input, { earner: i, traditionalRestOfYearCents: (input.earners[i]!.traditional401k?.restOfYearCents ?? 0) + fits }).change.federalTaxCents : 0;
+    // Catch-up money has to be Roth above a certain pay last year, which isn't known here, so no saving is counted on it.
+    const base = y.params.retirementPlans.electiveDeferral * 100;
+    const preTax = Math.min(fits, Math.max(0, base - planned));
+    const saved = input && !entered && input.earners[i] ? -whatIfChange401k(input, { earner: i, traditionalRestOfYearCents: (input.earners[i]!.traditional401k?.restOfYearCents ?? 0) + preTax }).change.federalTaxCents : 0;
+    const catchUp = preTax < fits;
     out.push({
       key: `tax:room:401k:${y.year}:${p.person}`,
       kind: "tax",
       title: `${whoCan(p.person_name ?? "")} can still put ${wholeDollars(fits)} more in the 401(k) for ${y.year}`,
       detail: `${wholeDollars(soFar)} is in so far, and the ${left.length} paycheck${left.length === 1 ? "" : "s"} left would bring it to ${wholeDollars(planned)} of the ${wholeDollars(limit)} limit.${
         fits < open ? ` That leaves ${wholeDollars(open)}, more than those paychecks can carry.` : ""
-      }${saved >= 100 ? ` Put in pre-tax, it would lower ${y.year}'s federal tax by about ${wholeDollars(saved)}.` : ""}`,
+      }${saved >= 100 ? ` ${catchUp ? `Up to ${wholeDollars(base)} in all, put in pre-tax,` : "Put in pre-tax,"} it would lower ${y.year}'s federal tax by about ${wholeDollars(saved)}.` : ""}${
+        catchUp ? ` Anything over ${wholeDollars(base)} has to go in as Roth, with no tax saved now, for someone paid more than ${wholeDollars(y.params.retirementPlans.rothCatchUpWages * 100)} by this employer in ${y.year - 1}.` : ""
+      }`,
       action: `To use it, raise the contribution by about ${perPaycheck(fits, left.length)} a paycheck through ${last}. Changes can take a paycheck or two to start.`,
       sure: `The limit is the IRS's; the rest assumes paychecks like the one on ${shortDay(p.per_period_from ?? p.latest_pay_date, y.today)}.${age === undefined ? " No birth date is known, so the higher limit from age 50 isn't counted." : ""} A plan at another job shares the limit.`,
       math: { limit_cents: limit, so_far_cents: soFar, planned_cents: planned, room_cents: open, fits_cents: fits, paychecks_left: left.length, tax_saved_cents: saved },
