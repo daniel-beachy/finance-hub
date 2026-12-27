@@ -61,15 +61,53 @@ interface LineRow {
 
 const SKIP: ReadonlySet<string> = new Set(["total", "net", "info"]);
 
+const EARNINGS: ReadonlySet<PayLineKind> = new Set<PayLineKind>(["regular", "bonus", "stock", "other_earnings", "espp_income"]);
+/** Company contributions and imputed income print as plain amounts, whatever their sign. */
+const PLAIN: ReadonlySet<PayLineKind> = new Set<PayLineKind>(["401k_match", "hsa_employer", "imputed"]);
+
+/**
+ * How a stub's lines of a kind are signed: 1 as printed, -1 flipped. Stubs
+ * print deductions negative; one that prints them without a minus is known by
+ * its deductions adding up to more than zero.
+ */
+function deductionSign(lines: LineRow[]): 1 | -1 {
+  const total = lines
+    .filter((l) => !SKIP.has(l.kind) && l.kind !== "offset" && !EARNINGS.has(l.kind) && !PLAIN.has(l.kind))
+    .reduce((n, l) => n + (l.ytd_cents ?? l.current_cents ?? 0), 0);
+  return total > 0 ? 1 : -1;
+}
+
+/** Each kind's total as a positive amount. A correction or a refund within a kind takes away from it. */
 function sumByKind(lines: LineRow[], col: "current_cents" | "ytd_cents"): Amounts {
-  const out: Amounts = {};
+  const sums = new Map<PayLineKind, number>();
   for (const l of lines) {
     if (SKIP.has(l.kind) || l.kind === "offset") continue;
-    const v = l[col];
-    if (v === null || v === 0) continue;
-    out[l.kind] = (out[l.kind] ?? 0) + Math.abs(v);
+    sums.set(l.kind, (sums.get(l.kind) ?? 0) + (l[col] ?? 0));
   }
+  const sign = deductionSign(lines);
+  const out: Amounts = {};
+  for (const [kind, v] of sums) if (v !== 0) out[kind] = PLAIN.has(kind) ? Math.abs(v) : EARNINGS.has(kind) ? v : v * sign;
   return out;
+}
+
+/** True when a line of this period goes against its kind: pay taken back, or a deduction returned. */
+function hasCorrection(lines: LineRow[]): boolean {
+  const sign = deductionSign(lines);
+  return lines.some((l) => !SKIP.has(l.kind) && l.kind !== "offset" && !PLAIN.has(l.kind) && (l.current_cents ?? 0) * (EARNINGS.has(l.kind) ? 1 : sign) < 0);
+}
+
+/** Labels of money that comes once, not with every paycheck. */
+const ONE_TIME = /\bseed\b|\blump\b|one[- ]?time|sign[- ]?on|signing|relocation|severance/i;
+
+/**
+ * What the rest of the year repeats from the latest regular stub: all of it,
+ * except employer HSA money and other earnings whose label says they come
+ * once, unless the regular stub before it shows the same line.
+ */
+function repeating(lines: LineRow[], previous: LineRow[]): LineRow[] {
+  const key = (l: LineRow) => `${l.kind}|${l.label.toLowerCase().trim()}`;
+  const before = new Set(previous.filter((l) => l.current_cents).map(key));
+  return lines.filter((l) => !((l.kind === "hsa_employer" || l.kind === "other_earnings") && ONE_TIME.test(l.label)) || before.has(key(l)));
 }
 
 function days(a: string, b: string): number {
@@ -141,6 +179,9 @@ export async function payrollYears(db: SqlDriver, today: string): Promise<Payrol
   );
   const linesOf = new Map<string, LineRow[]>();
   for (const l of lines) linesOf.set(l.paycheck_id, [...(linesOf.get(l.paycheck_id) ?? []), l]);
+  // Two checks on one day: the one whose year to date is further along was printed last.
+  const earnedYtd = new Map(stubs.map((s) => [s.id, (linesOf.get(s.id) ?? []).reduce((n, l) => n + (EARNINGS.has(l.kind) ? (l.ytd_cents ?? 0) : 0), 0)]));
+  stubs.sort((a, b) => a.pay_date.localeCompare(b.pay_date) || earnedYtd.get(a.id)! - earnedYtd.get(b.id)!);
 
   const equity = await equityView(db, today);
   const grantOwner = new Map((await db.all<{ id: string; owner_id: string }>("SELECT id, owner_id FROM equity_grants")).map((g) => [g.id, g.owner_id]));
@@ -167,11 +208,14 @@ export async function payrollYears(db: SqlDriver, today: string): Promise<Payrol
     const current = own.filter((s) => s.employer === latest.employer);
     const frequency = payFrequency(current);
     const remaining = remainingPayDates(latest.pay_date, frequency);
-    const clean = [...current].reverse().find((s) => {
+    const regular = [...current].reverse().filter((s) => {
       const now = sumByKind(linesOf.get(s.id) ?? [], "current_cents");
       return (now.regular ?? 0) > 0 && !now.bonus && !now.stock;
     });
-    const perPeriod = clean ? sumByKind(linesOf.get(clean.id) ?? [], "current_cents") : {};
+    // A correction belongs to its own paycheck, so a stub without one sets the pace when there is one.
+    const clean = regular.find((s) => !hasCorrection(linesOf.get(s.id) ?? [])) ?? regular[0];
+    const previous = clean && regular.find((s) => s.pay_date < clean.pay_date);
+    const perPeriod = clean ? sumByKind(repeating(linesOf.get(clean.id) ?? [], previous ? (linesOf.get(previous.id) ?? []) : []), "current_cents") : {};
     // ESPP sale income comes with a sale, not with every paycheck.
     delete perPeriod.espp_income;
     const fullYear: Amounts = { ...ytd };

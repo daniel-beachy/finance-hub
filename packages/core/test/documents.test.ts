@@ -290,3 +290,103 @@ describe("documents store", () => {
     expect(plan.tax.missing).toEqual([]);
   });
 });
+
+describe("a year of pay from odd stubs", () => {
+  type Line = [kind: string, label: string, current: number | null, ytd: number | null];
+  let deps: CoreDeps;
+  let n = 0;
+  beforeEach(async () => {
+    deps = (await makeDeps(undefined)).deps;
+    n = 0;
+    await deps.db.run(
+      `INSERT INTO documents (id, sha256, kind, person, title, original_name, stored_path, pages, bytes, status, imported_at)
+       VALUES ('d', 'd', 'paystub', 'owner-1', 'Stubs', 'stubs.pdf', '', 1, 0, 'parsed', 'x')`,
+    );
+  });
+  const add = async (date: string, lines: Line[]) => {
+    const id = `p${++n}`;
+    await deps.db.run(
+      `INSERT INTO paychecks (id, document_id, stub_key, person, employer, pay_date, gross_cents, net_cents, created_at)
+       VALUES (?, 'd', ?, 'owner-1', 'Contoso', ?, 0, 0, 'x')`,
+      [id, id, date],
+    );
+    for (const [i, [kind, label, current, ytd]] of lines.entries()) {
+      await deps.db.run("INSERT INTO paycheck_lines (paycheck_id, n, section, label, kind, current_cents, ytd_cents) VALUES (?, ?, 'x', ?, ?, ?, ?)", [id, i, label, kind, current, ytd]);
+    }
+  };
+  const year = async (today: string) => (await payrollYears(deps.db, today))[0]!;
+  const same = (kind: string, label: string, cents: number): Line => [kind, label, cents, cents];
+
+  it("counts a one-time employer HSA deposit once, and one on every stub every payday", async () => {
+    await add("2026-01-15", [same("regular", "Salary", 300_000), same("hsa_employer", "HSA Employer Seed", 100_000)]);
+    const once = await year("2026-01-20");
+    expect(once.remaining_pay_dates).toHaveLength(23);
+    expect(once.full_year.hsa_employer).toBe(100_000);
+    expect(once.full_year.regular).toBe(24 * 300_000);
+    expect(savingsFromPayroll([once]).savings.hsaCents).toBe(100_000);
+    expect(earnerFromPayroll(once, null).earner.hsaEmployer).toEqual({ toDateCents: 100_000, restOfYearCents: 0 });
+  });
+
+  it("repeats a deposit that the last two regular stubs both show, whatever it's called", async () => {
+    await add("2026-01-15", [same("regular", "Salary", 300_000), same("hsa_employer", "HSA ER lump", 5_000)]);
+    await add("2026-01-30", [["regular", "Salary", 300_000, 600_000], ["hsa_employer", "HSA ER lump", 5_000, 10_000]]);
+    expect((await year("2026-02-01")).full_year.hsa_employer).toBe(24 * 5_000);
+  });
+
+  it("doesn't repeat a second lump sum months after the first", async () => {
+    await add("2026-01-15", [same("regular", "Salary", 300_000), same("hsa_employer", "HSA ER lump", 50_000)]);
+    await add("2026-01-30", [["regular", "Salary", 300_000, 600_000], ["hsa_employer", "HSA ER lump", null, 50_000]]);
+    await add("2026-02-13", [["regular", "Salary", 300_000, 900_000], ["hsa_employer", "HSA ER lump", 50_000, 100_000]]);
+    expect((await year("2026-02-14")).full_year.hsa_employer).toBe(100_000);
+  });
+
+  it("repeats an ordinary employer deposit from one stub, but not a one-time earning", async () => {
+    await add("2026-01-15", [
+      same("regular", "Salary", 300_000),
+      same("hsa_employer", "HSA ER Contribution", 5_000),
+      same("other_earnings", "Wellness lump sum", 20_000),
+      same("other_earnings", "Phone stipend", 1_000),
+    ]);
+    const y = await year("2026-01-20");
+    expect(y.full_year.hsa_employer).toBe(24 * 5_000);
+    expect(y.full_year.other_earnings).toBe(20_000 + 24 * 1_000);
+  });
+
+  it("subtracts corrections and refunds instead of adding them", async () => {
+    await add("2026-12-31", [
+      same("regular", "Regular", 300_000),
+      same("regular", "Regular", -50_000),
+      same("401k_pretax", "401K Pre Tax", -30_000),
+      same("401k_pretax", "401K Pre Tax refund", 10_000),
+      same("federal_tax", "Federal Income Tax", -40_000),
+      same("401k_match", "401K Employer Match", 15_000),
+    ]);
+    const y = await year("2026-12-31");
+    expect(y.ytd).toEqual({ regular: 250_000, "401k_pretax": 20_000, federal_tax: 40_000, "401k_match": 15_000 });
+    expect(y.per_period.regular).toBe(250_000);
+  });
+
+  it("reads a stub that prints its deductions without a minus", async () => {
+    await add("2026-12-31", [same("regular", "Regular", 300_000), same("401k_pretax", "401K", 30_000), same("federal_tax", "Federal Income Tax", 40_000)]);
+    expect((await year("2026-12-31")).ytd).toEqual({ regular: 300_000, "401k_pretax": 30_000, federal_tax: 40_000 });
+  });
+
+  it("takes the pace from a stub without corrections when there is one", async () => {
+    await add("2026-11-30", [same("regular", "Regular", 300_000)]);
+    await add("2026-12-15", [["regular", "Regular", 300_000, 600_000], ["regular", "Regular", -50_000, -50_000]]);
+    const y = await year("2026-12-16");
+    expect(y).toMatchObject({ per_period_from: "2026-11-30", per_period: { regular: 300_000 }, ytd: { regular: 550_000 } });
+  });
+
+  it.each([["regular first", false], ["bonus first", true]])("keeps the bonus when two checks share a day (%s)", async (_, bonusFirst) => {
+    const checks: Line[][] = [
+      [["regular", "Salary", 300_000, 600_000], ["bonus", "Bonus", null, null]],
+      [["bonus", "Bonus", 500_000, 500_000], ["regular", "Salary", null, 600_000]],
+    ];
+    await add("2026-01-15", [same("regular", "Salary", 300_000)]);
+    for (const lines of bonusFirst ? checks.reverse() : checks) await add("2026-01-30", lines);
+    const y = await year("2026-02-01");
+    expect(y.ytd).toEqual({ regular: 600_000, bonus: 500_000 });
+    expect(y.per_period).toEqual({ regular: 300_000 });
+  });
+});
