@@ -120,6 +120,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 19:31 UTC | done | F3 | Two watchers. Withholding against the IRS safe-harbour rules ($1,000, 90%, 100% or 110% of last year), with what each paycheck left has to add; two earners and estimated payments from the bank count. Room left in a 401(k), HSA and IRAs against the paychecks left, quiet once filled. 19 tests with figures worked out by hand, all to the dollar; rules read on irs.gov today. Seen at 1440, 1024 and 375 px. No migration. Not covered: tax credits, state tax, the Roth income limit (each finding says what it leaves out). Subagents: none
 
+2026-12-27 20:06 UTC | lock | F4
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
