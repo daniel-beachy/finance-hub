@@ -3,7 +3,7 @@ import {
   briefDecision,
   type CoreDeps,
   createIdFactory,
-  DETECTORS,
+  desiredAlerts,
   findingsToNotify,
   listAlerts,
   listFindings,
@@ -47,16 +47,16 @@ beforeEach(async () => {
 
 async function account(id: string, name: string, subtype = "credit card", owner = "jordan") {
   await db.run(
-    "INSERT INTO accounts (id, owner_id, name, type, subtype, tax_treatment, currency, feed, created_at) VALUES (?, ?, ?, 'investment', ?, 'none', 'USD', 'manual', '2020-01-01T00:00:00Z')",
+    "INSERT INTO accounts (id, owner_id, name, type, subtype, tax_treatment, currency, feed, created_at) VALUES (?, ?, ?, 'investment', ?, 'none', 'USD', 'plaid', '2020-01-01T00:00:00Z')",
     [id, owner, name, subtype],
   );
 }
 async function charge(date: string, cents: number, description: string, category: string | null = null) {
   const id = `t${n++}`;
   await db.run(
-    `INSERT INTO transactions (id, account_id, source, posted_date, amount_cents, description_raw, category_id, category_source, needs_review, pending, created_at, updated_at)
-     VALUES (?, 'card', 'plaid', ?, ?, ?, ?, 'manual', 0, 0, '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')`,
-    [id, date, cents, description, category],
+    `INSERT INTO transactions (id, external_id, account_id, source, posted_date, amount_cents, description_raw, category_id, category_source, needs_review, pending, created_at, updated_at)
+     VALUES (?, ?, 'card', 'plaid', ?, ?, ?, ?, 'manual', 0, 0, '2020-01-01T00:00:00Z', '2020-01-01T00:00:00Z')`,
+    [id, id, date, cents, description, category],
   );
 }
 async function yearly(id: string, label: string, next: string, opts: { cents?: number; category?: string; subscription?: boolean; cadence?: string; status?: string } = {}) {
@@ -68,14 +68,17 @@ async function yearly(id: string, label: string, next: string, opts: { cents?: n
 }
 async function contribute(id: string, date: string, cents: number) {
   await db.run(
-    "INSERT INTO investment_transactions (id, account_id, source, date, type, subtype, amount_cents, description, created_at) VALUES (?, ?, 'plaid', ?, 'cash', 'contribution', ?, 'CONTRIBUTION', '2020-01-01T00:00:00Z')",
-    [`i${n++}`, id, date, cents],
+    "INSERT INTO investment_transactions (id, account_id, external_id, date, type, subtype, amount_cents, description) VALUES (?, ?, 'x' || ?, ?, 'cash', 'contribution', ?, 'CONTRIBUTION')",
+    [`i${n}`, id, n++, date, cents],
   );
 }
-async function paycheck(date: string) {
+async function document(id: string, kind: string) {
+  await db.run("INSERT INTO documents (id, sha256, kind, title, original_name, stored_path, bytes, status, imported_at) VALUES (?, ?, ?, 'A file', 'file.pdf', 'file.pdf', 1, 'parsed', '2020-01-01T00:00:00Z')", [id, id, kind]);
+}
+async function paycheck(date: string, person = "jordan") {
   const id = `p${n++}`;
-  await db.run("INSERT INTO documents (id, kind, title, sha256, status, imported_at) VALUES (?, 'pay_stub', 'Stub', ?, 'parsed', '2020-01-01T00:00:00Z')", [id, id]);
-  await db.run("INSERT INTO paychecks (id, document_id, person, employer, pay_date, gross_cents, net_cents, created_at) VALUES (?, ?, 'jordan', 'Contoso', ?, 300000, 220000, '2020-01-01T00:00:00Z')", [id, id, date]);
+  await document(id, "pay_stub");
+  await db.run("INSERT INTO paychecks (id, stub_key, document_id, person, employer, pay_date, gross_cents, net_cents, created_at) VALUES (?, ?, ?, ?, 'Contoso', ?, 300000, 220000, '2020-01-01T00:00:00Z')", [id, id, id, person, date]);
 }
 const allowance = (extra: Record<string, unknown> = {}) =>
   saveBenefit(deps, { person_name: "Jordan", plan: "EyeMed vision", name: "Glasses", kind: "allowance", amount_cents: 30000, period: "calendar_year", ...extra });
@@ -88,9 +91,10 @@ const titles = async () => {
 describe("the frame", () => {
   it("shows a benefit as a finding or as an alert, never both", async () => {
     await allowance();
-    const vision = DETECTORS.filter((d) => d.name !== "benefits");
-    // Without the detector the alert is there; with it, the finding takes its place.
-    await refreshFindings(deps, vision);
+    // Before this, the same benefit was an open alert.
+    const [was] = await desiredAlerts(db, today());
+    await db.run("INSERT INTO alerts (id, kind, message, data, created_at, key) VALUES ('a', 'benefit', ?, '{}', '2026-11-01T00:00:00Z', ?)", [was!.message, was!.key]);
+    expect(await listAlerts(db)).toHaveLength(1);
     await refreshAlerts(deps);
     expect(await open()).toHaveLength(1);
     expect(await listAlerts(db)).toHaveLength(0);
@@ -121,8 +125,8 @@ describe("the frame", () => {
   });
 
   it("goes away when the money is used, and comes back when that's undone", async () => {
-    const { benefit_id } = (await allowance()) as unknown as { benefit_id: string };
-    const id = benefit_id ?? (await db.all<{ id: string }>("SELECT id FROM benefits"))[0]!.id;
+    await allowance();
+    const id = (await db.all<{ id: string }>("SELECT id FROM benefits"))[0]!.id;
     await refreshAlerts(deps);
     const use = await recordBenefitUse(deps, { benefit_id: id, used_on: "2026-11-09", amount_cents: 30000 });
     await refreshAlerts(deps);
@@ -180,6 +184,15 @@ describe("the frame", () => {
     expect((await listFindings(db, today())).map((f) => f.key).sort()).toEqual(["benefit:jordan:eyemed-vision:2026-12-31", "idea:quotes"]);
   });
 
+  it("lists a due download once in Needs you, and copes with an account that has no balance yet", async () => {
+    await db.run("INSERT INTO accounts (id, owner_id, name, type, tax_treatment, currency, feed, created_at) VALUES ('car', 'jordan', 'Car', 'property', 'none', 'USD', 'manual', '2020-01-01T00:00:00Z')");
+    await paycheck("2026-10-09", "owner-1");
+    await paycheck("2026-10-23", "owner-1");
+    await refreshAlerts(deps);
+    expect((await listAlerts(db)).map((a) => a.kind)).toEqual(["task"]);
+    expect((await needsYou(db, today(), new Date(clock))).map((i) => i.id).sort()).toEqual(["task:manual_balances", "task:pay_stub"]);
+  });
+
   it("notifies once, and again when it becomes important", async () => {
     await allowance();
     await yearly("policy", "Acorn Insurance", "2026-11-25", { category: "transport.car-insurance", subscription: false });
@@ -204,7 +217,7 @@ describe("benefits", () => {
     expect(found.map((f) => [f.title, f.value_cents, f.due_on])).toEqual([
       ["Jordan's EyeMed vision, by Dec 31: the whole $300 glasses allowance", 30000, "2026-12-31"],
       ["Jordan's Health FSA, by Dec 31: $360 of FSA money (beyond the $640 that carries over)", 36000, "2026-12-31"],
-    ].sort((a, b) => 0 * String(a).localeCompare(String(b))));
+    ]);
     expect(found.find((f) => f.title.includes("FSA"))!.detail).toContain("Claims for it can be filed until Mar 31, 2027.");
   });
 
@@ -232,7 +245,7 @@ describe("card credits on an anniversary", () => {
     expect(await titles()).toEqual([]);
   });
 
-  it("stays quiet when the credit renews in spring, or was used in this card year", async () => {
+  it("stays quiet when the credit renews months from now", async () => {
     await credit({ resets_on: "06-20" });
     expect(await titles()).toEqual([]);
   });
@@ -286,6 +299,7 @@ describe("tax dates", () => {
     await refreshFindings(deps);
     expect((await open()).find((x) => x.key === "tax:estimated:2026:4")!.priority).toBe("high");
     // Paid: gone.
+    setDay("2027-01-12");
     await charge("2027-01-10", -130000, "IRS USATAXPYMT");
     expect(await titles()).toEqual([]);
   });
@@ -305,8 +319,8 @@ describe("tax dates", () => {
     expect(await titles()).toEqual([]);
     setDay("2027-03-05");
     expect(await titles()).toEqual(["The 2026 federal tax return is due Apr 15"]);
-    await db.run("INSERT INTO documents (id, kind, title, sha256, status, imported_at) VALUES ('ret', 'tax_return', 'Return', 'ret', 'parsed', '2027-03-06T00:00:00Z')");
-    await db.run("INSERT INTO tax_forms (id, document_id, form, tax_year, data, created_at) VALUES ('f', 'ret', '1040', 2026, '{}', '2027-03-06T00:00:00Z')");
+    await document("ret", "tax_return");
+    await db.run("INSERT INTO tax_forms (id, document_id, form, tax_year, boxes, codes, created_at) VALUES ('f', 'ret', '1040', 2026, '{}', '[]', '2027-03-06T00:00:00Z')");
     expect(await titles()).toEqual([]);
   });
 
@@ -331,7 +345,7 @@ describe("tax dates", () => {
 
   it("raises someone who skipped the year, and not an account nobody pays into", async () => {
     await account("roth", "Roth IRA", "roth ira");
-    await account("old", "Rollover IRA", "rollover ira", "self-2");
+    await account("old", "Rollover IRA", "rollover ira");
     await contribute("roth", "2025-03-01", 700000);
     setDay("2027-01-10");
     await refreshFindings(deps);

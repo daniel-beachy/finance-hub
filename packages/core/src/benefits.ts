@@ -497,6 +497,9 @@ export function describeLeft(b: BenefitView): string {
   return b.left_cents === b.amount_cents ? `the whole ${dollarsShort(b.amount_cents ?? 0)} ${name} allowance` : `${dollarsShort(b.left_cents ?? 0)} of the ${dollarsShort(b.amount_cents ?? 0)} ${name} allowance`;
 }
 
+/** "Jordan's", or "Your" for the owner before any document gave a name. */
+export const whose = (name: string) => (name === "Me" ? "Your" : `${name}'s`);
+
 /** "a, b and c". */
 export const wordList = (xs: string[]) => (xs.length <= 1 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
 
@@ -538,7 +541,7 @@ export async function benefitAlerts(db: SqlDriver, today: string): Promise<Benef
     const verb = one ? "is" : "are";
     const when = b0.days_left === 0 ? "today" : `on ${monthDay(b0.period_end!)} (${b0.days_left} day${b0.days_left === 1 ? "" : "s"})`;
     const claims = items.find((b) => b.kind === "account" && b.claims_by);
-    let message = `${final ? "Last call: " : ""}${b0.person_name}'s ${b0.plan}: ${wordList(unused)} ${verb} still unused, and ${b0.kind === "account" ? "it runs out" : "it resets"} ${when}.`;
+    let message = `${final ? "Last call: " : ""}${whose(b0.person_name)} ${b0.plan}: ${wordList(unused)} ${verb} still unused, and ${b0.kind === "account" ? "it runs out" : "it resets"} ${when}.`;
     if (claims?.claims_by) message += ` Claims for it can be filed until ${monthDay(claims.claims_by)}.`;
     if (hints) message += ` ${hints} may have used some; tell Claude what was used.`;
     out.push({

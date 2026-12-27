@@ -169,7 +169,7 @@ async function lastYearsRoom(db: SqlDriver, today: string): Promise<WatchResult>
     findings.push({
       key: `tax:room:${line.kind}:${year}:${line.owner_id}`,
       kind: "tax",
-      title: `${line.owner_name.split(" ")[0]} can still put up to ${dollarsShort(room)} in an ${rule.name} for ${year}`,
+      title: `${line.owner_name === "Me" ? "You" : line.owner_name.split(" ")[0]} can still put up to ${dollarsShort(room)} in an ${rule.name} for ${year}`,
       detail: `${dollarsShort(put)} of the ${dollarsShort(limit)} limit went in during ${year}, and money added by ${by} can still count for ${year}.${
         recent ? ` ${dollarsShort(recent)} went in since January; if that was marked for ${year}, there's less room.` : ""
       }`,

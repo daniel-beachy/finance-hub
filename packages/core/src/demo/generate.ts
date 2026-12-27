@@ -1,3 +1,4 @@
+import { refreshAlerts } from "../alerts.ts";
 import { normalizeMerchant } from "../categorize/normalize.ts";
 import type { RuleMatch } from "../categorize/rules.ts";
 import { settle } from "../categorize/settle.ts";
@@ -854,19 +855,6 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
   const year = asOf.slice(0, 4);
   const findings: { key: string; kind: string; title: string; detail: string; action: string; priority: string; due_on?: string; value_cents?: number; owner?: string; status: string; sources?: string[]; day: number }[] = [
     {
-      key: `benefit:fsa:${year}`,
-      kind: "use_it_or_lose_it",
-      title: "$410 left in the health FSA",
-      detail: `The plan keeps only $640 past December 31, and the balance is $1,050. Glasses or a dental cleaning before then would use it.`,
-      action: "Book the eye exam this month, or buy contacts with the FSA card.",
-      priority: "high",
-      due_on: `${year}-12-31`,
-      value_cents: 41_000,
-      status: "briefed",
-      sources: ["Benefits summary 2026", "FSA balance on the benefits site"],
-      day: -9,
-    },
-    {
       key: "fraud:clearwave:dup",
       kind: "fraud",
       title: "Clearwave Mobile charged twice this month",
@@ -913,7 +901,7 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
       day: -2,
     },
   ];
-  const findingIds = new Map<string, string>();
+  const findingIds = await demoBenefits(db, asOf, newId);
   for (const f of findings) {
     const id = newId();
     findingIds.set(f.key, id);
@@ -944,7 +932,7 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
       "weekly",
       -2,
       `## Needs you
-- **$410 left in the health FSA** by December 31. An eye exam or contacts would use it.
+- **$410 left in the health FSA** by December 31. New glasses or a dental visit would use it.
 - **Clearwave charged twice** this month ($45). Worth a call.
 
 ## The week
@@ -954,7 +942,7 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
 
 ## Next
 - I'll compare car insurance quotes in January, before the February renewal.`,
-      [`benefit:fsa:${year}`, "fraud:clearwave:dup"],
+      ["fsa", "fraud:clearwave:dup"],
       5,
     ],
     [
@@ -972,7 +960,7 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
       kind,
       addDays(asOf, day),
       text,
-      JSON.stringify(keys.map((k) => findingIds.get(k))),
+      JSON.stringify(keys.map((k) => findingIds.get(k)).filter(Boolean)),
       runIds[run] ?? null,
       at(day, "13:10:00"),
     ]);
@@ -986,4 +974,33 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
     runIds[1] ?? null,
     "Saved: Jordan handles the utilities and the internet bill.",
   ]);
+}
+
+/**
+ * Benefits with something left to lose, so the hub's own watchers have work:
+ * FSA money, and a card credit whose year ends in January. Another card's
+ * credit renews in summer and stays quiet. Returns the FSA finding's id.
+ */
+async function demoBenefits(db: SqlDriver, asOf: string, newId: () => string): Promise<Map<string, string>> {
+  const year = asOf.slice(0, 4);
+  const at = (days: number) => `${addDays(asOf, days)}T13:05:00.000Z`;
+  const rows: { plan: string; provider: string; name: string; kind: string; cents: number; carry?: number; resets?: string; ends?: string; claims?: number; used: number }[] = [
+    { plan: "Health FSA", provider: "Contoso", name: `${year} FSA money`, kind: "account", cents: 150_000, carry: 64_000, ends: `${year}-12-31`, claims: 90, used: 45_000 },
+    { plan: "Summit card", provider: "Summit", name: "Travel credit", kind: "allowance", cents: 30_000, resets: "01-20", used: 18_000 },
+    { plan: "Harbor card", provider: "Harbor", name: "Streaming credit", kind: "allowance", cents: 12_000, resets: "07-01", used: 2_000 },
+  ];
+  for (const b of rows) {
+    const id = newId();
+    await db.run(
+      `INSERT INTO benefits (id, key, person, plan, provider, name, kind, amount_cents, carryover_cents, period, resets_on, starts_on, ends_on, claim_days, source, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'calendar_year', ?, ?, ?, ?, 'user', ?, ?)`,
+      [id, `demo:${b.plan}`, DEFAULT_OWNER_ID, b.plan, b.provider, b.name, b.kind, b.cents, b.carry ?? null, b.resets ?? null, b.ends ? `${year}-01-01` : null, b.ends ?? null, b.claims ?? null, at(-60), at(-60)],
+    );
+    await db.run("INSERT INTO benefit_uses (id, benefit_id, used_on, amount_cents, source, created_at) VALUES (?, ?, ?, ?, 'user', ?)", [newId(), id, addDays(asOf, -40), b.used, at(-39)]);
+  }
+  await refreshAlerts({ db, now: () => new Date(`${asOf}T12:00:00.000Z`), newId });
+  const [fsa] = await db.all<{ id: string }>("SELECT id FROM findings WHERE created_by = 'watcher:benefits' AND title LIKE '%FSA%'");
+  if (!fsa) return new Map();
+  await db.run("UPDATE findings SET status = 'briefed', created_at = ? WHERE id = ?", [at(-9), fsa.id]);
+  return new Map([["fsa", fsa.id]]);
 }

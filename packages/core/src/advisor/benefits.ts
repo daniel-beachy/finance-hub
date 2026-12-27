@@ -1,4 +1,4 @@
-import { BENEFIT_DEFAULTS, type BenefitView, benefitGroupKey, benefitsAtRisk, describeLeft, dollarsShort, possibleUsesText, wordList } from "../benefits.ts";
+import { BENEFIT_DEFAULTS, type BenefitView, benefitGroupKey, benefitsAtRisk, describeLeft, dollarsShort, possibleUsesText, whose, wordList } from "../benefits.ts";
 import type { SqlDriver } from "../db/driver.ts";
 import { shortDay } from "../util/money.ts";
 import type { Detector, Watched, WatchResult } from "./types.ts";
@@ -36,9 +36,9 @@ export async function detectBenefits(db: SqlDriver, today: string, only: (b: Ben
     findings.push({
       key,
       kind: "use_it_or_lose_it",
-      title: `${b0.person_name}'s ${b0.plan}, by ${by}: ${wordList(items.map(describe))}`,
+      title: `${whose(b0.person_name)} ${b0.plan}, by ${by}: ${wordList(items.map(describe))}`,
       detail: detail.filter(Boolean).join(" "),
-      action: cents > 0 ? `Use it by ${by}, or record what was already used.` : `Book it for ${by} or sooner, or record the visit if it already happened.`,
+      action: cents > 0 ? `Use it by ${by}, or record what was already used under Documents, Benefits.` : `Book it for ${by} or sooner, or record the visit under Documents, Benefits if it already happened.`,
       sure: `${documents.length ? "The amounts come from the plan's documents" : "The amounts were entered by hand"}. Whether it's really unused is less sure: a covered visit or purchase often leaves no charge.`,
       math: { at_risk_cents: cents, at_risk_visits: visits, benefit_ids: items.map((b) => b.id) },
       sources: documents.length ? documents : ["Benefits, entered by hand"],
