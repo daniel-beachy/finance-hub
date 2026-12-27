@@ -236,6 +236,13 @@ function slices(sums: Map<string, number>, label: (key: string) => string): Allo
 }
 
 /**
+ * The day of an account's current positions, for a query over `accounts a`.
+ * None when the bank feed has since listed the account as empty.
+ */
+export const LATEST_POSITIONS =
+  "(SELECT MAX(x.as_of) FROM holdings x WHERE x.account_id = a.id AND (a.positions_empty_on IS NULL OR x.as_of > a.positions_empty_on))";
+
+/**
  * Allocation of invested money by asset class and tax treatment, from each
  * account's latest positions. An investment account that reports a balance
  * but no positions counts as `other` for its whole balance, so the total
@@ -249,15 +256,14 @@ export async function allocation(db: SqlDriver): Promise<Allocation> {
      JOIN accounts a ON a.id = h.account_id
      JOIN securities s ON s.id = h.security_id
      WHERE a.closed_at IS NULL AND a.include_in_net_worth = 1 AND a.type = 'investment'
-       AND h.as_of = (SELECT MAX(as_of) FROM holdings WHERE account_id = h.account_id)
+       AND h.as_of = ${LATEST_POSITIONS}
      ORDER BY a.name, h.value_cents DESC`,
   );
   const rawAccounts = await db.all<Omit<InvestmentAccount, "tax_split" | "hidden" | "plan_statement"> & { tax_split: string | null; hidden: number }>(
     `SELECT a.id, a.name, a.mask, a.subtype, a.tax_treatment, a.tax_treatment_set_by, o.name AS owner_name, a.tax_split, a.hidden,
        COALESCE(b.current_cents, 0) AS balance_cents, b.as_of AS balance_as_of,
-       (SELECT SUM(h.value_cents) FROM holdings h WHERE h.account_id = a.id
-          AND h.as_of = (SELECT MAX(as_of) FROM holdings WHERE account_id = a.id)) AS positions_cents,
-       (SELECT MAX(as_of) FROM holdings WHERE account_id = a.id) AS positions_as_of
+       (SELECT SUM(h.value_cents) FROM holdings h WHERE h.account_id = a.id AND h.as_of = ${LATEST_POSITIONS}) AS positions_cents,
+       ${LATEST_POSITIONS} AS positions_as_of
      FROM accounts a
      JOIN owners o ON o.id = a.owner_id
      LEFT JOIN balances b ON b.account_id = a.id AND b.as_of = (SELECT MAX(as_of) FROM balances WHERE account_id = a.id)

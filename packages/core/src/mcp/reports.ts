@@ -5,6 +5,7 @@ import type { SqlDriver } from "../db/driver.ts";
 import { InvalidInput } from "../errors.ts";
 import { COUNTED_SQL, IN_REVIEW_SQL, LABEL_SQL, listConnections, listSyncRuns } from "../queries.ts";
 import { UNCATEGORIZED } from "../seed/categories.ts";
+import { LATEST_POSITIONS } from "../wealth.ts";
 
 /**
  * Read models the MCP tools need beyond what the dashboard already has.
@@ -90,7 +91,7 @@ export async function holdingsReport(db: SqlDriver) {
      FROM holdings h
      JOIN accounts a ON a.id = h.account_id
      JOIN securities s ON s.id = h.security_id
-     WHERE a.closed_at IS NULL AND h.as_of = (SELECT MAX(as_of) FROM holdings WHERE account_id = h.account_id)
+     WHERE a.closed_at IS NULL AND h.as_of = ${LATEST_POSITIONS}
      ORDER BY a.name, h.value_cents DESC`,
   );
   const total = positions.reduce((n, p) => n + p.value_cents, 0);
