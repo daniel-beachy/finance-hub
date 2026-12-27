@@ -1136,6 +1136,7 @@ const ROW_TABLES = new Set([
   "balances",
   "securities",
   "equity_grants",
+  "equity_vests",
   "net_worth_snapshots",
   "owners",
   "settings",
@@ -1166,6 +1167,24 @@ const ACCOUNT_COLUMNS = [
   "tax_split",
 ];
 const GRANT_COLUMNS = ["owner_id", "kind", "ticker", "grant_date", "label", "details", "created_at", "updated_at"];
+const VEST_COLUMNS = [
+  "grant_id",
+  "date",
+  "shares",
+  "fmv_cents",
+  "income_cents",
+  "federal_tax_cents",
+  "medicare_tax_cents",
+  "ss_tax_cents",
+  "state_tax_cents",
+  "other_tax_cents",
+  "total_tax_cents",
+  "shares_withheld",
+  "net_shares",
+  "broker",
+  "document_id",
+  "created_at",
+];
 
 function where(key: Row): { sql: string; values: SqlValue[] } {
   const cols = Object.keys(key);
@@ -1473,61 +1492,71 @@ export function evenVests(s: GrantSchedule): Vest[] {
 }
 
 export interface GrantInput {
-  /** Give an id to change a grant; leave it out to add one. */
+  /** Give an id to change a grant: only the fields given change. Leave it out to add one. */
   id?: string;
-  kind: "rsu" | "espp";
-  ticker: string;
-  grant_date: string;
+  /** kind, ticker and grant_date are needed to add a grant. */
+  kind?: "rsu" | "espp";
+  ticker?: string;
+  grant_date?: string;
+  /** null clears it. */
   label?: string | null;
-  /** Either the vests themselves or an even schedule. */
+  /** Either the vests themselves or an even schedule. Both replace every vest; an empty list clears them. */
   vests?: Vest[];
   schedule?: GrantSchedule;
-  price_cents?: number;
-  note?: string;
+  price_cents?: number | null;
+  note?: string | null;
   owner_name?: string;
 }
 
 /** Add or change an RSU or ESPP grant and its vest schedule. */
 export async function saveEquityGrant(deps: Deps, input: GrantInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { grant_id: string }> {
-  if (input.kind !== "rsu" && input.kind !== "espp") throw new InvalidInput("kind must be rsu or espp");
-  if (!input.ticker?.trim()) throw new InvalidInput("ticker is required");
-  if (!DATE.test(input.grant_date ?? "")) throw new InvalidInput("grant_date must look like 2026-11-15");
-  const vests = input.vests ?? (input.schedule ? evenVests(input.schedule) : []);
-  for (const v of vests) {
+  const existing = input.id ? await readRow(deps.db, "equity_grants", { id: input.id }, GRANT_COLUMNS) : null;
+  if (input.id && !existing) throw new NotFound(`No equity grant with id ${input.id}`);
+  const kind = input.kind ?? existing?.kind;
+  const ticker = input.ticker ?? (existing?.ticker as string | undefined);
+  const grantDate = input.grant_date ?? (existing?.grant_date as string | undefined);
+  if (kind !== "rsu" && kind !== "espp") throw new InvalidInput("kind must be rsu or espp");
+  if (!ticker?.trim()) throw new InvalidInput("ticker is required");
+  if (!grantDate || !DATE.test(grantDate)) throw new InvalidInput("grant_date must look like 2026-11-15");
+  const vests = input.vests ?? (input.schedule ? evenVests(input.schedule) : undefined);
+  for (const v of vests ?? []) {
     if (!DATE.test(v.date ?? "")) throw new InvalidInput("each vest needs a date like 2027-02-15");
     if (v.shares === undefined && v.value_cents === undefined) throw new InvalidInput("each vest needs shares or value_cents");
     if (v.shares !== undefined && !(v.shares > 0)) throw new InvalidInput("vest shares must be more than 0");
     if (v.value_cents !== undefined && (!Number.isInteger(v.value_cents) || v.value_cents <= 0)) throw new InvalidInput("vest value_cents must be a whole number above 0");
   }
-  if (input.price_cents !== undefined && (!Number.isInteger(input.price_cents) || input.price_cents <= 0)) throw new InvalidInput("price_cents must be a whole number above 0");
-  const existing = input.id ? await readRow(deps.db, "equity_grants", { id: input.id }, GRANT_COLUMNS) : null;
-  if (input.id && !existing) throw new NotFound(`No equity grant with id ${input.id}`);
+  if (input.price_cents != null && (!Number.isInteger(input.price_cents) || input.price_cents <= 0)) throw new InvalidInput("price_cents must be a whole number above 0");
   return inBatch(deps, options.actor ?? "user", options.tool ?? "save_equity_grant", async (batch) => {
     const id = input.id ?? deps.newId();
     const now = deps.now().toISOString();
     const owner = input.owner_name ? await ownerFor(deps, batch, input.owner_name) : ((existing?.owner_id as string | undefined) ?? DEFAULT_OWNER_ID);
-    const details: GrantDetails = { vests: vests.map((v) => ({ date: v.date, ...(v.shares !== undefined ? { shares: v.shares } : {}), ...(v.value_cents !== undefined ? { value_cents: v.value_cents } : {}) })) };
-    if (input.price_cents !== undefined) details.price_cents = input.price_cents;
-    if (input.note?.trim()) details.note = input.note.trim();
+    // What isn't given stays, including everything read from an employer's export.
+    const details: GrantDetails = existing ? (JSON.parse(existing.details as string) as GrantDetails) : { vests: [] };
+    if (vests) details.vests = vests.map((v) => ({ date: v.date, ...(v.shares !== undefined ? { shares: v.shares } : {}), ...(v.value_cents !== undefined ? { value_cents: v.value_cents } : {}) }));
+    if (input.price_cents !== undefined) details.price_cents = input.price_cents ?? undefined;
+    if (input.note !== undefined) details.note = input.note?.trim() || undefined;
     await changeRow(deps, batch, "equity_grants", { id }, GRANT_COLUMNS, {
       owner_id: owner,
-      kind: input.kind,
-      ticker: input.ticker.trim().toUpperCase(),
-      grant_date: input.grant_date,
-      label: input.label?.trim() || null,
+      kind,
+      ticker: ticker.trim().toUpperCase(),
+      grant_date: grantDate,
+      label: input.label === undefined ? (existing?.label ?? null) : input.label?.trim() || null,
       details: JSON.stringify(details),
-      created_at: (existing?.created_at as string | null) ?? now,
+      created_at: existing?.created_at ?? now,
       updated_at: now,
     });
     return { ...done(batch), grant_id: id };
   });
 }
 
-export async function deleteEquityGrant(deps: Deps, id: string, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
+/** Remove a grant and the vests recorded for it, as one undoable batch. */
+export async function deleteEquityGrant(deps: Deps, id: string, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { vests_removed: number }> {
   if (!(await readRow(deps.db, "equity_grants", { id }, ["kind"]))) throw new NotFound(`No equity grant with id ${id}`);
   return inBatch(deps, options.actor ?? "user", options.tool ?? "delete_equity_grant", async (batch) => {
-    await changeRow(deps, batch, "equity_grants", { id }, GRANT_COLUMNS, null);
-    return done(batch);
+    const vests = await deps.db.all<{ id: string }>("SELECT id FROM equity_vests WHERE grant_id = ? ORDER BY date", [id]);
+    for (const v of vests) await changeRow(deps, batch, "equity_vests", { id: v.id }, VEST_COLUMNS, null);
+    await changeRow(deps, batch, "equity_grants", { id }, [...GRANT_COLUMNS, "award_id", "source"], null);
+    return { ...done(batch), vests_removed: vests.length };
   });
 }
 

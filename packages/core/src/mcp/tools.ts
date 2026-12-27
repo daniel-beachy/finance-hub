@@ -1249,7 +1249,7 @@ const WRITE: ToolDef[] = [
   {
     name: "save_equity_grant",
     description:
-      "Add or change an RSU or ESPP grant (give id to change one from equity_grants). Give the vests themselves, or a schedule for even vests (first vest date, months between, count, and total shares or total value). price_cents is a fallback price when the data has none for the ticker. Returns grant_id and batch_id for undo.",
+      "Add or change an RSU or ESPP grant. To add one, give kind, ticker and grant_date. To change one, give its id (from equity_grants) and only the fields that change: everything else stays, including what was read from an employer's export. Vests or a schedule replace every vest, and an empty vests list clears them; an empty label or note clears it. Give the vests themselves, or a schedule for even vests (first vest date, months between, count, and total shares or total value). price_cents is a fallback price when the data has none for the ticker. Returns grant_id and batch_id for undo.",
     inputSchema: object(
       {
         id: S.text("Grant id, to change an existing grant"),
@@ -1282,7 +1282,6 @@ const WRITE: ToolDef[] = [
         note: S.text("Anything worth keeping"),
         owner_name: S.text("Whose grant (default the main owner)"),
       },
-      ["kind", "ticker", "grant_date"],
     ),
     readOnly: false,
     async run(ctx, a) {
@@ -1290,14 +1289,14 @@ const WRITE: ToolDef[] = [
         ctx.deps,
         {
           id: str(a, "id"),
-          kind: str(a, "kind", true) as "rsu" | "espp",
-          ticker: str(a, "ticker", true)!,
-          grant_date: date(a, "grant_date", true)!,
-          label: str(a, "label"),
+          kind: str(a, "kind") as "rsu" | "espp" | undefined,
+          ticker: str(a, "ticker"),
+          grant_date: date(a, "grant_date"),
+          label: a.label === "" ? null : str(a, "label"),
           vests: Array.isArray(a.vests) ? (a.vests as Vest[]) : undefined,
           schedule: a.schedule && typeof a.schedule === "object" ? (a.schedule as GrantSchedule) : undefined,
           price_cents: int(a, "price_cents"),
-          note: str(a, "note"),
+          note: a.note === "" ? null : str(a, "note"),
           owner_name: str(a, "owner_name"),
         },
         { actor: "claude" },
@@ -1307,12 +1306,12 @@ const WRITE: ToolDef[] = [
   },
   {
     name: "delete_equity_grant",
-    description: "Remove an equity grant (id from equity_grants). Returns batch_id for undo.",
+    description: "Remove an equity grant (id from equity_grants) and the vests recorded for it. Undo with batch_id brings back both.",
     inputSchema: object({ id: S.text("Grant id") }, ["id"]),
     readOnly: false,
     async run(ctx, a) {
       const r = await deleteEquityGrant(ctx.deps, str(a, "id", true)!, { actor: "claude" });
-      return { batch_id: r.batch_id, change_ids: r.change_ids };
+      return { batch_id: r.batch_id, change_ids: r.change_ids, vests_removed: r.vests_removed };
     },
   },
   {

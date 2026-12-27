@@ -3,15 +3,18 @@ import {
   type CoreDeps,
   type DocumentStore,
   equityAlerts,
+  deleteEquityGrant,
   equityView,
   excelDate,
   importDocument,
   manualTasks,
   parseStockAwards,
   readXlsx,
+  saveEquityGrant,
   type Sheet,
   sheetsToPages,
   stockRoutine,
+  undo,
 } from "../src/index.ts";
 import { makeDeps } from "./helpers.ts";
 
@@ -163,6 +166,48 @@ describe("stock awards in the hub", () => {
     expect(second).toMatchObject({ status: "imported", stock_awards: { awards_added: 0, vests_added: 1 } });
     const [n] = await deps.db.all<{ n: number }>("SELECT count(*) AS n FROM equity_grants");
     expect(n!.n).toBe(2);
+  });
+
+  it("changes only what was given on a grant from an export, and undo puts it back", async () => {
+    await importExport([SUMMARY, SCHEDULE, TRANSACTIONS]);
+    const row = async () => (await deps.db.all<any>("SELECT * FROM equity_grants WHERE award_id = 'A100'"))[0];
+    const before = await row();
+    const stored = JSON.parse(before.details);
+    expect(stored.vests).toHaveLength(3);
+
+    const noted = await saveEquityGrant(deps, { id: before.id, note: "Hire grant" });
+    expect(JSON.parse((await row()).details)).toEqual({ ...stored, note: "Hire grant" });
+    const renamed = await saveEquityGrant(deps, { id: before.id, label: "First grant", price_cents: 45_000 });
+    expect(await row()).toMatchObject({ label: "First grant", kind: "rsu", ticker: before.ticker, grant_date: before.grant_date });
+    expect(JSON.parse((await row()).details)).toEqual({ ...stored, note: "Hire grant", price_cents: 45_000 });
+
+    const vests = [{ date: "2027-05-31", shares: 50 }];
+    const replaced = await saveEquityGrant(deps, { id: before.id, vests });
+    expect(JSON.parse((await row()).details)).toEqual({ ...stored, note: "Hire grant", price_cents: 45_000, vests });
+    const cleared = await saveEquityGrant(deps, { id: before.id, vests: [], note: null });
+    const { note: _, ...rest } = JSON.parse((await row()).details);
+    expect(_).toBeUndefined();
+    expect(rest).toEqual({ ...stored, price_cents: 45_000, vests: [] });
+
+    for (const edit of [cleared, replaced, renamed, noted]) expect((await undo(deps, edit.batch_id)).skipped).toEqual([]);
+    expect({ ...(await row()), updated_at: null }).toEqual({ ...before, updated_at: null });
+    await expect(saveEquityGrant(deps, { ticker: "X", grant_date: "2026-01-01" })).rejects.toThrow(/kind/);
+  });
+
+  it("removes a grant with its recorded vests, and undo brings back both and the award number", async () => {
+    await importExport([SUMMARY, SCHEDULE, TRANSACTIONS]);
+    const all = async () => ({
+      grants: await deps.db.all<any>("SELECT * FROM equity_grants ORDER BY id"),
+      vests: await deps.db.all<any>("SELECT * FROM equity_vests ORDER BY id"),
+    });
+    const before = await all();
+    const a100 = before.grants.find((g) => g.award_id === "A100").id;
+    const removed = await deleteEquityGrant(deps, a100);
+    expect(removed.vests_removed).toBe(2);
+    expect((await all()).grants).toHaveLength(1);
+    expect((await all()).vests).toHaveLength(1);
+    expect((await undo(deps, removed.batch_id)).skipped).toEqual([]);
+    expect(await all()).toEqual(before);
   });
 
   it("follows each vest through the usual sell, buy and move, and flags the one still on its way", async () => {
