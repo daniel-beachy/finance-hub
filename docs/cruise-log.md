@@ -58,6 +58,14 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 18:26 UTC | lock | B20
 
+2026-12-27 18:28 UTC | done | B6 | No longer reproduces: B1's shared move of hand work already carries the message to Claude and the hand-made pair. A test now covers both, with another posted amount. Subagents: none
+
+2026-12-27 18:28 UTC | done | B20 | Pay stubs look for their deposit after every sync and import, among posted rows only, and look again when the linked row is gone. Tests failed before and pass now, with one for benefit uses. No screen changed, no migration. Subagents: none
+
+2026-12-27 18:28 UTC | lock | B7
+
+2026-12-27 18:28 UTC | lock | B8
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
