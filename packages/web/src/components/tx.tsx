@@ -1,6 +1,7 @@
 import { type Ref, useEffect, useRef, useState } from "react";
 import type { CategoryView, TransactionView } from "../api.ts";
 import { money, shortDate } from "../lib/format.ts";
+import { useCategories, useEdit } from "../lib/hooks.ts";
 
 /** Money out reads plain; money in gets a plus and the accent. Never red. */
 export function Amount({ cents, className = "" }: { cents: number; className?: string }) {
@@ -177,6 +178,61 @@ export function OrderItems({ order, today, className = "" }: { order: Order; tod
           {order.source === "export" ? "The order history doesn't say which item came back." : order.kind === "refund" ? "The receipt doesn't say which item came back." : "The receipt doesn't list what was bought."}
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * The split an order's items suggest: one part per category, adding up to the
+ * charge. Every category can be changed first, and nothing happens until the press.
+ */
+export function SplitProposal({ tx, className = "" }: { tx: TransactionView; className?: string }) {
+  const parts = tx.order?.suggested_split;
+  const categories = useCategories();
+  const edit = useEdit();
+  const [picked, setPicked] = useState<Record<number, string>>({});
+  if (!parts) return null;
+  const chosen = parts.map((p, n) => picked[n] ?? p.category_id);
+  // Two parts given one category are one part.
+  const groups = new Map<string, { cents: number; items: string[] }>();
+  for (const [n, p] of parts.entries()) {
+    const id = chosen[n];
+    if (!id) continue;
+    const g = groups.get(id) ?? { cents: 0, items: [] };
+    groups.set(id, { cents: g.cents + p.amount_cents, items: [...g.items, ...p.items] });
+  }
+  const open = chosen.some((id) => !id);
+  const split = () =>
+    edit.mutate({
+      path: `/api/transactions/${tx.id}/split`,
+      body: { parts: [...groups].map(([category_id, g]) => ({ category_id, amount_cents: g.cents, note: g.items.join("; ").slice(0, 2000) })) },
+      message: `Split into ${groups.size} parts`,
+    });
+  return (
+    <div className={`rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] ${className}`}>
+      <p className="eyebrow">Split by what was bought</p>
+      <ul className="mt-1">
+        {parts.map((p, n) => (
+          <li key={p.category_id ?? "open"} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 border-t border-line-soft py-2 first:border-t-0 sm:grid-cols-[minmax(0,1fr)_170px_72px]">
+            <span className="col-span-2 min-w-0 break-words text-ink sm:col-span-1">{p.items.join("; ")}</span>
+            <CategorySelect value={chosen[n] ?? null} categories={categories} placeholder="Choose a category" label={`Category for ${p.items.join(", ")}`} onChange={(id) => setPicked({ ...picked, [n]: id })} />
+            <Amount cents={p.amount_cents} className="text-right" />
+          </li>
+        ))}
+      </ul>
+      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1.5">
+        <button type="button" className="btn" disabled={open || groups.size < 2 || edit.isPending} onClick={split}>
+          Split it
+        </button>
+        <p className="min-w-0 flex-1 basis-48 text-xs text-muted">
+          {open
+            ? "Choose the missing category first."
+            : groups.size < 2
+              ? "All one category now, so there's nothing to split."
+              : `The categories are a guess from the item names.${tx.order?.items_add_up ? "" : " Tax and anything else on the receipt is shared out by price."}`}
+        </p>
+      </div>
+      {edit.error && <p role="alert" className="mt-1 text-alert">{edit.error.message}</p>}
     </div>
   );
 }

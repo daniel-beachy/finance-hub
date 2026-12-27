@@ -1,6 +1,7 @@
 import type {
   AccountView,
   AlertView,
+  BillView,
   BudgetLine,
   BudgetStatus,
   CashFlowMonth,
@@ -48,6 +49,7 @@ import type {
 export type {
   AccountView,
   AlertView,
+  BillView,
   BudgetLine,
   BudgetStatus,
   CashFlowMonth,
@@ -96,6 +98,7 @@ export interface RecurringData {
   today: string;
   series: RecurringView[];
   upcoming: UpcomingCharge[];
+  bills: BillView[];
 }
 
 export type RuleView = Rule & { category_name: string | null };

@@ -315,7 +315,7 @@ describe("M6 through Claude and the API", () => {
     expect((await tool("alerts_list")).alerts).toHaveLength(6);
     expect((await tool("weekly_digest")).from).toBe("2026-11-04");
     const overview = await tool("overview");
-    expect(overview.open_alerts).toHaveLength(7);
+    expect(overview.open_alerts).toHaveLength(6);
     expect(overview.budget_this_month.available_cents).toBeGreaterThan(0);
   });
 

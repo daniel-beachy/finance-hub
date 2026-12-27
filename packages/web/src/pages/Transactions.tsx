@@ -4,7 +4,7 @@ import type { AccountView, TransactionPage, TransactionView } from "../api.ts";
 import { FlagIcon, SearchIcon } from "../components/icons.tsx";
 import { RuleEditor } from "../components/rules.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { Amount, accountLabel, CategorySelect, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice, SplitProposal } from "../components/tx.tsx";
 import { localDay, money, shortDate } from "../lib/format.ts";
 import { useCategories, useCategorizeMany, useDebounced, useEdit, useGet, useStatus, useTransferEdit, useUpdateTransaction } from "../lib/hooks.ts";
 
@@ -327,6 +327,7 @@ function Row({
           </button>
           <p className="text-xs text-muted lg:col-span-2">{filedBy(tx, today)}</p>
           {tx.order && <OrderItems order={tx.order} today={today} className="lg:col-span-2" />}
+          <SplitProposal tx={tx} className="lg:col-span-2" />
           {tx.possible_receipts.length > 0 && (
             <ReceiptChoice
               receipts={tx.possible_receipts}

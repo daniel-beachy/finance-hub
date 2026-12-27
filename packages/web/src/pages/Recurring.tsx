@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Link } from "react-router";
-import type { RecurringData, RecurringView } from "../api.ts";
+import type { BillView, RecurringData, RecurringView } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { Amount } from "../components/tx.tsx";
 import { money, shortDate, txLink } from "../lib/format.ts";
-import { useGet, useRecurringEdit } from "../lib/hooks.ts";
+import { useEdit, useGet, useRecurringEdit } from "../lib/hooks.ts";
 
 const CADENCE: Record<RecurringView["cadence"], string> = {
   weekly: "Weekly",
@@ -41,6 +41,7 @@ export function Recurring() {
       />
 
       <div className="grid gap-4 md:grid-cols-[1fr_1.4fr]">
+        <div className="grid content-start gap-4">
         <Card title="Next 30 days" action={<span className="num">{money(next30, { whole: true })}</span>}>
           {upcoming.length === 0 ? (
             <Empty>Nothing expected in the next 30 days.</Empty>
@@ -56,6 +57,8 @@ export function Recurring() {
             </ul>
           )}
         </Card>
+        {data.bills.length > 0 && <Notices bills={data.bills} today={today} />}
+        </div>
 
         <div className="grid content-start gap-4">
           <SeriesList title="Subscriptions" series={subscriptions} today={today} empty="No subscriptions found yet." />
@@ -80,6 +83,54 @@ export function Recurring() {
         A charge counts as recurring after three at a steady pace from the same merchant on the same account. Anything you change here stays as you set it.
       </p>
     </>
+  );
+}
+
+/** Where a bill stands, in a few words. */
+function standing(b: BillView, today: string): string {
+  if (b.paid) return `Paid ${shortDate(b.paid.date, today)}`;
+  const when = `${b.kind === "renewal" ? "Renews" : "Due"} ${b.due_on === today ? "today" : shortDate(b.due_on, today)}`;
+  if (b.due_on < today) return `${b.kind === "renewal" ? "Was to renew" : "Was due"} ${shortDate(b.due_on, today)}, no charge seen`;
+  return b.kind === "renewal" || b.autopay === null ? when : `${when}, ${b.autopay ? "pays itself" : "pay by hand"}`;
+}
+
+function compared(b: BillView): string | null {
+  if (!b.last || b.amount_cents === null) return null;
+  const was = money(b.last.cents);
+  if (b.last.from === "most") return b.rise_cents ? `more than any in the past year (${was})` : null;
+  if (b.amount_cents === b.last.cents) return "same as last time";
+  return `${b.amount_cents > b.last.cents ? "up" : "down"} from ${was}`;
+}
+
+/** Bills and renewal notices Claude read, before they charge. */
+function Notices({ bills, today }: { bills: BillView[]; today: string }) {
+  const edit = useEdit();
+  return (
+    <Card title="Bills and notices" action={`${bills.length}`}>
+      <ul className="pt-1 pb-1.5">
+        {bills.map((b) => {
+          const change = compared(b);
+          return (
+            <li key={b.id} className="flex items-center gap-3 border-b border-line-soft px-4 py-2 last:border-0">
+              <span className="min-w-0 flex-1">
+                <span className="block break-words text-[13.5px]">
+                  {b.payee}
+                  {b.account_mask && <span className="text-muted"> ··{b.account_mask}</span>}
+                </span>
+                <span className="block break-words text-xs text-muted">
+                  {standing(b, today)}
+                  {change && ` · ${change}`}
+                </span>
+              </span>
+              <span className="num shrink-0 text-[13.5px]">{b.amount_cents === null ? <span className="text-muted">No amount</span> : money(b.amount_cents)}</span>
+              <button type="button" className="btn !px-2 !py-1 text-xs" aria-label={`Remove ${b.payee}`} disabled={edit.isPending} onClick={() => edit.mutate({ path: `/api/bills/${b.id}`, method: "DELETE", message: `${b.payee} removed` })}>
+                Remove
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
   );
 }
 
