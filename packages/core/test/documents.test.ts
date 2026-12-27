@@ -390,3 +390,21 @@ describe("a year of pay from odd stubs", () => {
     expect(y.per_period).toEqual({ regular: 300_000 });
   });
 });
+
+describe("Social Security for someone who works past 62", () => {
+  const earnings = Array.from({ length: 9 }, (_, i) => ({ year: 2017 + i, cents: 5_000_000 }));
+  const estimate = (birthYear: number, stopWorkingAge: number) => estimateSocialSecurity({ birthYear, earnings, stopWorkingAge, claimAge: 67, thisYear: 2026 });
+
+  it("counts every working year until the stop age", () => {
+    // Nine years on record and 2026 to 2040 (they turn 70 in 2041).
+    const to70 = estimate(1971, 70);
+    expect(to70.yearsCounted).toBe(9 + 15);
+    expect(to70.notes[0]).toMatch(/^15 more working years/);
+    expect(to70.monthlyCents).toBeGreaterThan(estimate(1971, 62).monthlyCents);
+  });
+
+  it("finds the 40th credit in a year of work after 62", () => {
+    expect(estimate(1960, 66)).toMatchObject({ eligible: false, creditsByStop: 36 });
+    expect(estimate(1960, 67)).toMatchObject({ eligible: true, creditsByStop: 40 });
+  });
+});

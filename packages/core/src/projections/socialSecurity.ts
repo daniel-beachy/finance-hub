@@ -110,7 +110,7 @@ export function estimateSocialSecurity(input: SocialSecurityInput): SocialSecuri
   }
   const stopYear = input.birthYear + input.stopWorkingAge;
   let futureYears = 0;
-  for (let y = (lastYear ?? input.thisYear - 1) + 1; y < stopYear && y < input.birthYear + 62; y++) {
+  for (let y = (lastYear ?? input.thisYear - 1) + 1; y < stopYear; y++) {
     indexed.push(future);
     futureYears++;
   }
