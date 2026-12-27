@@ -144,6 +144,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 21:25 UTC | done | F8 | Any store's receipt finds its charge by amount and days, then merchant; shipments, charges that add up, and refunds too. When more than one answer fits it matches nothing and Review asks, with a button to say which. An exact match fills an empty note. Only fixed fields are accepted, so no email text can be stored (tested in every table). Three tools: `receipts`, `save_receipt`, `link_receipt`, all undoable. Migration 0026 is taken (orders.source, order_matches.note, receipt_links, receipt_rivals); the next one is 0027. 25 new tests; clicked through in the demo at 1440, 1024 and 375 px. Not covered: reading Gmail, tips added after the receipt. Subagents: none
 
+2026-12-27 22:06 UTC | lock | F9
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
