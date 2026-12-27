@@ -1034,6 +1034,22 @@ async function replacedByBank(db: SqlDriver, id: string): Promise<boolean> {
   return Boolean(await first(db, "SELECT 1 FROM transactions WHERE id = ? AND source = 'file' AND removed_at IS NOT NULL", [id]));
 }
 
+/** The row a change belongs to now: a pending charge's work moves to the row that posts in its place. */
+async function rowNow(db: SqlDriver, id: string): Promise<string> {
+  const posted = await first<{ id: string }>(
+    db,
+    `SELECT p.id FROM transactions t JOIN transactions p ON p.account_id = t.account_id AND p.pending_external_id = t.external_id AND p.id != t.id
+     WHERE t.id = ? AND t.removed_at IS NOT NULL AND p.removed_at IS NULL`,
+    [id],
+  );
+  return posted?.id ?? id;
+}
+
+const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** The parts of a rule a person sets. Hit counts move on their own. */
+const ruleContent = (r: Rule) => ({ priority: r.priority, enabled: r.enabled, match: r.match, actions: r.actions });
+
 /** Put one entity back. Returns why not, or null when done. */
 async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<string | null> {
   const { db } = deps;
@@ -1041,43 +1057,45 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
   const after = row.after ? JSON.parse(row.after) : null;
   switch (row.entity) {
     case "transaction": {
-      const current = await snapshot(db, row.entity_id);
+      const id = await rowNow(db, row.entity_id);
+      const current = await snapshot(db, id);
       if (!current || !before) return "the transaction no longer exists";
-      if (await replacedByBank(db, row.entity_id)) return REPLACED;
+      if (await replacedByBank(db, id)) return REPLACED;
+      // Only what this change touched is checked and put back; the rest may have moved on since.
+      const touched = (key: string) => key in before && !(after && key in after && same(before[key], after[key]));
+      const byHand = current.category_source === "manual" || current.category_source === "claude";
       for (const key of INTENT) {
-        if (after && key in after && JSON.stringify(current[key]) !== JSON.stringify(after[key])) {
-          return `${key} was changed again afterwards`;
-        }
+        if (!after || !(key in after) || !touched(key) || same(current[key], after[key])) continue;
+        // A category that a rule or the bank moved since isn't anyone's newer work.
+        if ((key === "category_id" || key === "category_source") && !byHand) continue;
+        return `${key} was changed again afterwards`;
       }
-      if (before.transfer_group_id) {
+      if (before.transfer_group_id && touched("transfer_group_id")) {
         await db.run("INSERT OR IGNORE INTO transfer_groups (id, kind) VALUES (?, ?)", [
           before.transfer_group_id,
           before.transfer_kind ?? "internal_transfer",
         ]);
       }
-      const keys = RESTORABLE.filter((k) => k in before);
+      const keys = RESTORABLE.filter(touched);
       const values = keys.map((k): SqlValue => (k === "review_reasons" ? (before[k] ? JSON.stringify(before[k]) : null) : before[k]));
-      await db.run(`UPDATE transactions SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`, [
-        ...values,
-        now,
-        row.entity_id,
-      ]);
-      if ("tags" in before) await writeTags(deps, row.entity_id, before.tags as string[]);
+      await db.run(`UPDATE transactions SET ${[...keys.map((k) => `${k} = ?`), "updated_at = ?"].join(", ")} WHERE id = ?`, [...values, now, id]);
+      if (touched("tags")) await writeTags(deps, id, before.tags as string[]);
       return null;
     }
     case "split": {
-      const parent = await first<{ is_split_parent: number }>(db, "SELECT is_split_parent FROM transactions WHERE id = ?", [row.entity_id]);
+      const id = await rowNow(db, row.entity_id);
+      const parent = await first<{ is_split_parent: number }>(db, "SELECT is_split_parent FROM transactions WHERE id = ?", [id]);
       if (!parent) return "the transaction no longer exists";
-      if (await replacedByBank(db, row.entity_id)) return REPLACED;
-      const children = await db.all<{ id: string }>("SELECT id FROM transactions WHERE parent_id = ?", [row.entity_id]);
+      if (await replacedByBank(db, id)) return REPLACED;
+      const children = await db.all<{ id: string }>("SELECT id FROM transactions WHERE parent_id = ?", [id]);
       const expected = ((after?.children ?? []) as SplitChild[]).map((c) => c.id).sort();
       if (JSON.stringify(children.map((c) => c.id).sort()) !== JSON.stringify(expected)) return "the split was changed again afterwards";
-      await removeChildren(db, row.entity_id);
+      await removeChildren(db, id);
       const restore = (before?.children ?? []) as SplitChild[];
-      for (const child of restore) await insertChild(db, child);
-      await db.run("UPDATE transactions SET is_split_parent = ?, updated_at = ? WHERE id = ?", [restore.length ? 1 : 0, now, row.entity_id]);
+      for (const child of restore) await insertChild(db, { ...child, parent_id: id });
+      await db.run("UPDATE transactions SET is_split_parent = ?, updated_at = ? WHERE id = ?", [restore.length ? 1 : 0, now, id]);
       // The bank may have changed the amount or removed the charge since those parts were made.
-      await followOriginal(db, row.entity_id, now);
+      await followOriginal(db, id, now);
       return null;
     }
     case "merchant": {
@@ -1093,8 +1111,9 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
     }
     case "rule": {
       const current = await getRule(db, row.entity_id);
+      if (before === null && !current) return "the rule is already gone";
+      if (current && after && !same(ruleContent(current), ruleContent(after as Rule))) return "the rule was changed again afterwards";
       if (before === null) {
-        if (!current) return "the rule is already gone";
         await db.run("UPDATE transactions SET rule_id = NULL WHERE rule_id = ?", [row.entity_id]);
         await db.run("DELETE FROM rules WHERE id = ?", [row.entity_id]);
       } else if (current) {
