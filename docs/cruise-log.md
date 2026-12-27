@@ -22,4 +22,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:13 UTC | lock | B15
 
+2026-12-27 17:15 UTC | done | B3 | With an id, only the fields given change (kind, ticker and grant_date are no longer needed then); an empty vests list, label or note clears it. Same fix as B15 (a). Subagents: none
+
 ## For the owner
