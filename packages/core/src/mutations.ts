@@ -26,6 +26,7 @@ import { getTransaction, type TransactionView } from "./queries.ts";
 import { addMonths } from "./recurring.ts";
 import { UNCATEGORIZED } from "./seed/categories.ts";
 import { followOriginal } from "./sync/handWork.ts";
+import { isDay } from "./util/money.ts";
 import { ASSET_CLASSES, type AssetClass, BUCKETS, classifySecurity, type GrantDetails, TAX_TREATMENTS, type TaxTreatment, type Vest } from "./wealth.ts";
 
 /**
@@ -1295,7 +1296,6 @@ async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
 }
 
 const ACCOUNT_TYPES = new Set(["depository", "credit", "investment", "loan", "property", "other"]);
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Find an owner by name, or add one. */
 async function ownerFor(deps: Deps, batch: Batch, name: string): Promise<string> {
@@ -1389,7 +1389,7 @@ export async function setTaxSplit(
     }
     if (roth + traditional <= 0) throw new InvalidInput("Give at least one amount above zero");
     const asOf = input.as_of ?? localDate(deps.now());
-    if (!DATE.test(asOf)) throw new InvalidInput("as_of must look like 2026-11-21");
+    if (!isDay(asOf)) throw new InvalidInput("as_of must look like 2026-11-21");
     if (asOf > localDate(deps.now())) throw new InvalidInput("as_of can't be in the future");
     const parts: Record<string, number> = {};
     if (roth > 0) parts.roth = roth;
@@ -1426,7 +1426,8 @@ export async function createManualAccount(
     throw new InvalidInput(`tax_treatment must be one of ${TAX_TREATMENTS.join(", ")}`);
   }
   const asOf = input.as_of ?? localDate(deps.now());
-  if (!DATE.test(asOf)) throw new InvalidInput("as_of must look like 2026-11-21");
+  if (!isDay(asOf)) throw new InvalidInput("as_of must look like 2026-11-21");
+  if (asOf > localDate(deps.now())) throw new InvalidInput("as_of can't be in the future");
   const cents = signed(input.type, input.balance_cents);
   const actor = options.actor ?? "user";
   return inBatch(deps, actor, options.tool ?? "add_manual_account", async (batch) => {
@@ -1471,7 +1472,9 @@ export async function setManualBalance(
   if (!account) throw new NotFound(`No account with id ${accountId}`);
   if (account.feed !== "manual") throw new InvalidInput("Balances come from the bank for this account; only manual accounts take one by hand");
   const date = asOf ?? localDate(deps.now());
-  if (!DATE.test(date)) throw new InvalidInput("as_of must look like 2026-11-21");
+  if (!isDay(date)) throw new InvalidInput("as_of must look like 2026-11-21");
+  // The newest date is the account's value, so one ahead of today would hide every balance entered after it.
+  if (date > localDate(deps.now())) throw new InvalidInput("as_of can't be in the future");
   const cents = signed(account.type, balanceCents);
   return inBatch(deps, options.actor ?? "user", options.tool ?? "set_manual_balance", async (batch) => {
     await changeRow(deps, batch, "balances", { account_id: accountId, as_of: date }, ["current_cents", "available_cents", "limit_cents", "source"], {
@@ -1514,7 +1517,7 @@ export interface GrantSchedule {
 
 /** Even vests from a schedule: the remainder of shares or cents lands on the last vest. */
 export function evenVests(s: GrantSchedule): Vest[] {
-  if (!DATE.test(s.start)) throw new InvalidInput("schedule.start must look like 2027-02-15");
+  if (!isDay(s.start)) throw new InvalidInput("schedule.start must look like 2027-02-15");
   if (!Number.isInteger(s.count) || s.count < 1 || s.count > 120) throw new InvalidInput("schedule.count must be 1 to 120");
   if (![1, 3, 6, 12].includes(s.every_months)) throw new InvalidInput("schedule.every_months must be 1, 3, 6 or 12");
   if (s.total_shares === undefined && s.total_value_cents === undefined) throw new InvalidInput("schedule needs total_shares or total_value_cents");
@@ -1560,10 +1563,10 @@ export async function saveEquityGrant(deps: Deps, input: GrantInput, options: { 
   const grantDate = input.grant_date ?? (existing?.grant_date as string | undefined);
   if (kind !== "rsu" && kind !== "espp") throw new InvalidInput("kind must be rsu or espp");
   if (!ticker?.trim()) throw new InvalidInput("ticker is required");
-  if (!grantDate || !DATE.test(grantDate)) throw new InvalidInput("grant_date must look like 2026-11-15");
+  if (!grantDate || !isDay(grantDate)) throw new InvalidInput("grant_date must look like 2026-11-15");
   const vests = input.vests ?? (input.schedule ? evenVests(input.schedule) : undefined);
   for (const v of vests ?? []) {
-    if (!DATE.test(v.date ?? "")) throw new InvalidInput("each vest needs a date like 2027-02-15");
+    if (!isDay(v.date)) throw new InvalidInput("each vest needs a date like 2027-02-15");
     if (v.shares === undefined && v.value_cents === undefined) throw new InvalidInput("each vest needs shares or value_cents");
     if (v.shares !== undefined && !(v.shares > 0)) throw new InvalidInput("vest shares must be more than 0");
     if (v.value_cents !== undefined && (!Number.isInteger(v.value_cents) || v.value_cents <= 0)) throw new InvalidInput("vest value_cents must be a whole number above 0");
@@ -1615,7 +1618,7 @@ export interface SnapshotInput {
  * statement. Replaces whatever that date held.
  */
 export async function recordNetWorthSnapshot(deps: Deps, input: SnapshotInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult> {
-  if (!DATE.test(input.date ?? "")) throw new InvalidInput("date must look like 2024-03-31");
+  if (!isDay(input.date)) throw new InvalidInput("date must look like 2024-03-31");
   if (input.date > localDate(deps.now())) throw new InvalidInput("a snapshot can't be in the future");
   const entries = Object.entries(input.buckets ?? {});
   if (entries.length === 0) throw new InvalidInput("buckets needs at least one amount");
@@ -1780,7 +1783,7 @@ export async function saveBenefit(deps: Deps, input: BenefitInput, options: { ac
   if (kind === "visits" ? visits === null : amount === null) throw new InvalidInput(kind === "visits" ? "visits is required for a visits benefit" : "amount_cents is required");
   for (const k of ["starts_on", "ends_on"] as const) {
     const v = pick<string | null>(k, null);
-    if (v !== null && !DATE.test(v)) throw new InvalidInput(`${k} must look like 2027-01-01`);
+    if (v !== null && !isDay(v)) throw new InvalidInput(`${k} must look like 2027-01-01`);
   }
   const resetsOn = pick<string | null>("resets_on", null);
   if (resetsOn !== null && !/^(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(resetsOn)) throw new InvalidInput("resets_on must look like 04-25");
@@ -1842,7 +1845,7 @@ export interface BenefitUseInput {
 export async function recordBenefitUse(deps: Deps, input: BenefitUseInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { use_id: string }> {
   const benefit = await first<{ kind: string }>(deps.db, "SELECT kind FROM benefits WHERE id = ?", [input.benefit_id]);
   if (!benefit) throw new NotFound(`No benefit with id ${input.benefit_id}`);
-  if (!DATE.test(input.used_on ?? "")) throw new InvalidInput("used_on must look like 2026-12-05");
+  if (!isDay(input.used_on)) throw new InvalidInput("used_on must look like 2026-12-05");
   const visits = benefit.kind === "visits" ? (input.visits ?? 1) : (input.visits ?? null);
   const amount = input.amount_cents ?? null;
   if (benefit.kind !== "visits" && amount === null) throw new InvalidInput("amount_cents is required: how much of the benefit was used");

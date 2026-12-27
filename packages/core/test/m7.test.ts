@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  addDays,
   allocation,
   classifySecurity,
   closeQuarter,
@@ -14,11 +15,13 @@ import {
   generateDemoData,
   lastQuarterEnd,
   listSnapshots,
+  localDate,
   netWorth,
   netWorthBreakdown,
   netWorthHistory,
   recordNetWorthSnapshot,
   refreshSecurityClasses,
+  remember,
   saveEquityGrant,
   setManualBalance,
   setSecurityClass,
@@ -58,6 +61,46 @@ describe("asset classes", () => {
     expect(shares([0, 0])).toEqual([0, 0]);
     const s = shares([123_457, 98_765, 3, 55_555_555]);
     expect(Math.round(s.reduce((a, b) => a + b, 0) * 1000)).toBe(1000);
+  });
+});
+
+describe("dates that can't be right", () => {
+  it("refuses a day that isn't in the calendar, everywhere a date goes in", async () => {
+    const deps = (await makeDeps(undefined)).deps;
+    const server = createMcpServer({ read: deps.db, deps });
+    const { account_id } = await createManualAccount(deps, { name: "Car", type: "property", balance_cents: 100 });
+    const bad = "2026-02-30";
+    for (const date of [bad, "2062-13-41", "2026-00-10", "2025-02-29", "20261121", ""]) {
+      await expect(setManualBalance(deps, account_id, 100, date)).rejects.toThrow(/date|look like/);
+    }
+    await expect(createManualAccount(deps, { name: "Boat", type: "property", balance_cents: 100, as_of: bad })).rejects.toThrow(/look like/);
+    await expect(recordNetWorthSnapshot(deps, { date: bad, buckets: { cash: 100 } })).rejects.toThrow(/look like/);
+    await expect(saveEquityGrant(deps, { kind: "rsu", ticker: "ACME", grant_date: bad, vests: [] })).rejects.toThrow(/grant_date/);
+    await expect(saveEquityGrant(deps, { kind: "rsu", ticker: "ACME", grant_date: "2026-01-15", vests: [{ date: bad, shares: 1 }] })).rejects.toThrow(/vest/);
+    await expect(remember(deps, { kind: "goal", subject: "x", value: "y", valid_until: bad })).rejects.toThrow(/date/);
+    const call = async (name: string, args: Record<string, unknown>) => ((await server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } })) as any).result;
+    for (const [name, args] of [
+      ["set_manual_balance", { account_id, balance_cents: 100, as_of: bad }],
+      ["query_transactions", { from: bad }],
+      ["order_charges", { from: bad }],
+    ] as const) {
+      const r = await call(name, args);
+      expect([name, r.isError, r.content[0].text]).toEqual([name, true, expect.stringMatching(/must be a date/)]);
+    }
+    // A leap day is a real day.
+    await setManualBalance(deps, account_id, 100, "2024-02-29");
+  });
+
+  it("refuses a balance dated after today, and takes a vest that's still to come", async () => {
+    const deps = (await makeDeps(undefined)).deps;
+    const { account_id } = await createManualAccount(deps, { name: "Car", type: "property", balance_cents: 100 });
+    const today = localDate(deps.now());
+    const tomorrow = addDays(today, 1);
+    await expect(setManualBalance(deps, account_id, 200, tomorrow)).rejects.toThrow(/future/);
+    await expect(createManualAccount(deps, { name: "Boat", type: "property", balance_cents: 100, as_of: tomorrow })).rejects.toThrow(/future/);
+    await expect(recordNetWorthSnapshot(deps, { date: tomorrow, buckets: { cash: 100 } })).rejects.toThrow(/future/);
+    await setManualBalance(deps, account_id, 200, today);
+    await saveEquityGrant(deps, { kind: "rsu", ticker: "ACME", grant_date: "2026-01-15", vests: [{ date: tomorrow, shares: 1 }] });
   });
 });
 

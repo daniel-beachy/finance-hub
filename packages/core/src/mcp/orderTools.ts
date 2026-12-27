@@ -1,6 +1,7 @@
 import { InvalidInput } from "../errors.ts";
 import { findOrderItems, orderCoverage } from "../orders/store.ts";
 import { orderCharges } from "../orders/charges.ts";
+import { isDay } from "../util/money.ts";
 import type { ToolDef } from "./tools.ts";
 
 /** Store order history: what each charge bought (docs/PLAN.md section 12, 2026-12-19). */
@@ -9,7 +10,7 @@ const DATE = { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" };
 const date = (a: Record<string, unknown>, key: string): string | undefined => {
   const v = a[key];
   if (v === undefined || v === null || v === "") return undefined;
-  if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new InvalidInput(`${key} must be a date like 2026-11-15`);
+  if (!isDay(v)) throw new InvalidInput(`${key} must be a date like 2026-11-15`);
   return v;
 };
 const limit = (a: Record<string, unknown>): number | undefined => (Number.isInteger(a.limit) ? (a.limit as number) : undefined);

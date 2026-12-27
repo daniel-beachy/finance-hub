@@ -249,15 +249,16 @@ export async function desiredAlerts(db: SqlDriver, today: string): Promise<Desir
   // Connections that need Dan. A failed sync only counts once a whole day
   // has passed without a good one: the scheduled job retries every hour, so
   // a Mac waking up offline isn't worth an alert.
-  const connections = await db.all<{ id: string; institution_name: string; status: string; last_error: string | null }>(
-    `SELECT id, institution_name, status, last_error FROM connections
+  const connections = await db.all<{ id: string; institution_name: string; status: string; last_error: string | null; last_synced_at: string | null }>(
+    `SELECT id, institution_name, status, last_error, last_synced_at FROM connections
      WHERE source = 'plaid' AND (status = 'login_required'
        OR (status = 'error' AND (last_synced_at IS NULL OR substr(last_synced_at, 1, 10) < ?)))`,
     [addDays(today, -1)],
   );
   for (const c of connections) {
     out.push({
-      key: `connection:${c.id}:${c.status}`,
+      // One per outage: the last good sync names it, so a dismissal holds until the next time it breaks.
+      key: `connection:${c.id}:${c.status}:${c.last_synced_at ?? "never"}`,
       kind: "connection",
       transaction_id: null,
       series_id: null,
@@ -336,6 +337,15 @@ export async function refreshAlerts(deps: Pick<CoreDeps, "db" | "now" | "newId">
     if (!a.dismissed_at && !wanted.has(a.key)) await db.run("DELETE FROM alerts WHERE id = ?", [a.id]);
   }
   return open;
+}
+
+/** After a failed sync, so a connection that needs signing in again shows at once. Never makes the sync itself throw. */
+export async function refreshAlertsQuietly(deps: Pick<CoreDeps, "db" | "now" | "newId">): Promise<void> {
+  try {
+    await refreshAlerts(deps);
+  } catch (err) {
+    console.error("Refreshing alerts failed:", err);
+  }
 }
 
 export interface AlertView {

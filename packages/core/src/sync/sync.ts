@@ -13,6 +13,7 @@ import {
 } from "../plaid/client.ts";
 import { type PlaidEnv, SECRET_CLIENT_ID, secretNameForEnv, tokenNameForConnection } from "../secrets.ts";
 import { addDays, toCents, toCentsOrNull } from "../util/money.ts";
+import { refreshAlertsQuietly } from "../alerts.ts";
 import { settleQuietly } from "../categorize/settle.ts";
 import { DEFAULT_OWNER_ID, getSetting } from "../db/seed.ts";
 import { classifySecurity } from "../wealth.ts";
@@ -100,6 +101,7 @@ export async function syncConnection(
   // New and changed rows get merchants, transfer pairs, categories and review
   // reasons. A replay skips this: it compares raw Plaid data only.
   if (synced.status === "ok") await settleQuietly(deps);
+  else await refreshAlertsQuietly(deps);
   return synced;
 }
 
@@ -260,25 +262,11 @@ async function runSync(
     result.errorMessage = message;
     result.status = code === "ITEM_LOGIN_REQUIRED" ? "login_required" : "error";
     result.added = result.modified = result.removed = 0;
-    const nowIso = deps.now().toISOString();
     await db.run("UPDATE connections SET status = ?, last_error = ? WHERE id = ?", [
       result.status,
       message,
       connectionId,
     ]);
-    if (result.status === "login_required") {
-      const open = await first(
-        db,
-        "SELECT id FROM alerts WHERE kind = 'connection' AND connection_id = ? AND dismissed_at IS NULL",
-        [connectionId],
-      );
-      if (!open) {
-        await db.run(
-          "INSERT INTO alerts (id, kind, connection_id, message, created_at) VALUES (?, 'connection', ?, ?, ?)",
-          [deps.newId(), connectionId, `${conn.institution_name} needs you to sign in again.`, nowIso],
-        );
-      }
-    }
     await finishRun(deps, runId, result);
     return result;
   }
