@@ -26,4 +26,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:15 UTC | done | B15 | (a) with B3. (b) Removing a grant removes its recorded vests in the same batch, and undo brings back both, with the award number, which undo used to lose. Two tests failed before and pass now. Subagents: none
 
+2026-12-27 17:15 UTC | lock | B4
+
 ## For the owner
