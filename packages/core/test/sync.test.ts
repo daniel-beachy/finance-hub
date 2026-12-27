@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  allocation,
   completeLink,
   disconnect,
   ESPP_ACCOUNTS_SETTING,
+  holdingsReport,
   importFile,
   inEsppPurchaseWindow,
   listTransactions,
@@ -113,6 +115,125 @@ describe("syncing against recorded Sandbox responses", () => {
     expect(inv).toHaveLength(recorded.investment_transactions.investment_transactions.length);
     const conn = (await deps.db.all<any>("SELECT * FROM connections"))[0];
     expect(conn).toMatchObject({ status: "ok", transactions_cursor: recorded.transactions_sync.next_cursor, days_requested: 730 });
+  });
+
+  describe("investment activity after a gap", () => {
+    const ira = recorded.accounts.accounts.find((a: any) => a.subtype === "ira").account_id as string;
+    const plan = recorded.accounts.accounts.find((a: any) => a.subtype === "401k").account_id as string;
+    /** A connection whose accounts and activity the test can change between syncs, and the start date each fetch asked for. */
+    async function investing(options: { accounts?: any[]; activity?: any[] } = {}) {
+      const state = { accounts: options.accounts ?? recorded.accounts.accounts, activity: options.activity ?? recorded.investment_transactions.investment_transactions, down: false };
+      let clock = "2026-11-10T12:00:00.000Z";
+      const t = await linked({
+        ...healthy(() => page({})),
+        "/accounts/get": () => ({ ...recorded.accounts, accounts: state.accounts }),
+        "/investments/holdings/get": () => {
+          if (state.down) throw new FakePlaidFailure("PRODUCTS_NOT_SUPPORTED");
+          return recorded.holdings;
+        },
+        "/investments/transactions/get": () => ({ ...recorded.investment_transactions, investment_transactions: state.activity, total_investment_transactions: state.activity.length }),
+      });
+      t.deps.now = () => new Date(clock);
+      const sync = async (on: string) => {
+        clock = `${on}T12:00:00.000Z`;
+        const before = t.plaid.calls.length;
+        expect((await syncConnection(t.deps, t.connectionId)).status).toBe("ok");
+        return t.plaid.calls.slice(before).find((c) => c.endpoint === "/investments/transactions/get")?.body.start_date;
+      };
+      return { ...t, state, sync };
+    }
+    const days = (from: string, n: number) => new Date(Date.parse(from) + n * 86_400_000).toISOString().slice(0, 10);
+
+    it("starts a month before the last good sync, however long ago that was", async () => {
+      const t = await investing();
+      await t.sync("2026-11-10");
+      expect(await t.sync("2026-11-11")).toBe(days("2026-11-10", -30));
+      // 90 days without a sync.
+      expect(await t.sync("2027-02-09")).toBe(days("2026-11-11", -30));
+      // Never more than Plaid keeps.
+      expect(await t.sync("2030-02-09")).toBe(days("2030-02-09", -730));
+    });
+
+    it("goes back as far when only the investment part was failing", async () => {
+      const t = await investing();
+      await t.sync("2026-11-10");
+      t.state.down = true;
+      await t.sync("2026-12-20");
+      t.state.down = false;
+      expect(await t.sync("2027-02-09")).toBe(days("2026-11-10", -30));
+    });
+
+    it("asks for everything once when the rows on file came from a file, or the account is new", async () => {
+      const t = await investing({ accounts: recorded.accounts.accounts.filter((a: any) => a.account_id !== plan), activity: [] });
+      const id = (await t.deps.db.all<any>("SELECT id FROM accounts WHERE plaid_account_id = ?", [ira]))[0].id;
+      await t.deps.db.run("UPDATE accounts SET investments_synced_at = NULL");
+      await t.deps.db.run("INSERT INTO investment_transactions (id, account_id, external_id, date, type, amount_cents, source) VALUES ('f', ?, 'f', '2026-06-01', 'cash', 5000, 'file')", [id]);
+      expect(await t.sync("2026-11-20")).toBe(days("2026-11-20", -730));
+      // It really has no activity: no need to ask for two years again.
+      expect(await t.sync("2026-11-21")).toBe(days("2026-11-20", -30));
+      t.state.accounts = recorded.accounts.accounts;
+      expect(await t.sync("2026-11-22")).toBe(days("2026-11-22", -730));
+      expect(await t.sync("2026-11-23")).toBe(days("2026-11-22", -30));
+    });
+  });
+
+  describe("positions that were sold", () => {
+    const ira = recorded.accounts.accounts.find((a: any) => a.subtype === "ira").account_id as string;
+    const plan = recorded.accounts.accounts.find((a: any) => a.subtype === "401k").account_id as string;
+    async function holding() {
+      const state = { holdings: recorded.holdings.holdings as any[], accounts: recorded.holdings.accounts as any[] };
+      let clock = "2026-11-10T12:00:00.000Z";
+      const t = await linked({
+        ...healthy(() => page({})),
+        "/investments/holdings/get": () => ({ ...recorded.holdings, ...state }),
+        "/investments/transactions/get": () => recorded.investment_transactions,
+      });
+      t.deps.now = () => new Date(clock);
+      const sync = async (on: string) => {
+        clock = `${on}T12:00:00.000Z`;
+        expect((await syncConnection(t.deps, t.connectionId)).status).toBe("ok");
+      };
+      await sync("2026-11-10");
+      const id = async (plaidId: string) => (await t.deps.db.all<any>("SELECT id FROM accounts WHERE plaid_account_id = ?", [plaidId]))[0].id as string;
+      const [iraId, planId] = [await id(ira), await id(plan)];
+      const held = async (account: string) => {
+        const shown = (await allocation(t.deps.db)).positions.filter((p) => p.account_id === account).length;
+        expect((await holdingsReport(t.deps.db)).positions.filter((p) => p.account_id === account)).toHaveLength(shown);
+        return shown;
+      };
+      return { ...t, state, sync, held, iraId, planId };
+    }
+
+    it("drops one sold between two syncs on the same day", async () => {
+      const t = await holding();
+      expect(await t.held(t.iraId)).toBe(2);
+      const sold = t.state.holdings.find((h) => h.account_id === ira);
+      t.state.holdings = t.state.holdings.filter((h) => h !== sold);
+      await t.sync("2026-11-10");
+      expect([await t.held(t.iraId), await t.held(t.planId)]).toEqual([1, 3]);
+    });
+
+    it("shows none once an account is empty, keeps the history, and shows new ones again", async () => {
+      const t = await holding();
+      const all = t.state.holdings;
+      t.state.holdings = all.filter((h) => h.account_id !== plan);
+      await t.sync("2026-11-12");
+      expect([await t.held(t.iraId), await t.held(t.planId)]).toEqual([2, 0]);
+      const account = (await allocation(t.deps.db)).accounts.find((a) => a.id === t.planId)!;
+      expect(account).toMatchObject({ positions_cents: null, positions_as_of: null });
+      expect((await t.deps.db.all<any>("SELECT COUNT(*) AS n FROM holdings WHERE account_id = ?", [t.planId]))[0].n).toBe(3);
+      t.state.holdings = all;
+      await t.sync("2026-11-12");
+      expect(await t.held(t.planId)).toBe(3);
+    });
+
+    it("keeps the positions of an account the answer leaves out", async () => {
+      const t = await holding();
+      t.state.holdings = t.state.holdings.filter((h) => h.account_id !== plan);
+      t.state.accounts = t.state.accounts.filter((a) => a.account_id !== plan);
+      await t.sync("2026-11-12");
+      expect(await t.held(t.planId)).toBe(3);
+    });
   });
 
   it("adds nothing on a second run", async () => {

@@ -38,6 +38,7 @@ interface ConnectionRow {
   plaid_env: PlaidEnv | null;
   institution_name: string;
   transactions_cursor: string | null;
+  last_synced_at: string | null;
   status: string;
 }
 
@@ -203,7 +204,7 @@ async function runSync(
       "investments",
       accounts.some((a) => normalizeAccountType(a.type) === "investment"),
     );
-    const investments = wantsInvestments ? await fetchInvestments(deps, source, connectionId) : null;
+    const investments = wantsInvestments ? await fetchInvestments(deps, source, conn, accounts) : null;
 
     await db.transaction(async () => {
       const nowIso = deps.now().toISOString();
@@ -534,21 +535,43 @@ interface InvestmentData {
   securities: PlaidSecurity[];
 }
 
+/**
+ * How far back to ask for investment activity: a month before it was last
+ * fetched, so nothing is missed after an outage. An account that is new, or
+ * has never been asked about and has no activity from Plaid, needs the full
+ * two years.
+ */
+async function investmentsFrom(deps: CoreDeps, conn: ConnectionRow, accounts: PlaidAccount[], end: string): Promise<string> {
+  const oldest = addDays(end, -730);
+  let from = end;
+  for (const a of accounts) {
+    if (normalizeAccountType(a.type) !== "investment") continue;
+    const row = await first<{ synced: string | null; has_activity: number }>(
+      deps.db,
+      `SELECT investments_synced_at AS synced,
+         EXISTS (SELECT 1 FROM investment_transactions i WHERE i.account_id = accounts.id AND i.source = 'plaid') AS has_activity
+       FROM accounts WHERE connection_id = ? AND plaid_account_id = ?`,
+      [conn.id, a.account_id],
+    );
+    const last = row?.synced ?? (row?.has_activity ? conn.last_synced_at : null);
+    if (!last) return oldest;
+    const day = localDate(new Date(last));
+    if (day < from) from = day;
+  }
+  const start = addDays(from, -30);
+  return start < oldest ? oldest : start;
+}
+
 async function fetchInvestments(
   deps: CoreDeps,
   source: PlaidSource,
-  connectionId: string,
+  conn: ConnectionRow,
+  accounts: PlaidAccount[],
 ): Promise<InvestmentData | null> {
   try {
     const holdings = await source.investmentsHoldingsGet();
-    const seen = await first<{ n: number }>(
-      deps.db,
-      `SELECT COUNT(*) AS n FROM investment_transactions
-       WHERE account_id IN (SELECT id FROM accounts WHERE connection_id = ?)`,
-      [connectionId],
-    );
     const end = localDate(deps.now());
-    const start = addDays(end, seen && seen.n > 0 ? -30 : -730);
+    const start = await investmentsFrom(deps, conn, accounts, end);
     const transactions: InvestmentData["transactions"] = [];
     const securities = [...holdings.securities];
     for (;;) {
@@ -593,6 +616,19 @@ async function applyInvestments(
     securityIds.set(s.security_id, id);
   }
   const today = localDate(deps.now());
+  // Today's answer replaces today's positions, so one sold since the last sync drops out. An account
+  // listed with nothing in it is remembered as empty; one the answer leaves out keeps what it had.
+  const listed = new Set((data.holdings?.accounts ?? []).filter((a) => normalizeAccountType(a.type) === "investment").map((a) => a.account_id));
+  const holding = new Set((data.holdings?.holdings ?? []).map((h) => h.account_id));
+  for (const plaidId of new Set([...listed, ...holding])) {
+    const accountId = accountIds.get(plaidId);
+    if (!accountId) continue;
+    await db.run("DELETE FROM holdings WHERE account_id = ? AND as_of = ?", [accountId, today]);
+    await db.run("UPDATE accounts SET positions_empty_on = ? WHERE id = ?", [holding.has(plaidId) ? null : today, accountId]);
+  }
+  for (const accountId of accountIds.values()) {
+    await db.run("UPDATE accounts SET investments_synced_at = ? WHERE id = ? AND type = 'investment'", [deps.now().toISOString(), accountId]);
+  }
   for (const h of data.holdings?.holdings ?? []) {
     const accountId = accountIds.get(h.account_id);
     const securityId = securityIds.get(h.security_id);
