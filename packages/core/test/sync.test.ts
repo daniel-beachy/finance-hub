@@ -10,6 +10,7 @@ import {
   markTransfer,
   type PlaidTransaction,
   setSetting,
+  settle,
   SlotConfirmationRequired,
   slotsUsed,
   splitTransaction,
@@ -205,6 +206,81 @@ describe("syncing against recorded Sandbox responses", () => {
     expect(await deps.db.all("SELECT transaction_id FROM transaction_tags")).toEqual([{ transaction_id: posted.id }]);
     expect(await count(deps.db, "removed_at IS NULL")).toBe(1);
     expect(await count(deps.db, "external_id = 'pend-1' AND removed_at IS NOT NULL")).toBe(1);
+  });
+
+  it("keeps a pending charge's message to Claude and its hand-made pair when it posts, at another amount too", async () => {
+    const savings = recorded.accounts.accounts.find((a: any) => a.subtype === "savings").account_id as string;
+    const { deps, connectionId } = await linked(
+      healthy((_body, n) =>
+        n === 0
+          ? page({ added: [tx("out", { pending: true, amount: 20 }), tx("in", { account_id: savings, amount: -20 })], next_cursor: "c1" })
+          : page({ added: [tx("out-posted", { pending_transaction_id: "out", amount: 21 })], removed: [{ transaction_id: "out" }], next_cursor: "c2" }),
+      ),
+    );
+    const row = async (id: string) => (await deps.db.all<any>("SELECT * FROM transactions WHERE external_id = ?", [id]))[0];
+    const [out, into] = [await row("out"), await row("in")];
+    await markTransfer(deps, [out.id, into.id]);
+    await updateTransaction(deps, out.id, { note: "What was this?", claude_note: "Looking into it", for_claude: true });
+    const asked = (await row("out")).for_claude_at;
+    expect(asked).not.toBeNull();
+    await syncConnection(deps, connectionId);
+    await settle(deps);
+
+    const posted = await row("out-posted");
+    expect(posted).toMatchObject({ note: "What was this?", claude_note: "Looking into it", for_claude_at: asked, amount_cents: -2100 });
+    expect(posted.transfer_group_id).not.toBeNull();
+    expect((await row("in")).transfer_group_id).toBe(posted.transfer_group_id);
+    expect((await row("out")).transfer_group_id).toBeNull();
+    expect(await count(deps.db, "transfer_group_id IS NOT NULL")).toBe(2);
+    expect(await count(deps.db, "transfer_group_id IS NOT NULL AND removed_at IS NULL")).toBe(2);
+  });
+
+  it("links a pay stub to its deposit when the deposit comes later, and only once it has posted", async () => {
+    const { deps, connectionId } = await linked(
+      healthy((_body, n) =>
+        page(
+          n === 0
+            ? { added: [tx("other")], next_cursor: "c1" }
+            : n === 1
+              ? { added: [tx("pay-pending", { pending: true, amount: -1500, date: "2026-11-05" })], next_cursor: "c2" }
+              : { added: [tx("pay", { amount: -1500, date: "2026-11-06", pending_transaction_id: "pay-pending" })], removed: [{ transaction_id: "pay-pending" }], next_cursor: "c3" },
+        ),
+      ),
+    );
+    await deps.db.run("INSERT INTO documents (id, sha256, kind, title, original_name, stored_path, bytes, status, imported_at) VALUES ('d', 'x', 'paystub', 'Stub', 's.pdf', 's.pdf', 1, 'parsed', '2026-11-05')");
+    await deps.db.run(
+      `INSERT INTO paychecks (id, document_id, stub_key, person, employer, pay_date, gross_cents, net_cents, created_at) VALUES ('p', 'd', 'k', 'owner-1', 'Acme', '2026-11-05', 200000, 150000, '2026-11-05')`,
+    );
+    const link = async () => (await deps.db.all<any>("SELECT t.external_id AS id FROM paychecks p LEFT JOIN transactions t ON t.id = p.transaction_id"))[0].id;
+    await syncAll(deps);
+    expect(await count(deps.db, "external_id = 'pay-pending'")).toBe(1);
+    expect(await link()).toBeNull();
+    // A link made to the pending row by an earlier version moves to the posted one.
+    await deps.db.run("UPDATE paychecks SET transaction_id = (SELECT id FROM transactions WHERE external_id = 'pay-pending')");
+    await syncConnection(deps, connectionId);
+    expect(await link()).toBe("pay");
+    // One left on a removed row is found again.
+    await deps.db.run("UPDATE paychecks SET transaction_id = (SELECT id FROM transactions WHERE external_id = 'pay-pending')");
+    await settle(deps);
+    expect(await link()).toBe("pay");
+    // And a stub that was never linked gets its deposit.
+    await deps.db.run("UPDATE paychecks SET transaction_id = NULL");
+    await settle(deps);
+    expect(await link()).toBe("pay");
+  });
+
+  it("moves a benefit use to the posted charge", async () => {
+    const { deps, connectionId } = await linked(
+      healthy((_body, n) =>
+        n === 0
+          ? page({ added: [tx("glasses", { pending: true, amount: 150 })], next_cursor: "c1" })
+          : page({ added: [tx("glasses-posted", { pending_transaction_id: "glasses", amount: 150 })], removed: [{ transaction_id: "glasses" }], next_cursor: "c2" }),
+      ),
+    );
+    await deps.db.run("INSERT INTO benefits (id, key, person, plan, name, kind, period, source, created_at, updated_at) VALUES ('b', 'b', 'p', 'P', 'B', 'allowance', 'calendar_year', 'user', 'x', 'x')");
+    await deps.db.run("INSERT INTO benefit_uses (id, benefit_id, used_on, transaction_id, source, created_at) VALUES ('u', 'b', '2026-11-05', (SELECT id FROM transactions WHERE external_id = 'glasses'), 'user', 'x')");
+    await syncConnection(deps, connectionId);
+    expect((await deps.db.all<any>("SELECT t.external_id AS id FROM benefit_uses u JOIN transactions t ON t.id = u.transaction_id"))[0].id).toBe("glasses-posted");
   });
 
   it("undoes a change made while a charge was pending on the row that posted", async () => {

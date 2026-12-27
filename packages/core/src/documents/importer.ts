@@ -7,6 +7,7 @@ import { InvalidInput } from "../errors.ts";
 import { sha256Hex } from "../util/hash.ts";
 import { benefitsParser } from "./benefits.ts";
 import { classifyDocument } from "./classify.ts";
+import { linkPaycheckDeposits } from "./deposits.ts";
 import { paystubParser } from "./paystub.ts";
 import { ssStatementParser } from "./ssa.ts";
 import { retirementStatementParser } from "./retirementStatement.ts";
@@ -386,34 +387,6 @@ async function saveSsStatement(deps: CoreDeps, documentId: string, person: strin
       [person, e.year, e.ss_cents, e.medicare_cents, documentId],
     );
   }
-}
-
-/**
- * Link each paycheck to the deposit its net pay became: same last four on a
- * bank account, the exact amount, within a few days of the pay date.
- */
-export async function linkPaycheckDeposits(deps: Pick<CoreDeps, "db">): Promise<number> {
-  const { db } = deps;
-  const open = await db.all<{ id: string; pay_date: string; net_cents: number; deposit_mask: string | null }>(
-    "SELECT id, pay_date, net_cents, deposit_mask FROM paychecks WHERE transaction_id IS NULL AND net_cents > 0",
-  );
-  let linked = 0;
-  for (const p of open) {
-    const tx = await first<{ id: string }>(
-      db,
-      `SELECT t.id FROM transactions t JOIN accounts a ON a.id = t.account_id
-       WHERE t.removed_at IS NULL AND a.type = 'depository' AND t.amount_cents = ?
-         AND t.posted_date BETWEEN date(?, '-3 days') AND date(?, '+5 days')
-         AND (? IS NULL OR a.mask = ?)
-         AND t.id NOT IN (SELECT transaction_id FROM paychecks WHERE transaction_id IS NOT NULL)
-       ORDER BY abs(julianday(t.posted_date) - julianday(?)) LIMIT 1`,
-      [p.net_cents, p.pay_date, p.pay_date, p.deposit_mask, p.deposit_mask, p.pay_date],
-    );
-    if (!tx) continue;
-    await db.run("UPDATE paychecks SET transaction_id = ? WHERE id = ?", [tx.id, p.id]);
-    linked++;
-  }
-  return linked;
 }
 
 export interface DocumentView {
