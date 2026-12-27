@@ -1,3 +1,4 @@
+export * from "./advisor/scorecard.ts";
 export * from "./advisor/watch.ts";
 export * from "./advisor/withholding.ts";
 export * from "./advisor.ts";

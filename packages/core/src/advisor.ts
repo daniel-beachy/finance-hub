@@ -1,3 +1,4 @@
+import { type Answered, adviceScorecard, answeredSince, earlierAnswers, earlierWarning } from "./advisor/scorecard.ts";
 import { watchGaps } from "./advisor/watch.ts";
 import { listAlerts } from "./alerts.ts";
 import { first, type SqlDriver, type SqlValue } from "./db/driver.ts";
@@ -8,6 +9,7 @@ import { reviewCounts } from "./insights.ts";
 import { type Actor, type EditResult, editRows } from "./mutations.ts";
 import { listConnections } from "./queries.ts";
 import { manualTasks } from "./tasks.ts";
+import { day, whole } from "./util/fields.ts";
 import { isDay } from "./util/money.ts";
 
 /**
@@ -31,6 +33,9 @@ export const PRIORITIES = ["low", "normal", "high", "urgent"] as const;
 export type Priority = (typeof PRIORITIES)[number];
 export const FINDING_STATUSES = ["new", "briefed", "accepted", "done", "dismissed", "snoozed"] as const;
 export type FindingStatus = (typeof FINDING_STATUSES)[number];
+/** What came of a finding: it worked, it didn't, it turned out not to be needed, or it was wrong or out of date when raised. */
+export const FINDING_OUTCOMES = ["worked", "did_not_work", "not_needed", "wrong", "stale"] as const;
+export type FindingOutcome = (typeof FINDING_OUTCOMES)[number];
 export const RUN_KINDS = ["morning", "weekly", "monthly", "research", "fetch", "review", "other"] as const;
 export type RunKind = (typeof RUN_KINDS)[number];
 export const RUN_STATUSES = ["running", "ok", "quiet", "failed"] as const;
@@ -74,6 +79,16 @@ export interface Finding {
   updated_at: string;
   /** When a watcher last saw that the reason had gone. Empty while it holds. */
   resolved_at: string | null;
+  /** What Dan said to it, in his own words, and why. */
+  answer: string | null;
+  answer_reason: string | null;
+  /** The day it was accepted, finished or dismissed. */
+  decided_at: string | null;
+  /** What came of it, what that was worth, and when someone looked. */
+  outcome: FindingOutcome | null;
+  outcome_value_cents: number | null;
+  checked_at: string | null;
+  check_note: string | null;
 }
 
 export interface AgentRun {
@@ -258,7 +273,16 @@ const FINDING_COLUMNS = [
   "created_by",
   "created_at",
   "updated_at",
+  "answer",
+  "answer_reason",
+  "decided_at",
+  "outcome",
+  "outcome_value_cents",
+  "checked_at",
+  "check_note",
 ];
+const NO_ANSWER: Row = { answer: null, answer_reason: null, decided_at: null };
+const NOT_CHECKED: Row = { outcome: null, outcome_value_cents: null, checked_at: null, check_note: null };
 const toFinding = (r: Row): Finding => ({ ...(r as unknown as Finding), math: json(r.math, null), sources: json(r.sources, []) });
 
 export interface FindingInput {
@@ -279,8 +303,14 @@ export interface FindingInput {
 /**
  * Raise or refresh a finding by its key. A finding Dan dismissed or finished
  * stays that way, and a snoozed one stays snoozed until its date, so nothing nags.
+ * A new one about something already answered under another key is saved too, with
+ * the earlier answer as a warning.
  */
-export async function saveFinding(deps: Deps, input: FindingInput, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { finding: Finding; created: boolean }> {
+export async function saveFinding(
+  deps: Deps,
+  input: FindingInput,
+  options: { actor?: Actor; tool?: string } = {},
+): Promise<EditResult & { finding: Finding; created: boolean; warning?: string; earlier_answers?: Answered[] }> {
   const key = text(input.key, "key", 200);
   const value = input.value_cents === undefined || input.value_cents === null ? null : Number(input.value_cents);
   if (value !== null && !Number.isInteger(value)) throw new InvalidInput("value_cents must be whole cents");
@@ -306,30 +336,76 @@ export async function saveFinding(deps: Deps, input: FindingInput, options: { ac
   };
   const next: Row = cur
     ? ({ ...cur, ...fields, created_by: cur.created_by ?? null, updated_at: now } as Row)
-    : { ...fields, status: "new", snoozed_until: null, created_at: now, updated_at: now };
+    : { ...fields, status: "new", snoozed_until: null, created_at: now, updated_at: now, ...NO_ANSWER, ...NOT_CHECKED };
   const id = (cur?.id as string | undefined) ?? deps.newId();
   const r = await editRows(deps, options.actor ?? "claude", options.tool ?? "save_finding", async (change) => {
     await change("findings", { id }, FINDING_COLUMNS, next);
     return {};
   });
   const row = await first<Row>(deps.db, "SELECT * FROM findings WHERE id = ?", [id]);
-  return { ...r, finding: toFinding(row!), created: !cur };
+  const saved = toFinding(row!);
+  const earlier = cur ? [] : await earlierAnswers(deps.db, saved, localDate(deps.now()));
+  return { ...r, finding: saved, created: !cur, ...(earlier.length ? { warning: earlierWarning(earlier), earlier_answers: earlier } : {}) };
 }
 
-/** Dismiss, finish, accept or snooze a finding. Logged, so undo puts it back. */
-export async function updateFinding(
-  deps: Deps,
-  id: string,
-  input: { status?: unknown; snoozed_until?: unknown },
-  options: { actor?: Actor; tool?: string } = {},
-): Promise<EditResult & { finding: Finding }> {
+export interface FindingUpdate {
+  status?: unknown;
+  snoozed_until?: unknown;
+  answer?: unknown;
+  answer_reason?: unknown;
+  /** Today when left out. */
+  decided_at?: unknown;
+  outcome?: unknown;
+  outcome_value_cents?: unknown;
+  checked_at?: unknown;
+  check_note?: unknown;
+}
+
+/**
+ * Dismiss, finish, accept or snooze a finding, and record what Dan said to it or
+ * what came of it. A field left out stays as it was; null clears it. Logged, so undo puts it back.
+ */
+export async function updateFinding(deps: Deps, id: string, input: FindingUpdate, options: { actor?: Actor; tool?: string } = {}): Promise<EditResult & { finding: Finding }> {
   const cur = await first<Row>(deps.db, "SELECT * FROM findings WHERE id = ? OR key = ?", [id, id]);
   if (!cur) throw new NotFound(`No finding ${id}`);
-  const status = oneOf(input.status, FINDING_STATUSES, "status");
-  const until = status === "snoozed" ? optDay(input.snoozed_until, "snoozed_until") : null;
-  if (status === "snoozed" && !until) throw new InvalidInput("snoozed_until is required to snooze");
+  const today = localDate(deps.now());
+  const next: Row = { ...cur, updated_at: deps.now().toISOString() };
+  const given = (["status", "answer", "answer_reason", "decided_at", "outcome", "outcome_value_cents", "checked_at", "check_note"] as const).filter((k) => input[k] !== undefined);
+  if (!given.length) throw new InvalidInput("Give a status, an answer or an outcome to change");
+
+  if (input.status !== undefined) {
+    const status = oneOf(input.status, FINDING_STATUSES, "status");
+    const until = status === "snoozed" ? optDay(input.snoozed_until, "snoozed_until") : null;
+    if (status === "snoozed" && !until) throw new InvalidInput("snoozed_until is required to snooze");
+    next.snoozed_until = until;
+    if (status !== cur.status) {
+      if (status === "accepted" || status === "dismissed" || status === "done") {
+        // Finishing what was accepted isn't a new decision.
+        if (!(status === "done" && cur.status === "accepted" && cur.decided_at)) next.decided_at = today;
+      } else Object.assign(next, NO_ANSWER);
+    }
+    next.status = status;
+  }
+  if (input.answer !== undefined) next.answer = optText(input.answer, "answer", 1000);
+  if (input.answer_reason !== undefined) next.answer_reason = optText(input.answer_reason, "answer_reason", 1000);
+  if (input.decided_at !== undefined) next.decided_at = input.decided_at === null ? null : day(input.decided_at, "decided_at", today);
+  else if ((input.answer || input.answer_reason) && !next.decided_at) next.decided_at = today;
+
+  if (input.outcome !== undefined) {
+    next.outcome = input.outcome === null ? null : oneOf(input.outcome, FINDING_OUTCOMES, "outcome");
+    if (next.outcome === null) Object.assign(next, NOT_CHECKED);
+  }
+  if (input.check_note !== undefined) next.check_note = optText(input.check_note, "check_note", 1000);
+  if (input.outcome_value_cents !== undefined) {
+    next.outcome_value_cents = input.outcome_value_cents === null ? null : whole(input.outcome_value_cents, "outcome_value_cents", 0);
+    if (next.outcome_value_cents !== null && !next.outcome) throw new InvalidInput("outcome is required with outcome_value_cents");
+  }
+  if (input.checked_at !== undefined) next.checked_at = input.checked_at === null ? null : day(input.checked_at, "checked_at", today);
+  // Looking and finding it too early to tell is a check too.
+  else if (input.outcome || input.check_note || (input.outcome_value_cents !== undefined && input.outcome_value_cents !== null)) next.checked_at = today;
+
   const r = await editRows(deps, options.actor ?? "user", options.tool ?? "update_finding", async (change) => {
-    await change("findings", { id: cur.id as string }, FINDING_COLUMNS, { ...cur, status, snoozed_until: until, updated_at: deps.now().toISOString() });
+    await change("findings", { id: cur.id as string }, FINDING_COLUMNS, next);
     return {};
   });
   const row = await first<Row>(deps.db, "SELECT * FROM findings WHERE id = ?", [cur.id as string]);
@@ -716,10 +792,15 @@ async function latestCursors(db: SqlDriver, kind: RunKind): Promise<Record<strin
   return Object.assign({}, ...rows.map((r) => json<Record<string, string>>(r.cursors, {})));
 }
 
+/** How far back answers are read back to a run, and how many. */
+const ANSWERS = { days: 90, most: 40 } as const;
+/** The Advisor page's scorecard looks at a year. */
+const SCORECARD_DAYS = 365;
+
 /**
  * Everything a run needs in one call: its last run (cursors and all), what changed
- * since, Needs you and whether a brief is needed, open findings, what the hub knows
- * about Dan, his new notes, and this week's usage.
+ * since, Needs you and whether a brief is needed, open findings and lately answered
+ * ones, what the hub knows about Dan, his new notes, and this week's usage.
  */
 export async function advisorContext(db: SqlDriver, now: Date, kind: RunKind) {
   const today = localDate(now);
@@ -742,6 +823,7 @@ export async function advisorContext(db: SqlDriver, now: Date, kind: RunKind) {
     needs_you: items,
     brief: await briefDecision(db, today, now, items),
     findings: await listFindings(db, today),
+    recent_answers: await answeredSince(db, plusDays(today, -ANSWERS.days), ANSWERS.most),
     not_watched: await watchGaps(db),
     facts: await listFacts(db, { today }),
     dans_notes: await listNotes(db, { unhandled: true }),
@@ -749,7 +831,7 @@ export async function advisorContext(db: SqlDriver, now: Date, kind: RunKind) {
   };
 }
 
-/** The Advisor page: Needs you, findings, briefs, About me, Dan's notes and the runs. */
+/** The Advisor page: Needs you, findings and how earlier ones turned out, briefs, About me, Dan's notes and the runs. */
 export async function advisorView(db: SqlDriver, now: Date) {
   const today = localDate(now);
   const items = await needsYou(db, today, now);
@@ -758,6 +840,8 @@ export async function advisorView(db: SqlDriver, now: Date) {
     needs_you: items,
     brief: await briefDecision(db, today, now, items),
     findings: await listFindings(db, today),
+    answers: await answeredSince(db, plusDays(today, -SCORECARD_DAYS), 30),
+    scorecard: await adviceScorecard(db, plusDays(today, 1 - SCORECARD_DAYS), today),
     not_watched: await watchGaps(db),
     briefs: await listBriefs(db, { limit: 14 }),
     facts: await listFacts(db, { today }),

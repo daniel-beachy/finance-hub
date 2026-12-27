@@ -3,6 +3,7 @@ import {
   FACT_KINDS,
   FACT_SOURCES,
   FINDING_KINDS,
+  FINDING_OUTCOMES,
   FINDING_STATUSES,
   finishRun,
   handleNote,
@@ -18,9 +19,12 @@ import {
   startRun,
   updateFinding,
 } from "../advisor.ts";
+import { adviceScorecard } from "../advisor/scorecard.ts";
 import { uncheckedCount } from "../agentCheck.ts";
 import { localDate } from "../deps.ts";
 import { InvalidInput } from "../errors.ts";
+import { day as dayOf } from "../util/fields.ts";
+import { addDays } from "../util/money.ts";
 import { PROMPTS } from "./prompts.ts";
 import type { ToolDef } from "./tools.ts";
 
@@ -63,7 +67,7 @@ export const ADVISOR_TOOLS: ToolDef[] = [
   {
     name: "advisor_context",
     description:
-      "Start every advisor run here: everything the run needs in one call. Its last run of this kind (with cursors: where it stopped reading mail and the calendar), what changed since (new charges, documents, alerts), the Review counts, Needs you (everything waiting on Dan, most important first), brief (whether today needs a morning brief, why, and what is urgent enough for Mac Hub), open findings, not_watched (what the hub's own watchers couldn't check), facts (what the hub knows about Dan: preferences, routines, merchants), dans_notes (what he typed in Tell the hub, to handle this run) and this week's usage by run kind.",
+      "Start every advisor run here: everything the run needs in one call. Its last run of this kind (with cursors: where it stopped reading mail and the calendar), what changed since (new charges, documents, alerts), the Review counts, Needs you (everything waiting on Dan, most important first), brief (whether today needs a morning brief, why, and what is urgent enough for Mac Hub), open findings, recent_answers (findings Dan accepted, finished or dismissed in the last 90 days, with his words, his reason and what came of them: read these before you raise anything), not_watched (what the hub's own watchers couldn't check), facts (what the hub knows about Dan: preferences, routines, merchants), dans_notes (what he typed in Tell the hub, to handle this run) and this week's usage by run kind.",
     inputSchema: object({ run_kind: e(RUN_KINDS, "The kind of run asking: morning, weekly, monthly, research, fetch") }, ["run_kind"]),
     readOnly: true,
     run: async (ctx, a) => advisorContext(ctx.read, ctx.deps.now(), (a.run_kind as RunKind) ?? "morning"),
@@ -96,7 +100,7 @@ export const ADVISOR_TOOLS: ToolDef[] = [
   {
     name: "save_finding",
     description:
-      "Raise or refresh a finding: something worth Dan's attention (owner dan) or an agent's follow-up (owner agent). key is stable and unique, so the same thing is raised once (for example 'benefit:glasses:2026' or 'tax:hsa-room:2026'); saving the same key again updates it, and a finding Dan dismissed, finished or snoozed stays that way. A finding whose created_by starts with watcher is the hub's own and is rewritten from the data after every sync: add to it under a key of your own, or in the brief. kind: deadline, use_it_or_lose_it, tax, cash, spending, subscription, fraud, sync, document, idea, other. Give a one-line title, detail (why it matters), action (what to do), math (the numbers as an object), sources (documents, transactions, web pages), priority (urgent only for money at risk within days, possible fraud, a bill about to be missed or a bank not syncing), due_on and value_cents (what's at stake). These are estimates, not advice. Returns batch_id for undo.",
+      "Raise or refresh a finding: something worth Dan's attention (owner dan) or an agent's follow-up (owner agent). key is stable and unique, so the same thing is raised once (for example 'benefit:glasses:2026' or 'tax:hsa-room:2026'); saving the same key again updates it, and a finding Dan dismissed, finished or snoozed stays that way. A finding whose created_by starts with watcher is the hub's own and is rewritten from the data after every sync: add to it under a key of your own, or in the brief. kind: deadline, use_it_or_lose_it, tax, cash, spending, subscription, fraud, sync, document, idea, other. Give a one-line title, detail (why it matters), action (what to do), math (the numbers as an object), sources (documents, transactions, web pages), priority (urgent only for money at risk within days, possible fraud, a bill about to be missed or a bank not syncing), due_on and value_cents (what's at stake). These are estimates, not advice. If a new finding is about something Dan already answered under another key, it is saved and warning says what he answered (earlier_answers has the rows): unless something has changed, dismiss it again. Returns batch_id for undo.",
     inputSchema: object(
       {
         key: t("Stable unique key"),
@@ -120,10 +124,35 @@ export const ADVISOR_TOOLS: ToolDef[] = [
   {
     name: "update_finding",
     description:
-      "Change a finding's status by id or key: accepted (Dan agreed, still to do), done, dismissed (only when Dan dismissed it or it's no longer true), snoozed (with snoozed_until), or new. Returns batch_id for undo.",
-    inputSchema: object({ id: t("The finding's id or key"), status: e(FINDING_STATUSES, "The new status"), snoozed_until: day("Required to snooze") }, ["id", "status"]),
+      "Change a finding by id or key; a field left out stays as it was, and null clears it. status: accepted (Dan agreed, still to do), done, dismissed (only when Dan dismissed it or it's no longer true), snoozed (with snoozed_until), or new. When Dan says yes or no, record answer (his own words) and answer_reason (why, in a line): the next run reads them, so it doesn't repeat what he turned down. Later, when the data shows what came of it, record outcome: worked, did_not_work, not_needed (it took care of itself), wrong (the finding was mistaken) or stale (true once, out of date when raised); outcome_value_cents only if the data shows it, never the estimate again; and check_note, what you looked at. check_note alone means you looked and it's too early to tell. decided_at and checked_at default to today. Returns batch_id for undo.",
+    inputSchema: object(
+      {
+        id: t("The finding's id or key"),
+        status: e(FINDING_STATUSES, "The new status"),
+        snoozed_until: day("Required to snooze"),
+        answer: t("What Dan said, in his words"),
+        answer_reason: t("Why, in a line"),
+        decided_at: day("The day he decided, if not today"),
+        outcome: e(FINDING_OUTCOMES, "What came of it"),
+        outcome_value_cents: { type: "integer", minimum: 0, description: "What it turned out to be worth, in cents" },
+        checked_at: day("The day someone looked, if not today"),
+        check_note: t("What was looked at, and what it showed"),
+      },
+      ["id"],
+    ),
     readOnly: false,
     run: async (ctx, a) => updateFinding(ctx.deps, id(a, "id"), a, { actor: "claude", tool: "update_finding" }),
+  },
+  {
+    name: "advice_scorecard",
+    description:
+      "How the advice raised for Dan between two days turned out: how many findings were raised, accepted (done ones included), dismissed, still open or gone by themselves; how many proved wrong or stale; for accepted ones with a known outcome, what they turned out to be worth (accepted_known.value_cents) beside what was estimated for the same ones; and the share of all of them that anyone checked. Defaults to the last 365 days. A low checked_share means the rest says little yet.",
+    inputSchema: object({ from: day("First day"), to: day("Last day, default today") }),
+    readOnly: true,
+    run: async (ctx, a) => {
+      const to = a.to === undefined ? localDate(ctx.deps.now()) : dayOf(a.to, "to");
+      return adviceScorecard(ctx.read, a.from === undefined ? addDays(to, -364) : dayOf(a.from, "from"), to);
+    },
   },
   {
     name: "list_findings",
