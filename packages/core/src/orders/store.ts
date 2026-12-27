@@ -3,6 +3,7 @@ import type { CoreDeps } from "../deps.ts";
 import type { ParsedOrderExport, ParsedRefund } from "./amazon.ts";
 import { type MatchCharge, type MatchOrder, matchOrders, type OrderMatch } from "./match.ts";
 import { type MatchReceipt, matchReceipts } from "./matchReceipts.ts";
+import { type SplitCandidate, type SuggestedPart, suggestSplits } from "./split.ts";
 import { addDays } from "../util/money.ts";
 
 /** What was bought, as a charge or refund shows it. */
@@ -27,6 +28,8 @@ export interface TransactionOrder {
   in_note: boolean;
   /** The items this charge paid for. Empty for a refund whose item isn't known, and for a receipt that lists none. */
   items: OrderItemView[];
+  /** Parts by category that add up to the charge, when its items are of more than one kind and it isn't split yet. A proposal, never applied by itself. */
+  suggested_split: SuggestedPart[] | null;
 }
 
 export interface OrderItemView {
@@ -237,12 +240,14 @@ export async function releaseOrder(db: SqlDriver, orderId: string): Promise<void
 /** The order behind each of these transactions. A split charge's parts share their original's order. */
 export async function ordersFor(db: SqlDriver, transactionIds: string[]): Promise<Map<string, TransactionOrder>> {
   const out = new Map<string, TransactionOrder>();
+  const splittable: SplitCandidate[] = [];
   for (let at = 0; at < transactionIds.length; at += 400) {
     const ids = transactionIds.slice(at, at + 400);
-    const rows = await db.all<Omit<TransactionOrder, "items" | "gift_card" | "items_add_up" | "in_note"> & { transaction_id: string; gift_card: number; item_ids: string; in_note: number; matched_cents: number }>(
+    const rows = await db.all<Omit<TransactionOrder, "items" | "gift_card" | "items_add_up" | "in_note" | "suggested_split"> & { transaction_id: string; gift_card: number; item_ids: string; in_note: number; amount_cents: number; category_id: string | null; whole: number }>(
       `SELECT t.id AS transaction_id, om.order_id, o.store, o.order_ref, o.ordered_on, om.kind, om.confidence, o.total_cents AS order_total_cents, o.gift_card, om.item_ids, o.source,
          (SELECT COUNT(*) FROM order_matches x WHERE x.order_id = om.order_id AND x.kind = 'charge') AS charges,
-         (om.note IS NOT NULL AND om.note = t.note) AS in_note, ABS(p.amount_cents) AS matched_cents
+         (om.note IS NOT NULL AND om.note = t.note) AS in_note, p.amount_cents, t.category_id,
+         (t.parent_id IS NULL AND t.is_split_parent = 0 AND t.transfer_group_id IS NULL) AS whole
        FROM transactions t JOIN order_matches om ON om.transaction_id = COALESCE(t.parent_id, t.id) JOIN orders o ON o.id = om.order_id
          JOIN transactions p ON p.id = om.transaction_id
        WHERE t.id IN (${ids.map(() => "?").join(",")})`,
@@ -258,17 +263,22 @@ export async function ordersFor(db: SqlDriver, transactionIds: string[]): Promis
         )
       ).map(({ id, ...item }) => [id, item]),
     );
-    for (const { transaction_id, item_ids, gift_card, in_note, matched_cents, ...r } of rows) {
+    for (const { transaction_id, item_ids, gift_card, in_note, amount_cents, category_id, whole, ...r } of rows) {
       const bought = (JSON.parse(item_ids) as string[]).flatMap((id) => items.get(id) ?? []).sort((a, b) => b.total_cents - a.total_cents);
+      const add_up = bought.reduce((n, i) => n + i.total_cents, 0) === Math.abs(amount_cents);
+      // Paid in several charges, the items only say what this one bought when they add up to it.
+      if (whole && r.kind === "charge" && r.confidence === "exact" && (add_up || r.charges === 1)) splittable.push({ transaction_id, amount_cents, category_id, items: bought });
       out.set(transaction_id, {
         ...r,
         gift_card: gift_card === 1,
-        items_add_up: bought.reduce((n, i) => n + i.total_cents, 0) === matched_cents,
+        items_add_up: add_up,
         in_note: in_note === 1,
         items: bought,
+        suggested_split: null,
       });
     }
   }
+  for (const [id, parts] of await suggestSplits(db, splittable)) out.get(id)!.suggested_split = parts;
   return out;
 }
 
