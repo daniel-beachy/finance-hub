@@ -4,6 +4,7 @@ import type { RuleMatch } from "../categorize/rules.ts";
 import { settle } from "../categorize/settle.ts";
 import type { SqlDriver } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, setSetting } from "../db/seed.ts";
+import { type GiftInput, type GiftMatchInput, saveGift, updateGiftMatch } from "../gifts.ts";
 import { saveOrders } from "../orders/store.ts";
 import { saveAppPayments } from "../p2p/store.ts";
 import type { ParsedAppPayment } from "../p2p/venmo.ts";
@@ -998,9 +999,39 @@ async function demoBenefits(db: SqlDriver, asOf: string, newId: () => string): P
     );
     await db.run("INSERT INTO benefit_uses (id, benefit_id, used_on, amount_cents, source, created_at) VALUES (?, ?, ?, ?, 'user', ?)", [newId(), id, addDays(asOf, -40), b.used, at(-39)]);
   }
+  await demoGifts(db, asOf, newId);
   await refreshAlerts({ db, now: () => new Date(`${asOf}T12:00:00.000Z`), newId });
   const [fsa] = await db.all<{ id: string }>("SELECT id FROM findings WHERE created_by = 'watcher:benefits' AND title LIKE '%FSA%'");
   if (!fsa) return new Map();
   await db.run("UPDATE findings SET status = 'briefed', created_at = ? WHERE id = ?", [at(-9), fsa.id]);
   return new Map([["fsa", fsa.id]]);
+}
+
+/** Gifts at every stage of an employer match: some from charges, one entered before its charge has posted. */
+async function demoGifts(db: SqlDriver, asOf: string, newId: () => string): Promise<void> {
+  const year = asOf.slice(0, 4);
+  const deps = (day: string) => ({ db, now: () => new Date(`${day}T12:00:00.000Z`), newId });
+  const old = (days: number) => addDays(asOf, -days);
+  const receipt = newId();
+  await db.run(
+    `INSERT INTO documents (id, sha256, kind, title, original_name, stored_path, bytes, status, doc_date, year, imported_at)
+     VALUES (?, ?, 'receipt', 'Bramble Hill Library thank-you letter', 'thank-you-letter.pdf', 'demo/thank-you-letter.pdf', 0, 'stored', ?, ?, ?)`,
+    [receipt, `demo:${receipt}`, old(118), Number(old(118).slice(0, 4)), `${old(118)}T12:00:00.000Z`],
+  );
+  const add = async (input: GiftInput, ...steps: [number, Omit<GiftMatchInput, "id">][]) => {
+    const { gift_id: id } = await saveGift(deps(asOf), input);
+    if (!steps.length) await updateGiftMatch(deps(asOf), { id, status: "none" });
+    for (const [days, step] of steps) await updateGiftMatch(deps(old(days)), { id, ...step });
+  };
+  // Not from this household's cards, so there's no charge to find.
+  await add({ charity: "Bramble Hill Library", date: old(125), amount_cents: 30_000, document_id: receipt, note: "Paid by check" }, [120, { status: "requested" }], [80, { status: "paid", match_cents: 30_000 }]);
+  await add({ charity: "Lantern River Trust", date: old(110), amount_cents: 25_000 }, [100, { status: "requested" }]);
+  await add({ charity: "Cedar Street Shelter", date: old(4), amount_cents: 12_000 }, [0, { status: "to_request", due_on: addDays(asOf, 60) }]);
+  // Two charges filed under Charity; the rest wait as proposals.
+  const charges = await db.all<{ id: string }>(
+    `SELECT id FROM transactions WHERE category_id = 'personal.charity' AND removed_at IS NULL AND pending = 0 AND posted_date LIKE ? ORDER BY posted_date DESC LIMIT 2`,
+    [`${year}-%`],
+  );
+  if (charges[0]) await add({ transaction_id: charges[0].id }, [0, { status: "declined" }]);
+  if (charges[1]) await add({ transaction_id: charges[1].id });
 }
