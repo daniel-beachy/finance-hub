@@ -1,6 +1,6 @@
 import type { SqlDriver } from "./db/driver.ts";
 import { type EsppDisposition, type EsppResult, esppDisposition } from "./tax/espp.ts";
-import { addDays } from "./util/money.ts";
+import { addDays, shortDay } from "./util/money.ts";
 import { type GrantDetails, LATEST_POSITIONS, parseGrantDetails, type Vest } from "./wealth.ts";
 
 /**
@@ -61,6 +61,7 @@ const REINVESTED = /reinvest|dividend|\bdrip\b/i;
 /** ESPP sales in a year. Every earlier purchase and sale is followed too, to know which shares were left. */
 export async function esppSales(db: SqlDriver, year: number): Promise<EsppSales> {
   const out: EsppSales = { sales: [], incomplete: [] };
+  const on = (date: string) => shortDay(date, `${year}-12-31`);
   const grants = await db.all<{ id: string; label: string | null; ticker: string; grant_date: string; details: string }>(
     "SELECT id, label, UPPER(ticker) AS ticker, grant_date, details FROM equity_grants WHERE kind = 'espp' ORDER BY grant_date, id",
   );
@@ -114,13 +115,13 @@ export async function esppSales(db: SqlDriver, year: number): Promise<EsppSales>
         if (lot.left <= EPS) lots.shift();
         if (!lot.purchase || !m.date.startsWith(String(year))) continue;
         const { grant, vest } = lot.purchase;
-        const what = `${round(shares)} ${ticker} from the purchase on ${vest.date}`;
+        const what = `${round(shares)} ${ticker} from the purchase on ${on(vest.date)}`;
         if (m.type !== "sell") {
-          out.incomplete.push({ date: m.date, text: `${what} left ${account_name} on ${m.date}; a sale after that isn't followed.` });
+          out.incomplete.push({ date: m.date, text: `${what} left ${account_name} on ${on(m.date)}; a sale after that isn't followed.` });
           continue;
         }
         const sale = disposition(lot, shares, m.date, price);
-        if (typeof sale === "string") out.incomplete.push({ date: m.date, text: `${what}, sold on ${m.date}, needs ${sale} (Form 3922).` });
+        if (typeof sale === "string") out.incomplete.push({ date: m.date, text: `${what}, sold on ${on(m.date)}, needs ${sale} (Form 3922).` });
         else out.sales.push({ grant_id: grant.id, label: grant.label, ticker, account_id, account_name, sale, result: esppDisposition(sale) });
       }
     }
@@ -137,7 +138,10 @@ function heldBefore(own: Move[], position: { as_of: string; quantity: number } |
   const signed = (m: Move) => (m.type === "sell" ? -Math.abs(m.quantity) : m.quantity);
   let run = 0;
   let low = 0;
-  for (const m of own) low = Math.min(low, (run += signed(m)));
+  for (const m of own) {
+    run += signed(m);
+    low = Math.min(low, run);
+  }
   if (!position) return -low;
   const known = own.filter((m) => m.date <= position.as_of).reduce((n, m) => n + signed(m), 0);
   return Math.max(-low, position.quantity - known);

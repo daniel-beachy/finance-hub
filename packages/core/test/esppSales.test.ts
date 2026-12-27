@@ -105,8 +105,8 @@ describe("ESPP sales from grants and sales", () => {
     await move("2026-04-01", "transfer", -60, 0);
     const texts = async () => (await esppSales(db, 2026)).incomplete.map((x) => x.text);
     expect(await texts()).toEqual([
-      "40 WLLW from the purchase on 2026-02-01, sold on 2026-03-01, needs the market price when the offering began, the plan's discount and the market price on the purchase day (Form 3922).",
-      "60 WLLW from the purchase on 2026-02-01 left Stock plan on 2026-04-01; a sale after that isn't followed.",
+      "40 WLLW from the purchase on Feb 1, sold on Mar 1, needs the market price when the offering began, the plan's discount and the market price on the purchase day (Form 3922).",
+      "60 WLLW from the purchase on Feb 1 left Stock plan on Apr 1; a sale after that isn't followed.",
     ]);
     await saveEquityGrant(deps, { id, offering_fmv_cents: $(22), discount_rate: 0.1, vests: [{ date: "2026-02-01", shares: 100, fmv_cents: $(23) }] });
     expect(await texts()).toHaveLength(1);
