@@ -134,6 +134,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 20:22 UTC | lock | F7
 
+2026-12-27 20:23 UTC | end | F7 | Not started, and free to take. It asks for a run that wrote none of the detectors, and this run wrote the ones in F4 to F6. The next run can do it: F2 to F6 are all on `main`
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -153,3 +155,4 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27, F5:** recorded gifts now count in the tax estimate, up to the limit for people who don't itemize, or on Schedule A. An amount entered in the profile's tax inputs still wins. To reverse: take the `giftsGiven` block out of `taxDefaults` in `packages/core/src/plan.ts`.
 - **2026-12-27, F5:** the Plan asks for student loan interest only if a student loan is among the accounts and the income leaves something to deduct. Typing an amount on the page says the loan qualifies and isn't from a relative; the note under the field says so. The merged branch `claude/wip-F5` can be deleted by hand.
 - **2026-12-27, F6:** ESPP sales need four figures from Form 3922 (the market price when the offering began and on the purchase day, the discount, the price paid). Ask Claude to read a kept form and save them with `save_equity_grant`; the Plan says when they're missing. The merged branch `claude/wip-F6` can be deleted by hand.
+- **2026-12-27:** next in the queue is F7, the acceptance check, by a fresh run. Another run can take F8 meanwhile.
