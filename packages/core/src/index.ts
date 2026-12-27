@@ -28,6 +28,7 @@ export * from "./documents/stockAwards.ts";
 export * from "./documents/taxForms.ts";
 export * from "./documents/types.ts";
 export * from "./equity.ts";
+export * from "./esppSales.ts";
 export * from "./errors.ts";
 export * from "./gifts.ts";
 export * from "./import/csv.ts";

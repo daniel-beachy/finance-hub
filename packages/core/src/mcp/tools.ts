@@ -10,6 +10,7 @@ import { weeklyDigest } from "../digest.ts";
 import { documentText, listDocuments } from "../documents/importer.ts";
 import { DOCUMENT_KINDS, type DocumentKind } from "../documents/types.ts";
 import { stockRoutine } from "../equity.ts";
+import { esppSales } from "../esppSales.ts";
 import { InvalidInput } from "../errors.ts";
 import { cashFlowByMonth, monthOf, netWorthHistory, overview, shiftMonth, spendingBreakdown } from "../insights.ts";
 import {
@@ -393,10 +394,11 @@ const READ: ToolDef[] = [
     description:
       "RSU and ESPP grants with each vest (date, shares or value, whether vested), valued at the latest price the data has for the ticker. Unvested value is shown on its own and never counted in net worth. " +
       "Grants read from the employer's stock award export carry award_type, awarded_shares and vest_events: each vest that happened with its price, the income it added to wages, taxes withheld and the shares kept. " +
-      "routine follows each lot of vested or ESPP shares through the stock plan account: stage waiting (vested, not arrived yet), to_sell, to_move (sold and reinvested, not moved yet) or done, with what it was sold for, what was bought and where it went. usual_fund and usual_destination are what the user has done before; steps says it in words. Not advice.",
+      "routine follows each lot of vested or ESPP shares through the stock plan account: stage waiting (vested, not arrived yet), to_sell, to_move (sold and reinvested, not moved yet) or done, with what it was sold for, what was bought and where it went. usual_fund and usual_destination are what the user has done before; steps says it in words. " +
+      "espp has this year's sales of ESPP shares, first in first out: what counts as pay (ordinaryIncomeCents), the gain, and whether the sale was qualifying; incomplete lists shares sold that still need prices from Form 3922 (add them with save_equity_grant). Not advice.",
     inputSchema: object({}),
     readOnly: true,
-    run: async (ctx) => ({ ...(await equityView(ctx.read, today(ctx))), routine: await stockRoutine(ctx.read, today(ctx)) }),
+    run: async (ctx) => ({ ...(await equityView(ctx.read, today(ctx))), routine: await stockRoutine(ctx.read, today(ctx)), espp: await esppSales(ctx.read, Number(today(ctx).slice(0, 4))) }),
   },
   {
     name: "manual_tasks",
@@ -1251,7 +1253,7 @@ const WRITE: ToolDef[] = [
   {
     name: "save_equity_grant",
     description:
-      "Add or change an RSU or ESPP grant. To add one, give kind, ticker and grant_date. To change one, give its id (from equity_grants) and only the fields that change: everything else stays, including what was read from an employer's export. Vests or a schedule replace every vest, and an empty vests list clears them; an empty label or note clears it. Give the vests themselves, or a schedule for even vests (first vest date, months between, count, and total shares or total value). price_cents is a fallback price when the data has none for the ticker. Returns grant_id and batch_id for undo.",
+      "Add or change an RSU or ESPP grant. To add one, give kind, ticker and grant_date. To change one, give its id (from equity_grants) and only the fields that change: everything else stays, including what was read from an employer's export. Vests or a schedule replace every vest, and an empty vests list clears them; an empty label or note clears it. Give the vests themselves, or a schedule for even vests (first vest date, months between, count, and total shares or total value). price_cents is a fallback price when the data has none for the ticker. An ESPP offering is one grant: grant_date is its first day, offering_fmv_cents the market price a share that day, discount_rate the plan's discount, and each purchase a vest with its date, shares, fmv_cents (market price that day) and paid_cents (price paid a share). All of these are on Form 3922: boxes 1 to 6, and the discount is 1 minus box 8 (or box 5 when 8 is blank) over box 3. document_text shows a kept form. With them the tax on each sale is worked out. Returns grant_id and batch_id for undo.",
     inputSchema: object(
       {
         id: S.text("Grant id, to change an existing grant"),
@@ -1263,7 +1265,7 @@ const WRITE: ToolDef[] = [
           type: "array",
           items: {
             type: "object",
-            properties: { date: S.date("Vest date"), shares: { type: "number" }, value_cents: S.int("Value at grant, if given in dollars") },
+            properties: { date: S.date("Vest date"), shares: { type: "number" }, value_cents: S.int("Value at grant, if given in dollars"), fmv_cents: { type: "number", description: "ESPP purchase: market price a share that day, in cents (fractions allowed)" }, paid_cents: { type: "number", description: "ESPP purchase: price paid a share, in cents (fractions allowed)" } },
             required: ["date"],
             additionalProperties: false,
           },
@@ -1280,6 +1282,8 @@ const WRITE: ToolDef[] = [
           required: ["start", "every_months", "count"],
           additionalProperties: false,
         },
+        offering_fmv_cents: { type: "number", description: "ESPP: market price a share on the offering's first day, in cents" },
+        discount_rate: { type: "number", description: "ESPP: the plan's discount as a fraction, e.g. 0.15" },
         price_cents: S.int("Fallback price per share"),
         note: S.text("Anything worth keeping"),
         owner_name: S.text("Whose grant (default the main owner)"),
@@ -1297,6 +1301,8 @@ const WRITE: ToolDef[] = [
           label: a.label === "" ? null : str(a, "label"),
           vests: Array.isArray(a.vests) ? (a.vests as Vest[]) : undefined,
           schedule: a.schedule && typeof a.schedule === "object" ? (a.schedule as GrantSchedule) : undefined,
+          offering_fmv_cents: a.offering_fmv_cents as number | undefined,
+          discount_rate: a.discount_rate as number | undefined,
           price_cents: int(a, "price_cents"),
           note: a.note === "" ? null : str(a, "note"),
           owner_name: str(a, "owner_name"),

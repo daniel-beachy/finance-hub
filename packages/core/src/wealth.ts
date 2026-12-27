@@ -481,10 +481,17 @@ export interface Vest {
   shares?: number;
   /** For a grant set in dollars when the share count isn't known. */
   value_cents?: number;
+  /** For an ESPP purchase, a share's market price that day and the price paid (Form 3922, boxes 4 and 5). */
+  fmv_cents?: number;
+  paid_cents?: number;
 }
 
 export interface GrantDetails {
+  /** For an ESPP offering, its purchases. */
   vests: Vest[];
+  /** For an ESPP offering: a share's market price on its first day (Form 3922, box 3), and the plan's discount as a fraction. */
+  offering_fmv_cents?: number;
+  discount_rate?: number;
   /** A price to use when no feed has one for the ticker. */
   price_cents?: number;
   note?: string;

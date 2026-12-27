@@ -20,6 +20,7 @@ import { type CoreDeps, localDate } from "../deps.ts";
 import { weeklyDigest } from "../digest.ts";
 import { listDocuments } from "../documents/importer.ts";
 import { stockRoutine } from "../equity.ts";
+import { esppSales } from "../esppSales.ts";
 import { InvalidInput, NotFound } from "../errors.ts";
 import { type GiftInput, listGifts, saveGift, updateGiftMatch } from "../gifts.ts";
 import {
@@ -373,6 +374,7 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
       hsa_coverage: await getSetting<string>(deps.db, "hsa_coverage", "family"),
       equity: await equityView(deps.db, today()),
       routine: await stockRoutine(deps.db, today()),
+      espp: await esppSales(deps.db, Number(today().slice(0, 4))),
     });
   });
 

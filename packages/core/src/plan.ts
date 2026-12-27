@@ -31,7 +31,8 @@ import {
 import type { Adjustment } from "./tax/adjustments.ts";
 import { computeFederalTax, type EarnerInput, type FederalTaxInput } from "./tax/federal.ts";
 import { type FilingStatus, TAX_YEARS, taxParams } from "./tax/params.ts";
-import { capitalGainsForTax } from "./taxForms.ts";
+import { capitalGainsForTax, listTaxForms } from "./taxForms.ts";
+import { type EsppSale, esppSales } from "./esppSales.ts";
 import { noIncomeTaxState, STATE_TAX_NOT_MODELED, type StateTax } from "./tax/state.ts";
 import { whatIfBonus, whatIfChange401k, whatIfSellLot } from "./tax/whatif.ts";
 import { allocation, equityView, netWorthBreakdown } from "./wealth.ts";
@@ -486,7 +487,15 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   // Gains realized this year and any loss carried in, from the broker's forms, unless entered in the profile.
   if (tax.shortTermGainsCents === undefined && tax.longTermGainsCents === undefined) {
     const limit = taxParams(TAX_YEARS.includes(year) ? year : Math.max(...TAX_YEARS)).capitalLossLimit[p.filing_status] * 100;
-    const gains = await capitalGainsForTax(db, year, limit, esppSold);
+    const espp = !tax.esppDispositions && (!entered || tax.otherOrdinaryIncomeCents === undefined) ? await esppForTax(db, year, esppSold) : null;
+    if (espp) {
+      const { esppDispositions, otherOrdinaryIncomeCents } = espp;
+      tax = { ...tax, ...(esppDispositions.length ? { esppDispositions } : {}), ...(otherOrdinaryIncomeCents ? { otherOrdinaryIncomeCents } : { otherOrdinaryIncomeCents: undefined }) };
+      if (!otherOrdinaryIncomeCents) delete sources.otherOrdinaryIncomeCents;
+      if (espp.source) sources.esppSales = espp.source;
+      if (espp.incomplete) missing.push("espp_prices");
+    }
+    const gains = await capitalGainsForTax(db, year, limit, espp ? espp.inFormsCents : esppSold, espp?.inFormsLongCents);
     if (gains) {
       tax = { ...tax, shortTermGainsCents: gains.short_term_cents, longTermGainsCents: gains.long_term_cents };
       sources.capitalGains = gains.source;
@@ -538,6 +547,38 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
     input,
     missing,
     sources,
+  };
+}
+
+/**
+ * This year's ESPP sales for the tax estimate, each counted once. Payroll may
+ * have put the income from a sale on a pay stub already, and a broker's tax
+ * summary may have its gain already (measured from the price paid, so it
+ * repeats the income). Only sales no form covers go in as sales.
+ */
+async function esppForTax(db: SqlDriver, year: number, onStubsCents: number) {
+  const { sales, incomplete } = await esppSales(db, year);
+  if (!sales.length && !incomplete.length) return null;
+  const forms = (await listTaxForms(db, { year })).filter((f) => f.form === "1099" || f.form === "tax_summary");
+  const inForms = (s: EsppSale) => forms.some((f) => f.account_id === s.account_id && (!f.as_of || s.sale.saleDate <= f.as_of));
+  const pay = (list: EsppSale[]) => list.reduce((n, s) => n + s.result.ordinaryIncomeCents, 0);
+  const covered = sales.filter(inForms);
+  const open = sales.filter((s) => !inForms(s));
+  const all = Math.max(onStubsCents, pay(sales));
+  const gain = sales.reduce((n, s) => n + s.result.capitalGainCents, 0);
+  const usd = (c: number) => `${c < 0 ? "-" : ""}$${(Math.abs(c) / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
+  return {
+    esppDispositions: open.map((s) => s.sale),
+    otherOrdinaryIncomeCents: all - pay(open),
+    inFormsCents: all - pay(sales) + pay(covered),
+    inFormsLongCents: pay(covered.filter((s) => s.result.longTerm)),
+    incomplete: incomplete.length > 0,
+    source: [
+      sales.length ? `${sales.length} sale${sales.length === 1 ? "" : "s"} of ESPP shares this year, first in first out: ${usd(pay(sales))} counts as pay and ${usd(gain)} as ${gain < 0 ? "a loss" : "gain"}.` : "",
+      ...incomplete.map((x) => x.text),
+    ]
+      .filter(Boolean)
+      .join(" "),
   };
 }
 

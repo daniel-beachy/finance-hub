@@ -111,6 +111,7 @@ const MISSING_LABELS: Record<string, string> = {
   retirement_spending_cents: "Spending in retirement (no complete month of spending on file)",
   state: "State",
   student_loan_interest: "Student loan interest paid this year",
+  espp_prices: "Prices of the ESPP shares sold this year (they're on Form 3922)",
 };
 
 /** Run a projection; refetches when the profile changes, since every edit invalidates all queries. */
@@ -127,7 +128,7 @@ export function Plan() {
   const { data, error } = useGet<PlanData>("/api/plan");
   if (error) return <ErrorNote error={error} />;
   if (!data) return null;
-  const missing = [...new Set([...data.retirement.missing, ...data.tax.missing.filter((m) => m === "state" || m === "student_loan_interest")])];
+  const missing = [...new Set([...data.retirement.missing, ...data.tax.missing.filter((m) => ["state", "student_loan_interest", "espp_prices"].includes(m))])];
 
   return (
     <>
