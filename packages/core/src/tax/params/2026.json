@@ -1,6 +1,7 @@
 {
   "year": 2026,
   "lookedUp": "2026-11-16",
+  "checkedAgain": "2026-12-27",
   "note": "Every group carries the official source its numbers were read from. Dollar amounts are whole dollars, rates are fractions. Nothing here was written from memory. See \"unverified\" at the bottom for what could not be confirmed.",
 
   "ordinaryBrackets": {
@@ -119,14 +120,14 @@
   },
 
   "socialSecurity": {
-    "source": "https://www.irs.gov/publications/p15",
+    "source": "https://www.irs.gov/pub/irs-prior/p15--2026.pdf",
     "cite": "IRS Publication 15 (2026), \"Social security and Medicare tax for 2026\": employee rate and wage base",
     "rate": 0.062,
     "wageBase": 184500
   },
 
   "medicare": {
-    "source": "https://www.irs.gov/publications/p15",
+    "source": "https://www.irs.gov/pub/irs-prior/p15--2026.pdf",
     "cite": "IRS Publication 15 (2026): employee rate, no wage limit",
     "rate": 0.0145
   },
@@ -140,7 +141,7 @@
   },
 
   "supplementalWithholding": {
-    "source": "https://www.irs.gov/publications/p15",
+    "source": "https://www.irs.gov/pub/irs-prior/p15--2026.pdf",
     "cite": "IRS Publication 15 (2026), section 7: optional flat rate on supplemental wages, and the mandatory rate on supplemental wages over 1 million in a calendar year",
     "rate": 0.22,
     "overMillionRate": 0.37,
@@ -149,10 +150,11 @@
 
   "retirementPlans": {
     "source": "https://www.irs.gov/pub/irs-drop/n-25-67.pdf",
-    "cite": "IRS Notice 2025-67: 402(g)(1) elective deferral limit, 414(v)(2)(B)(i) catch-up at 50 and over, 414(v)(2)(E)(i) catch-up at 60 to 63, 415(c)(1)(A) limit on all additions to a defined contribution plan",
+    "cite": "IRS Notice 2025-67: 402(g)(1) elective deferral limit, 414(v)(2)(B)(i) catch-up at 50 and over, 414(v)(2)(E)(i) catch-up at 60 to 63, 415(c)(1)(A) limit on all additions to a defined contribution plan, 414(v)(7)(A) wages from the plan's employer in 2025 above which 2026 catch-up money must be Roth",
     "electiveDeferral": 24500,
     "catchUp50": 8000,
     "catchUp60to63": 11250,
+    "rothCatchUpWages": 150000,
     "annualAdditions": 72000
   },
 
@@ -171,7 +173,7 @@
   },
 
   "underpayment": {
-    "source": "https://www.irs.gov/pub/irs-pdf/f1040es.pdf",
+    "source": "https://www.irs.gov/pub/irs-prior/f1040es--2026.pdf",
     "cite": "IRS Form 1040-ES (2026), General Rule and Higher income taxpayers: no penalty when less than this is owed after withholding, or when withholding and payments reach the smaller of the share of this year's tax or the share of last year's; the higher share of last year's applies above the AGI shown. That withholding counts as paid in four equal parts is in the Instructions for Form 2210, line 11.",
     "owedUnder": 1000,
     "shareOfThisYear": 0.9,
@@ -195,7 +197,7 @@
 
   "unverified": [
     "The Social Security wage base was read from IRS Publication 15 (2026). The Social Security Administration's own page (https://www.ssa.gov/oact/cola/cbb.html) refused automated requests, so it was not read directly.",
-    "The 2026 Form 1040 instructions (Tax Table, Tax Computation Worksheet, Qualified Dividends and Capital Gain Tax Worksheet) were not published when this file was written. The engine follows the 2025 worksheets line by line with the 2026 amounts above.",
+    "The 2026 Form 1040 instructions, with the Qualified Dividends and Capital Gain Tax Worksheet, were not published on 2026-12-27. The engine follows the 2025 worksheet line by line with the 2026 amounts above. The 2026 Tax Table and Tax Computation Worksheet are out (IRS Publication 1040, 2026), and the engine matches every row of both.",
     "The HSA catch-up for age 55 and over is not in this file and not modeled."
   ]
 }

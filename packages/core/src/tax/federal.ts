@@ -68,7 +68,7 @@ export interface FederalTaxInput {
   interestCents?: number;
   /** All ordinary dividends (1099-DIV box 1a), qualified ones included. */
   ordinaryDividendsCents?: number;
-  /** The qualified part of the dividends above (box 1b). */
+  /** The qualified part of the dividends above (box 1b). Given alone, it is taken as the total too. */
   qualifiedDividendsCents?: number;
   /** Net short-term gain or loss, realized and expected, leaving out ESPP sales listed below. */
   shortTermGainsCents?: number;
@@ -430,7 +430,7 @@ function assess(input: FederalTaxInput, params: TaxParams): Assessment {
   const esppOrdinary = espp.reduce((s, d) => s + d.ordinaryIncomeCents, 0);
   const wagesLine = r(wages + esppOrdinary);
   const interest = r(input.interestCents ?? 0);
-  const ordinaryDividends = r(input.ordinaryDividendsCents ?? 0);
+  const ordinaryDividends = r(input.ordinaryDividendsCents ?? input.qualifiedDividendsCents ?? 0);
   const qualifiedDividends = Math.min(r(input.qualifiedDividendsCents ?? 0), ordinaryDividends);
   const shortTerm = r((input.shortTermGainsCents ?? 0) + espp.reduce((s, d) => s + (d.longTerm ? 0 : d.capitalGainCents), 0));
   const longTerm = r((input.longTermGainsCents ?? 0) + espp.reduce((s, d) => s + (d.longTerm ? d.capitalGainCents : 0), 0));

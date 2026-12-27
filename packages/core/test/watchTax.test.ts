@@ -177,6 +177,17 @@ describe("401(k) room", () => {
     expect((await found("contribution_room"))[0]!.math).toMatchObject({ limit_cents: 3_250_000, room_cents: 2_050_000 });
   });
 
+  it("doesn't count pre-tax savings on catch-up money, which may have to be Roth", async () => {
+    await profile({ filing_status: "single", birth_year: 1970 });
+    await stub("2026-11-30", [["regular", 9000, 198_000], ["401k_pretax", -1000, -22_000], ["federal_tax", -1700, -37_400]]);
+    const [f] = await found("contribution_room");
+    // In: 22,000 + 2 x 1,000 = 24,000. 500 more reaches 24,500; the other 8,000 up to 32,500 is catch-up.
+    // Pay 216,000 less 24,000 and 16,100 = 175,900 of taxable income, so the 500 is taxed at 24%.
+    expect(f!.math).toMatchObject({ room_cents: 850_000, fits_cents: 850_000, tax_saved_cents: 12_000 });
+    expect(f!.detail).toContain("Up to $24,500 in all, put in pre-tax, it would lower 2026's federal tax by about $120.");
+    expect(f!.detail).toContain("Anything over $24,500 has to go in as Roth, with no tax saved now, for someone paid more than $150,000 by this employer in 2025.");
+  });
+
   it("stays quiet when it's on course to fill, was filled early, or there's no 401(k)", async () => {
     await stub("2026-11-30", [["regular", 5000, 110_000], ["401k_pretax", -1020, -22_460], ["federal_tax", -600, -13_200]]);
     expect(await found("contribution_room")).toEqual([]);
