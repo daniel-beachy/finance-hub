@@ -1,4 +1,4 @@
-import type { AgentRun, Brief, BriefDecision, Fact, Finding, HubNote, NeedsYouItem, UsageSummary } from "@finance-hub/core";
+import type { AdviceScorecard, AgentRun, Answered, Brief, BriefDecision, Fact, Finding, HubNote, NeedsYouItem, UsageSummary } from "@finance-hub/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
@@ -12,6 +12,8 @@ interface AdvisorData {
   needs_you: NeedsYouItem[];
   brief: BriefDecision;
   findings: Finding[];
+  answers: Answered[];
+  scorecard: AdviceScorecard;
   not_watched: string[];
   briefs: Brief[];
   facts: Fact[];
@@ -33,6 +35,17 @@ const KIND_LABEL: Record<string, string> = {
   other: "Other",
 };
 const RUN_LABEL: Record<string, string> = { morning: "Morning", weekly: "Weekly", monthly: "Tax and planning", research: "Research", fetch: "Fetch", review: "Review" };
+
+/** Answered findings listed until "Show all". */
+const ANSWERS_SHOWN = 5;
+const ANSWER_LABEL: Record<string, string> = { accepted: "Accepted", done: "Done", dismissed: "Dismissed" };
+const OUTCOME_LABEL: Record<string, string> = {
+  worked: "Worked",
+  did_not_work: "Didn't work",
+  not_needed: "Wasn't needed",
+  wrong: "Was wrong",
+  stale: "Was out of date",
+};
 
 /** A brief's Markdown, just enough of it: headings, lists, bold. Rendered as text, never as HTML. */
 function Md({ text }: { text: string }) {
@@ -232,6 +245,8 @@ export function Advisor() {
         {data.not_watched.length > 0 && <p className="border-t border-line-soft px-4 py-2.5 text-xs text-faint">Not watched yet: {data.not_watched.join(" ")}</p>}
       </Card>
 
+      {data.scorecard.raised > 0 && <Scorecard card={data.scorecard} answers={data.answers} today={today} />}
+
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <Card title="About me">
           <form
@@ -338,5 +353,125 @@ export function Advisor() {
         </Card>
       </div>
     </>
+  );
+}
+
+/** How the past year's advice turned out, and the answers behind it. */
+function Scorecard({ card, answers, today }: { card: AdviceScorecard; answers: Answered[]; today: string }) {
+  const [all, setAll] = useState(false);
+  const known = card.accepted_known;
+  const stats: [label: string, value: string, note?: string][] = [
+    ["Raised", `${card.raised}`, [card.open && `${card.open} open`, card.went_away && `${card.went_away} settled by ${card.went_away === 1 ? "itself" : "themselves"}`].filter(Boolean).join(", ")],
+    ["Accepted", `${card.accepted}`],
+    ["Dismissed", `${card.dismissed}`],
+    ["Wrong or outdated", `${card.wrong + card.stale}`],
+    [
+      "Came to",
+      known.count > known.without_value ? money(known.value_cents, { whole: true }) : "Not known",
+      known.count > known.without_value ? `${known.count - known.without_value} accepted with a known worth${known.estimated_cents ? `, estimated at ${money(known.estimated_cents, { whole: true })}` : ""}` : "",
+    ],
+    ["Checked", card.checked_share === null ? "None" : `${Math.round(card.checked_share * 100)}%`, `${card.checked} of ${card.raised}`],
+  ];
+  return (
+    <Card title="How advice turned out" action="Past year" className="mt-4">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-3 px-4 pt-2.5 pb-3.5 sm:grid-cols-3 lg:grid-cols-6">
+        {stats.map(([label, value, note]) => (
+          <div key={label} className="min-w-0">
+            <dt className="text-xs text-muted">{label}</dt>
+            <dd className="num text-lg">{value}</dd>
+            {note && <dd className="text-xs text-faint">{note}</dd>}
+          </div>
+        ))}
+      </dl>
+      {answers.length > 0 && (
+        <ul>
+          {(all ? answers : answers.slice(0, ANSWERS_SHOWN)).map((a) => (
+            <AnswerRow key={a.id} a={a} today={today} />
+          ))}
+          {answers.length > ANSWERS_SHOWN && (
+            <li className="border-t border-line-soft px-4 py-2">
+              <button type="button" className="min-h-8 text-[13px] text-accent hover:underline" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+                {all ? "Show fewer" : `Show all ${answers.length}`}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+/** One answered finding: what was said to it, and a choice for what came of it. */
+function AnswerRow({ a, today }: { a: Answered; today: string }) {
+  const edit = useEdit();
+  const [why, setWhy] = useState<string | null>(null);
+  const save = (body: Record<string, unknown>, message: string) => edit.mutate({ path: `/api/advisor/findings/${a.id}`, body, method: "PATCH", message });
+  const worth = a.outcome_value_cents === null ? "" : ` It came to ${money(a.outcome_value_cents, { whole: true })}.`;
+  return (
+    <li className="border-t border-line-soft px-4 py-2.5 text-[13px]">
+      <div className="flex flex-col gap-x-4 gap-y-1.5 sm:flex-row sm:items-start sm:justify-between">
+        <div className="min-w-0">
+          <p className="font-medium">{a.title}</p>
+          <p className="text-muted">
+            {ANSWER_LABEL[a.status] ?? a.status} {shortDate(a.decided_at, today)}
+            {a.answer && <> · “{a.answer}”</>}
+            {a.answer_reason && <> · {a.answer_reason}</>}
+          </p>
+          {(a.check_note || worth) && (
+            <p className="text-xs text-faint">
+              {a.checked_at && `Checked ${shortDate(a.checked_at, today)}: `}
+              {a.check_note}
+              {worth}
+            </p>
+          )}
+          {why === null
+            ? !a.answer &&
+              !a.answer_reason && (
+                <button type="button" className="min-h-8 text-xs text-accent hover:underline" onClick={() => setWhy("")}>
+                  Say why
+                </button>
+              )
+            : null}
+          {why !== null && (
+            <form
+              className="mt-1.5 flex gap-2"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (why.trim()) save({ answer: why.trim() }, "Saved why");
+                setWhy(null);
+              }}
+            >
+              <input
+                // biome-ignore lint/a11y/noAutofocus: the field opens because its button was pressed
+                autoFocus
+                className="field min-w-0 flex-1"
+                aria-label={`Why: ${a.title}`}
+                placeholder="So it isn't suggested again"
+                value={why}
+                maxLength={1000}
+                onChange={(e) => setWhy(e.target.value)}
+              />
+              <button type="submit" className="btn">
+                Save
+              </button>
+            </form>
+          )}
+        </div>
+        <select
+          className="field min-h-8 shrink-0 !py-1 text-xs sm:!w-auto"
+          aria-label={`How it turned out: ${a.title}`}
+          value={a.outcome ?? ""}
+          disabled={edit.isPending}
+          onChange={(e) => save({ outcome: e.target.value || null }, "Outcome saved")}
+        >
+          <option value="">How did it turn out?</option>
+          {Object.entries(OUTCOME_LABEL).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </div>
+    </li>
   );
 }

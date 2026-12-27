@@ -885,7 +885,56 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
     );
   }
 
-  const findings: { key: string; kind: string; title: string; detail: string; action: string; priority: string; due_on?: string; value_cents?: number; owner?: string; status: string; sources?: string[]; day: number }[] = [
+  const findings: { key: string; kind: string; title: string; detail: string; action: string; priority: string; due_on?: string; value_cents?: number; owner?: string; status: string; sources?: string[]; day: number; answered?: { on: number; answer?: string; reason?: string; outcome?: string; came_to?: number; checked?: number; note?: string } }[] = [
+    // Answered earlier in the year, so the scorecard has something to count.
+    {
+      key: "cash:savings-rate:2026",
+      kind: "cash",
+      title: "Your savings account pays less than the house fund",
+      detail: "The same bank's other account pays more for the same money.",
+      action: "Move all but one month of spending.",
+      priority: "normal",
+      value_cents: 18_000,
+      status: "done",
+      day: -160,
+      answered: { on: -158, answer: "Yes, moved it", outcome: "worked", came_to: 7_400, checked: -20, note: "Interest since the move, against the old rate." },
+    },
+    {
+      key: "sub:pixel-arcade:2026",
+      kind: "subscription",
+      title: "Still want Pixel Arcade?",
+      detail: "It charges $14.99 a month.",
+      action: "Cancel it if nobody plays.",
+      priority: "low",
+      value_cents: 17_988,
+      status: "dismissed",
+      day: -95,
+      answered: { on: -94, answer: "Keep it", reason: "We play together on weekends." },
+    },
+    {
+      key: "fraud:harborview:deposit",
+      kind: "fraud",
+      title: "Harborview Hotel charged a deposit twice",
+      detail: "Two charges of the same amount on the day of arrival.",
+      action: "Ask the hotel to release one.",
+      priority: "high",
+      value_cents: 15_000,
+      status: "dismissed",
+      day: -70,
+      answered: { on: -69, outcome: "wrong", checked: -60, note: "One was a hold that dropped off by itself." },
+    },
+    {
+      key: "bill:clearwave-plan",
+      kind: "spending",
+      title: "A smaller Clearwave plan would cover your use",
+      detail: "The plan has more data than the last three bills used.",
+      action: "Ask for the smaller plan.",
+      priority: "low",
+      value_cents: 12_000,
+      status: "accepted",
+      day: -30,
+      answered: { on: -28, answer: "I'll call them" },
+    },
     {
       key: "fraud:clearwave:dup",
       kind: "fraud",
@@ -942,9 +991,17 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
         f.status,
         f.value_cents ?? null,
         at(f.day),
-        at(f.day),
+        at(f.answered?.on ?? f.day),
       ],
     );
+    if (f.answered) {
+      const day = (n: number | undefined) => (n === undefined ? null : addDays(asOf, n));
+      const a = f.answered;
+      await db.run(
+        "UPDATE findings SET decided_at = ?, answer = ?, answer_reason = ?, outcome = ?, outcome_value_cents = ?, checked_at = ?, check_note = ? WHERE id = ?",
+        [day(a.on), a.answer ?? null, a.reason ?? null, a.outcome ?? null, a.came_to ?? null, day(a.checked), a.note ?? null, id],
+      );
+    }
   }
 
   const briefs: [string, number, string, string[], number][] = [

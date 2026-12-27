@@ -25,6 +25,7 @@ import { findingResolved } from "./0024_finding_resolved.ts";
 import { gifts } from "./0025_gifts.ts";
 import { receipts } from "./0026_receipts.ts";
 import { bills } from "./0027_bills.ts";
+import { findingOutcomes } from "./0028_finding_outcomes.ts";
 
 export interface Migration {
   id: number;
@@ -65,4 +66,5 @@ export const migrations: Migration[] = [
   { id: 25, name: "0025_gifts", sql: gifts },
   { id: 26, name: "0026_receipts", sql: receipts },
   { id: 27, name: "0027_bills", sql: bills },
+  { id: 28, name: "0028_finding_outcomes", sql: findingOutcomes },
 ];

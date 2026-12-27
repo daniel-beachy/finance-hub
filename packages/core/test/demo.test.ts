@@ -1,6 +1,6 @@
 import initSqlJs from "sql.js";
 import { describe, expect, it } from "vitest";
-import { createWasmDriver, generateDemoData, listFindings, listReceipts, migrate } from "../src/index.ts";
+import { adviceScorecard, createWasmDriver, generateDemoData, listFindings, listReceipts, migrate } from "../src/index.ts";
 
 async function build(seed: number): Promise<{ bytes: Uint8Array; transactions: number }> {
   const SQL = await initSqlJs();
@@ -65,6 +65,14 @@ describe("synthetic data", () => {
       "Trailhead Maps renews around Nov 28 for about $36",
       "Two Tunebox subscriptions at $10.99 a month, on Harbor Rewards Card and Summit Travel Card",
     ]);
+  });
+
+  it("shows how earlier advice turned out", async () => {
+    const SQL = await initSqlJs();
+    const db = createWasmDriver(new SQL.Database());
+    await migrate(db);
+    const { to } = await generateDemoData(db);
+    expect(await adviceScorecard(db, "2025-11-11", to)).toMatchObject({ accepted: 2, dismissed: 2, wrong: 1, checked: 2, accepted_known: { count: 1, value_cents: 7400, estimated_cents: 18000 } });
   });
 
   it("shows a receipt on its charge, and one that waits for an answer", async () => {

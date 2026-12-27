@@ -1078,6 +1078,12 @@ Accepted when:
 
 Status (2026-12-17): built. Migration 0017 adds the tables plus `hub_notes` (what Dan types in "Tell the hub"), and copies the old `review_runs` rows into `agent_runs`; `record_review_run` now writes both. The chief of staff, tools, both prompts, the Advisor page (with a Needs you card on Home) and the demo are done. Facts and findings are undoable like other edits. On 2026-12-18 the scheduled tasks `advisor-morning` (Monday to Saturday, 07:00) and `advisor-weekly` (Sunday, 07:30) were created with their `jobs.md` rows, and `finance-hub-weekly-categorize` was paused. The `claude -p` spike is half done (result above; it needs a sign-in). The first real morning run the same day finished in under a minute on Sonnet with no permission prompts and no visible change in the weekly limit; it led to one prompt fix (a benefit use nobody recorded isn't an unused one). Still to do: finish the spike, then a week of real runs for the acceptance checks.
 
+Status (2026-12-27, F11): advice keeps its answer and its outcome (`advisor/scorecard.ts`, migration 0028).
+- `update_finding` takes the owner's words (`answer`), the reason, and later the outcome (`worked`, `did_not_work`, `not_needed`, `wrong`, `stale`), what it came to and what was looked at. A field left out stays; every change can be undone. `decided_at` and `checked_at` are days.
+- `advisor_context` returns `recent_answers`, 90 days back, dismissed ones too. `save_finding` returns a `warning` when a new finding shares its subject with one answered in the last 400 days under another key; it is saved all the same. The subject is the words left after amounts, dates and common words, so it can miss, or warn once too often.
+- `advice_scorecard` counts the findings for the owner raised between two days. Value counts only accepted advice whose outcome has a recorded worth, beside the estimate for the same ones. The Advisor page shows the past year, with a choice for how each turned out.
+- The weekly run looks back at advice accepted over a month ago and records what came of it. The hub can't tell by itself.
+
 #### M11: Tax moves and use-it-or-lose-it
 
 Watchers first, because they're free and the year ends soon.
