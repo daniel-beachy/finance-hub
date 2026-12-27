@@ -28,4 +28,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:15 UTC | lock | B4
 
+2026-12-27 17:16 UTC | done | B4 | Refused: same direction, same account, $0, a split original or part. Different amounts pair with a warning that says by how much. The web page now shows a refusal or the warning (no page offers hand pairing yet, so not seen in a browser). Tests failed before and pass now, through the MCP tool too. Subagents: none
+
 ## For the owner
