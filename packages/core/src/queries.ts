@@ -1,4 +1,4 @@
-import { ordersFor, type TransactionOrder } from "./orders/store.ts";
+import { ordersFor, type PossibleReceipt, possibleReceiptsFor, type TransactionOrder } from "./orders/store.ts";
 import { appPaymentsFor, type TransactionAppPayment } from "./p2p/store.ts";
 import type { SqlDriver } from "./db/driver.ts";
 import { localDate } from "./deps.ts";
@@ -103,8 +103,10 @@ export interface TransactionView {
   transfer_peer_date: string | null;
   transfer_peer_amount_cents: number | null;
   tags: string[];
-  /** What was bought, when a store's order history explains it. */
+  /** What was bought, when a store's order history or a receipt explains it. */
   order: TransactionOrder | null;
+  /** Receipts that fit this charge and another one equally well, so a person has to say which. */
+  possible_receipts: PossibleReceipt[];
   /** What a payment app (Venmo) says it was: the memo and who it was with, or what a transfer to the bank carried. */
   app_payment: TransactionAppPayment | null;
 }
@@ -208,16 +210,16 @@ const TRANSACTION_SELECT = `SELECT t.id, t.account_id, a.name AS account_name, a
      LEFT JOIN transactions p ON p.transfer_group_id = t.transfer_group_id AND p.id != t.id
      LEFT JOIN accounts pa ON pa.id = p.account_id`;
 
-type TransactionRow = Omit<TransactionView, "review_reasons" | "tags" | "order" | "app_payment"> & { review_reasons: string | null; tags: string | null };
+type TransactionRow = Omit<TransactionView, "review_reasons" | "tags" | "order" | "possible_receipts" | "app_payment"> & { review_reasons: string | null; tags: string | null };
 
-function toView(row: TransactionRow, orders: Map<string, TransactionOrder>, apps: Map<string, TransactionAppPayment>): TransactionView {
+function toView(row: TransactionRow, orders: Map<string, TransactionOrder>, receipts: Map<string, PossibleReceipt[]>, apps: Map<string, TransactionAppPayment>): TransactionView {
   const tags = row.tags ? (JSON.parse(row.tags) as (string | null)[]).filter((x): x is string => x !== null).sort() : [];
-  return { ...row, review_reasons: row.review_reasons ? (JSON.parse(row.review_reasons) as string[]) : [], tags, order: orders.get(row.id) ?? null, app_payment: apps.get(row.id) ?? null };
+  return { ...row, review_reasons: row.review_reasons ? (JSON.parse(row.review_reasons) as string[]) : [], tags, order: orders.get(row.id) ?? null, possible_receipts: receipts.get(row.id) ?? [], app_payment: apps.get(row.id) ?? null };
 }
 
 export async function getTransaction(db: SqlDriver, id: string): Promise<TransactionView | undefined> {
   const rows = await db.all<TransactionRow>(`${TRANSACTION_SELECT} WHERE t.id = ?`, [id]);
-  return rows[0] ? toView(rows[0], await ordersFor(db, [id]), await appPaymentsFor(db, [id])) : undefined;
+  return rows[0] ? toView(rows[0], await ordersFor(db, [id]), await possibleReceiptsFor(db, [id]), await appPaymentsFor(db, [id])) : undefined;
 }
 
 export async function listTransactions(
@@ -285,8 +287,8 @@ export async function listTransactions(
     [...params, limit, opts.offset ?? 0],
   );
   const ids = rows.map((r) => r.id);
-  const [orders, apps] = [await ordersFor(db, ids), await appPaymentsFor(db, ids)];
-  return { total: totals[0]?.n ?? 0, sum_cents: totals[0]?.sum_cents ?? 0, rows: rows.map((r) => toView(r, orders, apps)) };
+  const [orders, receipts, apps] = [await ordersFor(db, ids), await possibleReceiptsFor(db, ids), await appPaymentsFor(db, ids)];
+  return { total: totals[0]?.n ?? 0, sum_cents: totals[0]?.sum_cents ?? 0, rows: rows.map((r) => toView(r, orders, receipts, apps)) };
 }
 
 export interface SyncRunView {

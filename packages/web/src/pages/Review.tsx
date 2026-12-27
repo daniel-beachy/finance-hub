@@ -4,9 +4,9 @@ import { Link, useSearchParams } from "react-router";
 import { api, type ReviewCounts, type ReviewItem } from "../api.ts";
 import { CheckIcon, FlagIcon } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice } from "../components/tx.tsx";
 import { money, shortDate, txLink } from "../lib/format.ts";
-import { type TransactionPatch, useCategories, useGet, useStatus, useUpdateTransaction } from "../lib/hooks.ts";
+import { useEdit, type TransactionPatch, useCategories, useGet, useStatus, useUpdateTransaction } from "../lib/hooks.ts";
 
 type Tab = "all" | "claude" | "flagged" | "recent";
 
@@ -71,6 +71,7 @@ export function Review() {
   const categories = useCategories();
   const update = useUpdateTransaction();
   const client = useQueryClient();
+  const edit = useEdit();
   const always = useMutation({
     mutationFn: (body: { key: string; label: string; on: boolean }) => api<{ always: AlwaysMerchant[] }>("/api/review/always", body),
     onSettled: () => client.invalidateQueries(),
@@ -258,7 +259,7 @@ export function Review() {
                     <span className="num w-12 shrink-0 text-xs text-faint">{shortDate(t.posted_date, today)}</span>
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2 block break-words font-medium sm:truncate" title={t.label}>{t.label}</span>
-                      {!active && t.order && <OrderLine order={t.order} />}
+                      {!active && t.order && !t.order.in_note && <OrderLine order={t.order} />}
                       {!active && t.app_payment && <AppPaymentLine payment={t.app_payment} />}
                       {t.note && <span className="block text-xs text-muted">{t.note}</span>}
                       {!active && t.claude_note && !done && <span className="block truncate text-xs text-accent">Claude: {t.claude_note}</span>}
@@ -283,6 +284,14 @@ export function Review() {
                           {accountLabel(t)} · {t.description_raw}
                         </p>
                         {t.order && <OrderItems order={t.order} today={today} className="mt-2" />}
+                        {t.possible_receipts.length > 0 && (
+                          <ReceiptChoice
+                            receipts={t.possible_receipts}
+                            today={today}
+                            className="mt-2"
+                            onPick={(id) => edit.mutate({ path: `/api/receipts/${id}/link`, body: { transaction_id: t.id }, message: "Receipt linked" })}
+                          />
+                        )}
                         {t.app_payment && <AppPaymentBox payment={t.app_payment} today={today} className="mt-2" />}
                         <p className="mt-1.5 text-ink">
                           {history.count === 0 ? (

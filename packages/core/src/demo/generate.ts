@@ -318,6 +318,7 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   // Size and familiarity are judged over the last 45 days of the data.
   await setSetting(db, "review_since", addDays(asOf, -45));
   await buildOrders(db, seed, stamp);
+  await buildReceipts(db, asOf, stamp);
   await buildVenmo(db, seed, stamp, asOf);
   await settle({ db, now: () => new Date(stamp), newId });
   // Claude's daily run has read everything but the last day's charges.
@@ -781,6 +782,23 @@ async function buildOrders(db: SqlDriver, seed: number, stamp: string): Promise<
     });
   }
   await saveOrders({ db, newId, now: () => new Date(stamp) }, { store: "Rivermart", merchant_key: "RIVERMART", orders, refunds: { retail: null, digital: null } }, null);
+}
+
+/** Two receipts: one whose charge is plain, and one that fits two equal charges, so Review asks. */
+async function buildReceipts(db: SqlDriver, asOf: string, stamp: string): Promise<void> {
+  const receipts: { id: string; store: string; key: string; ref: string; daysAgo: number; total: number; mask: string | null; items: [name: string, quantity: number, cents: number][] }[] = [
+    { id: "receipt-laptop", store: "Volt Electronics", key: "VOLT ELECTRONICS", ref: "VE-20418", daysAgo: 23, total: 189_900, mask: null, items: [["Laptop, 14 inch, silver", 1, 174_900], ["USB-C dock", 1, 8_900]] },
+    { id: "receipt-pizza", store: "Blue Door Pizza", key: "BLUE DOOR PIZZA", ref: "0117", daysAgo: 12, total: 4_250, mask: null, items: [["Large margherita", 1, 2_400], ["Garden salad", 1, 1_100]] },
+  ];
+  for (const r of receipts) {
+    await db.run(
+      `INSERT INTO orders (id, store, merchant_key, order_ref, kind, ordered_on, card_mask, gift_card, total_cents, source, updated_at) VALUES (?, ?, ?, ?, 'retail', ?, ?, 0, ?, 'receipt', ?)`,
+      [r.id, r.store, r.key, r.ref, addDays(asOf, -r.daysAgo), r.mask, r.total, stamp],
+    );
+    for (const [n, [name, quantity, cents]] of r.items.entries()) {
+      await db.run("INSERT INTO order_items (id, order_id, line, name, quantity, total_cents, shipment) VALUES (?, ?, ?, ?, ?, ?, 0)", [`${r.id}:${n}`, r.id, n, name, quantity, cents]);
+    }
+  }
 }
 
 /** Month-end balances for every account, plus one on the final day. */

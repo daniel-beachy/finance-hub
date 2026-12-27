@@ -11,7 +11,7 @@ import { SPLIT_CHANGED } from "./sync/handWork.ts";
  */
 
 /** Duplicate charges are an M6 alert, not a reason here. */
-export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual" | "asked" | "question" | "overlap" | "split_changed";
+export type ReviewReason = "uncategorized" | "large" | "unfamiliar" | "unusual" | "asked" | "question" | "overlap" | "split_changed" | "receipt";
 
 /** Merchants Dan always wants to see, by normalized key (setting `review_always`). */
 export interface AlwaysReviewMerchant {
@@ -68,6 +68,9 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
   // A charge whose order is known already says what was bought, so there's nothing to ask.
   const explained = new Set((await db.all<{ transaction_id: string }>("SELECT transaction_id FROM order_matches WHERE confidence = 'exact'")).map((m) => m.transaction_id));
 
+  // A receipt fits this charge and another one as well, so someone has to say which.
+  const unclear = new Set((await db.all<{ transaction_id: string }>("SELECT transaction_id FROM receipt_rivals")).map((r) => r.transaction_id));
+
   const seen = new Map<string, number[]>();
   const updates: [string, string | null][] = [];
   const reopen: string[] = [];
@@ -107,6 +110,7 @@ export async function refreshReviewQueue(db: SqlDriver, since?: string): Promise
     if (row.overlap) why.push("overlap");
     // Set by a sync when the bank changed the amount of a split charge; it can't be worked out again, so it stays.
     if (row.review_reasons?.includes(`"${SPLIT_CHANGED}"`)) why.push("split_changed");
+    if (unclear.has(row.id)) why.push("receipt");
     const next = why.length ? JSON.stringify(why) : null;
     if (next) queued++;
     if (next !== row.review_reasons) updates.push([row.id, next]);

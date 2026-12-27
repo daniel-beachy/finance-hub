@@ -4,9 +4,9 @@ import type { AccountView, TransactionPage, TransactionView } from "../api.ts";
 import { FlagIcon, SearchIcon } from "../components/icons.tsx";
 import { RuleEditor } from "../components/rules.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { Amount, accountLabel, CategorySelect, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice } from "../components/tx.tsx";
 import { localDay, money, shortDate } from "../lib/format.ts";
-import { useCategories, useCategorizeMany, useDebounced, useGet, useStatus, useTransferEdit, useUpdateTransaction } from "../lib/hooks.ts";
+import { useCategories, useCategorizeMany, useDebounced, useEdit, useGet, useStatus, useTransferEdit, useUpdateTransaction } from "../lib/hooks.ts";
 
 const PAGE = 50;
 const TRANSFER_LABEL: Record<string, string> = {
@@ -295,6 +295,7 @@ function Row({
   const flagged = tx.flag === "suspicious" || tx.flag === "disputed";
   const [ruling, setRuling] = useState(false);
   const transfer = useTransferEdit();
+  const edit = useEdit();
   useEffect(() => {
     if (!open) setRuling(false);
   }, [open]);
@@ -308,7 +309,7 @@ function Row({
         <span className="block truncate">
           {tx.label} <Marks tx={tx} />
         </span>
-        {tx.order && <OrderLine order={tx.order} />}
+        {tx.order && !tx.order.in_note && <OrderLine order={tx.order} />}
         {tx.app_payment && <AppPaymentLine payment={tx.app_payment} />}
         {tx.note && <span className="block truncate text-xs text-muted">{tx.note}</span>}
       </button>
@@ -326,6 +327,14 @@ function Row({
           </button>
           <p className="text-xs text-muted lg:col-span-2">{filedBy(tx, today)}</p>
           {tx.order && <OrderItems order={tx.order} today={today} className="lg:col-span-2" />}
+          {tx.possible_receipts.length > 0 && (
+            <ReceiptChoice
+              receipts={tx.possible_receipts}
+              today={today}
+              className="lg:col-span-2"
+              onPick={(id) => edit.mutate({ path: `/api/receipts/${id}/link`, body: { transaction_id: tx.id }, message: "Receipt linked" })}
+            />
+          )}
           {tx.app_payment && <AppPaymentBox payment={tx.app_payment} today={today} className="lg:col-span-2" />}
           {tx.transfer_peer_id && (
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] lg:col-span-2">

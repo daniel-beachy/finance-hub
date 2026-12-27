@@ -1,6 +1,6 @@
 import initSqlJs from "sql.js";
 import { describe, expect, it } from "vitest";
-import { createWasmDriver, generateDemoData, listFindings, migrate } from "../src/index.ts";
+import { createWasmDriver, generateDemoData, listFindings, listReceipts, migrate } from "../src/index.ts";
 
 async function build(seed: number): Promise<{ bytes: Uint8Array; transactions: number }> {
   const SQL = await initSqlJs();
@@ -50,5 +50,16 @@ describe("synthetic data", () => {
     const tax = (await listFindings(db, to)).filter((f) => f.created_by?.startsWith("watcher:") && f.kind === "tax");
     expect([...new Set(tax.map((f) => f.created_by))].sort()).toEqual(["watcher:contribution_room", "watcher:harvest", "watcher:withholding"]);
     for (const f of tax) expect(f.sources.some((s) => s.startsWith("IRS ")), f.title).toBe(true);
+  });
+
+  it("shows a receipt on its charge, and one that waits for an answer", async () => {
+    const SQL = await initSqlJs();
+    const db = createWasmDriver(new SQL.Database());
+    await migrate(db);
+    await generateDemoData(db);
+    expect((await listReceipts(db)).receipts.map((r) => [r.store, r.status, r.charges.length])).toEqual([
+      ["Blue Door Pizza", "unsure", 2],
+      ["Volt Electronics", "matched", 1],
+    ]);
   });
 });
