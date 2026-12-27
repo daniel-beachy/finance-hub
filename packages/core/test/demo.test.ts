@@ -59,10 +59,11 @@ describe("synthetic data", () => {
     const { to } = await generateDemoData(db);
     const found = (await listFindings(db, to)).filter((f) => f.created_by?.startsWith("watcher:") && f.kind === "subscription");
     expect(found.map((f) => f.title).sort()).toEqual([
+      "Fiberline goes up from $70 to $79 on Nov 21",
       "Pageturner Audio went from a $1 first price to $14.95",
       "Streamly went up from $15.99 to $17.99 a month",
       "Trailhead Maps renews around Nov 28 for about $36",
-      "Two Tunebox subscriptions: $10.99 a month on Harbor Rewards Card and $10.99 a month on Summit Travel Card",
+      "Two Tunebox subscriptions at $10.99 a month, on Harbor Rewards Card and Summit Travel Card",
     ]);
   });
 

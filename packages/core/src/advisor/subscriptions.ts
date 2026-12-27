@@ -117,7 +117,11 @@ function twice([a, b]: [Sub, Sub], today: string): Watched {
   return {
     key: `double:${[a.id, b.id].sort().join(":")}`,
     kind: "subscription",
-    title: oneCard ? `Two ${a.label} subscriptions at ${priceOf(a)}, both on ${a.account_name}` : `Two ${a.label} subscriptions: ${priceOf(a)} on ${a.account_name} and ${priceOf(b)} on ${b.account_name}`,
+    title: oneCard
+      ? `Two ${a.label} subscriptions at ${priceOf(a)}, both on ${a.account_name}`
+      : priceOf(a) === priceOf(b)
+        ? `Two ${a.label} subscriptions at ${priceOf(a)}, on ${a.account_name} and ${b.account_name}`
+        : `Two ${a.label} subscriptions: ${priceOf(a)} on ${a.account_name} and ${priceOf(b)} on ${b.account_name}`,
     detail: `They last charged on ${shortDay(a.dates.at(-1)!, today)} and ${shortDay(b.dates.at(-1)!, today)}. The second has been charging since ${shortDay(b.dates[0]!, today)}.`,
     action: `Need both? If not, cancel one: the next charges are due around ${shortDay(a.next, today)} and ${shortDay(b.next, today)}. If they're for two people, dismiss this.`,
     sure: "The charges are certain. Whether it's one too many isn't: two people's own accounts look the same.",

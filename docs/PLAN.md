@@ -1176,6 +1176,14 @@ Accepted when:
 - The weekly brief on real data names at least one concrete move with its yearly value in dollars, or says honestly there was none.
 - A cancellation draft is waiting in Gmail for a subscription Dan says he doesn't use.
 
+Status (2026-12-27, F10): the subscription findings are built (`advisor/subscriptions.ts`, `trials.ts`, `services.ts`, `prices.ts`, `renewals.ts`). The cash, savings-rate and spending watchers and the cancellation draft are not.
+- **The same one twice:** two active series of one merchant that charge side by side, on two of one person's cards, or on one card at one price. Quiet when the cards belong to two people, when both charge on the same day of one card (two people who joined together), when one card took over from the other, and for a company that bills for many things. Detection now tells two equal monthly charges on one card apart (`twinRuns` in `recurring.ts`); before, neither showed as recurring.
+- **Two for the same job:** music, cloud storage, VPNs, password managers, audiobooks and AI assistants, read from the names (`SERVICE_KINDS` in `services.ts`). Low priority. Video is left out: each service has its own shows.
+- **Trials that turned paid:** a low first price, then at least twice as much. A free trial leaves no charge, so it only shows as a new subscription.
+- **Price increases:** `stepKind` in `recurring.ts`. A list price that gains up to 12% and stops looking like one is tax: quiet. A subscription that jumps by 40% to 100% is more likely a bigger plan: listed under "Not watched", not raised. A notice of the new price overrides both.
+- **Yearly renewals:** two charges a year apart are enough now; a series takes three, which is more history than most banks send.
+- Nothing claims a subscription is unused, because charges can't show it. Tests: `test/subscriptions.test.ts`, each case with its look-alikes.
+
 #### M14: Fetch sessions (documents without the chore)
 
 The To fetch list (M8's manual tasks) gains the site, the page and the file it expects. A session Dan starts ("fetch my documents", or a button in the brief):
