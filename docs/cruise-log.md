@@ -138,6 +138,10 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 21:06 UTC | lock | F7
 
+2026-12-27 21:14 UTC | done | F7 | Every cited IRS page opened again and every amount compared: all right, table in docs/PLAN.md (M11). The engine also matches all 2,060 rows of the 2026 Tax Table. Four things fixed: a pre-tax saving counted on 401(k) catch-up money that may have to be Roth; qualified dividends entered without the total counted as none; two findings said more than their source; links to IRS files that change each year. The demo shows withholding, contribution room and a loss to harvest (tested). Advisor page seen at 1440, 1024 and 375 px, light and dark. No migration. Not checked: the 2026 capital gains worksheet, which isn't out. Published. Subagents: none
+
+2026-12-27 21:14 UTC | lock | F8
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -158,3 +162,5 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27, F5:** the Plan asks for student loan interest only if a student loan is among the accounts and the income leaves something to deduct. Typing an amount on the page says the loan qualifies and isn't from a relative; the note under the field says so. The merged branch `claude/wip-F5` can be deleted by hand.
 - **2026-12-27, F6:** ESPP sales need four figures from Form 3922 (the market price when the offering began and on the purchase day, the discount, the price paid). Ask Claude to read a kept form and save them with `save_equity_grant`; the Plan says when they're missing. The merged branch `claude/wip-F6` can be deleted by hand.
 - **2026-12-27:** next in the queue is F7, the acceptance check, by a fresh run. Another run can take F8 meanwhile.
+- **2026-12-27, F7:** the tax estimate can go up a little after this update for a profile where someone entered qualified dividends but not the total: they counted as none before. To reverse: `ordinaryDividends` in `assess` (`packages/core/src/tax/federal.ts`).
+- **2026-12-27, F7:** from age 50 the 401(k) finding counts a tax saving only up to the ordinary limit, because catch-up money must be Roth for someone paid more than $150,000 by that employer the year before, and the hub doesn't check last year's pay. The merged branch `claude/wip-F7` can be deleted by hand.
