@@ -958,6 +958,7 @@ Cruise week fixes (from Dec 27, 2026; items in `docs/cruise-queue.md`):
 - **B2, parts of a split.** `followOriginal` (`sync/handWork.ts`) runs whenever a sync removes, returns, changes or posts a split charge: parts take its pending state, dates and `removed_at`, and a changed amount goes on the largest part. If no part can hold the difference, the split comes off. Both wait in Review with the reason `split_changed`, which a sync sets and only a review clears. Pending to posted and file to bank row share `moveHandWork`.
 - **B13 and B14, a year of pay.** `payroll.ts` adds signed lines within a kind, so corrections and refunds subtract; employer HSA money and other earnings labeled as a seed, lump sum or one-time payment count once unless the last two regular stubs both show them; on a shared pay day the stub with the higher year to date is the later one.
 - **R1, the retirement math.** `scripts/retirement-check.py` works it out again and compares; results and open points are in `docs/reviews/retirement-math.md`. Social Security now counts working years after 62.
+- **R2, the assumptions.** `scripts/retirement-assumptions.ts` switches them one at a time on the same 12 households; the table with sources is in the same review. The return and the spending matter most; the bond return is low for today's yields.
 
 ## 13. The advisor (M10 to M15)
 
