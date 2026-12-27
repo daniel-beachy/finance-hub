@@ -100,6 +100,14 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 18:37 UTC | lock | B19
 
+2026-12-27 18:40 UTC | done | B16 | A run gets every cursor from the newest run that saved it, and changes are counted from the last run that ended ok or quiet. Test failed before and passes now. Subagents: none
+
+2026-12-27 18:40 UTC | done | B17 | A bank disconnected on purpose isn't in Needs you; a snoozed finding whose date has come asks for a brief once, and the brief marks it. Tests failed before and pass now. Subagents: none
+
+2026-12-27 18:40 UTC | done | B18 | The benefits documents are read again on the first alert refresh of a new local year. The test fails without the fix, and covers the evening of December 31 in the west. Subagents: none
+
+2026-12-27 18:40 UTC | done | B19 | Reinvested dividends aren't ESPP purchases; an export covers the yearly award only from two weeks after the anniversary, or when it already has the new award. Tests failed before and pass now. Subagents: none
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -109,3 +117,4 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27:** the merged branches `claude/wip-B1`, `B2`, `B3`, `B4`, `B13` and `R1` are still on GitHub: deleting a branch is refused from the cloud (403). Everything on them is in `main`, so they can be deleted by hand. Later runs: a `wip` branch whose item is `done` is one of these, not unfinished work.
 - **2026-12-27, R3, defaults you might change** (none changed; effects are for the middle of 12 made-up households): bonds at 2.5% to 3% instead of 1.5%, in line with today's inflation-protected Treasuries (about 1 year sooner); spending that falls 1% a year in retirement, as studies find (about 3 years sooner); 10,000 simulated lives instead of 1,000 (the chance rises about 2 points, and the earliest age by up to a year sooner, but the search takes about ten times as long). Going the other way: make sure retirement spending includes health insurance before 65 and Medicare after.
 - **2026-12-27, R3:** the chance and the earliest age on the Plan page can change after this update. Retiring earlier than the profile's age now earns a smaller benefit, retiring later a larger one. To reverse: `benefitsByRetirementAge` and `tried` in `runProjection` (`packages/core/src/plan.ts`).
+- **2026-12-27:** every bug in the code review list (B1 to B23) is done. The merged branches `claude/wip-R2`, `R3`, `B5`, `B6`, `B7`, `B9`, `B11` and `B16` can be deleted by hand too. An outage alert dismissed before this update shows once more, because alerts now belong to one outage each. Next in the queue is F2.
