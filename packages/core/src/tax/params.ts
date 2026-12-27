@@ -41,9 +41,11 @@ export interface TaxParams {
   medicare: { rate: number };
   additionalMedicare: { rate: number; threshold: ByStatus; employerWithholdingThreshold: number };
   supplementalWithholding: { rate: number; overMillionRate: number; millionThreshold: number };
-  retirementPlans: { electiveDeferral: number; catchUp50: number; catchUp60to63: number; annualAdditions: number };
+  retirementPlans: { electiveDeferral: number; catchUp50: number; catchUp60to63: number; annualAdditions: number; cite: string };
   ira: { limit: number; catchUp50: number };
-  hsa: { selfOnly: number; family: number };
+  hsa: { selfOnly: number; family: number; cite: string };
+  /** When owing at filing brings a penalty for paying too little during the year. */
+  underpayment: { owedUnder: number; shareOfThisYear: number; shareOfLastYear: number; shareOfLastYearHighIncome: number; highIncomeAgi: ByStatus };
   earlyDistribution: { rate: number; age: number };
   socialSecurityBenefits: { maxTaxableShare: number };
   unverified: string[];

@@ -162,6 +162,16 @@
     "family": 8750
   },
 
+  "underpayment": {
+    "source": "https://www.irs.gov/pub/irs-pdf/f1040es.pdf",
+    "cite": "IRS Form 1040-ES (2026), General Rule and Higher income taxpayers: no penalty when less than this is owed after withholding, or when withholding and payments reach the smaller of the share of this year's tax or the share of last year's; the higher share of last year's applies above the AGI shown. That withholding counts as paid in four equal parts is in the Instructions for Form 2210, line 11.",
+    "owedUnder": 1000,
+    "shareOfThisYear": 0.9,
+    "shareOfLastYear": 1,
+    "shareOfLastYearHighIncome": 1.1,
+    "highIncomeAgi": { "mfj": 150000, "single": 150000, "hoh": 150000, "mfs": 75000 }
+  },
+
   "earlyDistribution": {
     "source": "https://www.irs.gov/taxtopics/tc558",
     "cite": "IRS Topic 558; IRC 72(t): additional tax on the taxable part of a distribution taken before this age. Used by the retirement projection only.",

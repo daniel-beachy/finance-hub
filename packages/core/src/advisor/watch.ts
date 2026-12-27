@@ -4,10 +4,12 @@ import { getSetting, setSetting } from "../db/seed.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
 import { anniversaryCreditsDetector } from "./anniversaryCredits.ts";
 import { benefitsDetector } from "./benefits.ts";
+import { contributionRoomDetector } from "./contributionRoom.ts";
 import { giftMatchesDetector } from "./giftMatches.ts";
 import { renewalsDetector } from "./renewals.ts";
 import { taxDatesDetector } from "./taxDates.ts";
 import type { Detector, Watched } from "./types.ts";
+import { withholdingDetector } from "./withholding.ts";
 
 /**
  * The advisor's watchers (docs/PLAN.md section 13, M11): plain code that looks
@@ -15,7 +17,15 @@ import type { Detector, Watched } from "./types.ts";
  * findings it raised in line with the data. They run with the alerts, after
  * every sync, import and edit.
  */
-export const DETECTORS: readonly Detector[] = [benefitsDetector, anniversaryCreditsDetector, renewalsDetector, taxDatesDetector, giftMatchesDetector];
+export const DETECTORS: readonly Detector[] = [
+  benefitsDetector,
+  anniversaryCreditsDetector,
+  renewalsDetector,
+  taxDatesDetector,
+  withholdingDetector,
+  contributionRoomDetector,
+  giftMatchesDetector,
+];
 
 /** `created_by` of the findings a detector owns. Findings anyone else made are never touched. */
 const ownerName = (d: Detector) => `watcher:${d.name}`;

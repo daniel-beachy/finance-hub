@@ -322,8 +322,9 @@ export async function generateDemoData(db: SqlDriver, options: DemoOptions = {})
   await settle({ db, now: () => new Date(stamp), newId });
   // Claude's daily run has read everything but the last day's charges.
   await db.run("UPDATE transactions SET checked_at = ?, checked_category_id = category_id WHERE pending = 0 AND posted_date < ?", [stamp, addDays(asOf, -1)]);
-  await buildAdvisor(db, asOf, newId);
   if (options.payStubs !== false) await buildPaychecks(db, newId, stamp);
+  // Last, so the watchers see everything above.
+  await buildAdvisor(db, asOf, newId);
 
   return { accounts: ACCOUNTS.length + 2, transactions: txs.length, from: start, to: asOf };
 }
@@ -853,7 +854,6 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
     );
   }
 
-  const year = asOf.slice(0, 4);
   const findings: { key: string; kind: string; title: string; detail: string; action: string; priority: string; due_on?: string; value_cents?: number; owner?: string; status: string; sources?: string[]; day: number }[] = [
     {
       key: "fraud:clearwave:dup",
@@ -876,18 +876,6 @@ async function buildAdvisor(db: SqlDriver, asOf: string, newId: () => string): P
       priority: "low",
       status: "new",
       sources: ["Everyday Checking balances", "Spending, last 3 months"],
-      day: -2,
-    },
-    {
-      key: `tax:roth:${year}`,
-      kind: "tax",
-      title: "Room left in Jordan's Roth IRA for this year",
-      detail: "Jordan has put in $6,000 of the $7,500 limit; contributions for this year are allowed until mid-April.",
-      action: "Decide by April whether to add the last $1,500.",
-      priority: "low",
-      due_on: `${Number(year) + 1}-04-15`,
-      value_cents: 150_000,
-      status: "new",
       day: -2,
     },
     {

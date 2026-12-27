@@ -1,4 +1,5 @@
 export * from "./advisor/watch.ts";
+export * from "./advisor/withholding.ts";
 export * from "./advisor.ts";
 export * from "./agentCheck.ts";
 export * from "./alerts.ts";
