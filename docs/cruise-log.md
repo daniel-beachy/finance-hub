@@ -66,6 +66,14 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 18:28 UTC | lock | B8
 
+2026-12-27 18:31 UTC | done | B7 | Investment activity is asked for from a month before it was last fetched, two years at most, and two years once for an account that is new or only has rows from a file. Remembered per account, so an outage of only the investment part is covered too. Migration 0023 is taken (accounts.investments_synced_at and positions_empty_on); the next one is 0024. Tests failed before and pass now. Subagents: none
+
+2026-12-27 18:31 UTC | done | B8 | A sync replaces the day's positions, and an account listed with nothing in it shows none, with its older days kept as history; one the answer leaves out keeps its positions. Tests failed before and pass now. Not looked at in a browser. Subagents: none
+
+2026-12-27 18:31 UTC | lock | B9
+
+2026-12-27 18:31 UTC | lock | B10
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
