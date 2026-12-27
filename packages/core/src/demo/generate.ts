@@ -1034,4 +1034,6 @@ async function demoGifts(db: SqlDriver, asOf: string, newId: () => string): Prom
   );
   if (charges[0]) await add({ transaction_id: charges[0].id }, [0, { status: "declined" }]);
   if (charges[1]) await add({ transaction_id: charges[1].id });
+  // Nobody has edited anything yet, so there is nothing to undo.
+  await db.run("DELETE FROM changes");
 }
