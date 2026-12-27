@@ -117,8 +117,9 @@ async function stockExportTask(db: SqlDriver, today: string): Promise<ManualTask
     .sort((a, b) => b.date.localeCompare(a.date))[0];
   if (annual) {
     let anniversary = addYears(annual.date, 1);
-    // An anniversary already covered by an export taken after it moves to the next year.
-    while (lastDone && lastDone >= anniversary) anniversary = addYears(anniversary, 1);
+    // An export covers an anniversary once the portal shows the new award. One taken sooner that already has it
+    // moves the annual award's own date, so only the two weeks need checking here.
+    while (lastDone && lastDone >= addDays(anniversary, AWARD_SHOWS_AFTER_DAYS)) anniversary = addYears(anniversary, 1);
     const due = addDays(anniversary, AWARD_SHOWS_AFTER_DAYS);
     if (today >= due) {
       return { ...base, status: "due", due_since: due, next_due: null, why: `The yearly award (last one dated ${short(annual.date)}) should be in the portal by now.` };

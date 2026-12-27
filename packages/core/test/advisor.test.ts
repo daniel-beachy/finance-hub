@@ -125,6 +125,37 @@ describe("the chief of staff", () => {
   });
 });
 
+describe("what needs a brief", () => {
+  const decision = (day: string) => briefDecision(db, day, new Date(clock));
+
+  it("doesn't call a bank disconnected on purpose a sync problem", async () => {
+    await db.run("INSERT INTO connections (id, source, plaid_env, institution_name, status, last_synced_at, created_at) VALUES ('c', 'plaid', 'sandbox', 'Old Bank', 'removed', '2026-10-01T00:00:00Z', 'x')");
+    expect((await needsYou(db, "2026-12-10", new Date(clock))).filter((i) => i.source === "sync")).toEqual([]);
+    expect(await decision("2026-12-10")).toMatchObject({ needed: false, urgent: [] });
+    await db.run("UPDATE connections SET status = 'login_required'");
+    expect((await decision("2026-12-10")).urgent).toHaveLength(1);
+  });
+
+  it("asks for a brief when a snoozed finding comes back, once", async () => {
+    const f = await finding("card-credit");
+    await saveBrief(deps, { kind: "morning", text: "One thing.", finding_ids: [f.finding.id] });
+    await updateFinding(deps, f.finding.id, { status: "snoozed", snoozed_until: "2027-01-05" });
+    setDay("2027-01-04");
+    expect((await decision("2027-01-04")).needed).toBe(false);
+    setDay("2027-01-05");
+    const back = await decision("2027-01-05");
+    expect(back.needed).toBe(true);
+    expect(back.reasons.join()).toMatch(/1 new finding/);
+    await saveBrief(deps, { kind: "morning", text: "It's back.", finding_ids: [f.finding.id] });
+    expect((await listFindings(db, "2027-01-05"))[0]).toMatchObject({ status: "briefed" });
+    expect((await decision("2027-01-05")).needed).toBe(false);
+    // One still snoozed isn't touched by a brief that names it.
+    await updateFinding(deps, f.finding.id, { status: "snoozed", snoozed_until: "2027-02-01" });
+    await saveBrief(deps, { kind: "weekly", text: "Later.", finding_ids: [f.finding.id] });
+    expect(await listFindings(db, "2027-01-05")).toEqual([]);
+  });
+});
+
 describe("runs, notes and the run's context", () => {
   it("records runs with usage and cursors, and gives the next run its last cursors", async () => {
     const run = await startRun(deps, { kind: "morning", trigger: "schedule", usage_pct: 41.5 });
@@ -135,6 +166,22 @@ describe("runs, notes and the run's context", () => {
     const ctx = await advisorContext(db, new Date(clock), "morning");
     expect(ctx.last_run).toMatchObject({ id: run.id, status: "quiet", cursors: { gmail: "2026-12-10T14:00:00Z" } });
     expect((await advisorContext(db, new Date(clock), "weekly")).last_run).toBeNull();
+  });
+
+  it("keeps every cursor and what's still unread through a failed run", async () => {
+    const good = await startRun(deps, { kind: "morning" });
+    await finishRun(deps, { run_id: good.id, status: "ok", cursors: { gmail: "g1", calendar: "c1" } });
+    const partly = await startRun(deps, { kind: "morning" });
+    await finishRun(deps, { run_id: partly.id, status: "quiet", cursors: { gmail: "g2" } });
+    const failed = await startRun(deps, { kind: "morning" });
+    await finishRun(deps, { run_id: failed.id, status: "failed" });
+    const other = await startRun(deps, { kind: "weekly" });
+    await finishRun(deps, { run_id: other.id, status: "ok", cursors: { calendar: "not this one" } });
+
+    const ctx = await advisorContext(db, new Date(clock), "morning");
+    expect(ctx.last_run).toMatchObject({ id: failed.id, status: "failed", cursors: { gmail: "g2", calendar: "c1" } });
+    // What changed is counted from the last run that got through.
+    expect(ctx.changes_since_last_run.since).toBe(partly.started_at);
   });
 
   it("keeps Dan's notes until a run handles them", async () => {

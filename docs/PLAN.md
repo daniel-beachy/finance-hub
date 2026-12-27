@@ -968,6 +968,9 @@ Cruise week fixes (from Dec 27, 2026; items in `docs/cruise-queue.md`):
 - **B11 and B21, budgets.** A month's first own amount takes the default's rollover setting. `clear_month` (with the default) takes that month's own amount off in the same undoable edit; the page sends it for "Every month".
 - **B12, waits inside a transaction.** File fingerprints are worked out before the import's transaction opens. `db/driver.ts` says why nothing in one may wait on anything but the database.
 - **B22, the rule form.** `ruleFrom` (`components/rules.tsx`) reads the form and names any field it can't read; Save stays off until it's fixed.
+- **B16 and B17, runs and briefs.** `advisor_context` gives each cursor from the newest run of its kind that saved it, and counts changes from the last run that ended ok or quiet. A snoozed finding whose date has come counts as new for a brief. A bank disconnected on purpose isn't a sync problem.
+- **B18, a new plan year.** `refreshPlanYear` (`benefits.ts`) runs with the alerts and reads the benefits documents again when the local year has changed (setting `benefits_year`).
+- **B19, stock.** Reinvested dividends aren't ESPP purchases, and an export covers the yearly award only once the portal shows it, two weeks after the anniversary.
 
 ## 13. The advisor (M10 to M15)
 

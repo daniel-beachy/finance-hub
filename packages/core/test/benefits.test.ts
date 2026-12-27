@@ -11,12 +11,51 @@ import {
   readEnrollment,
   readSpd,
   recordBenefitUse,
+  refreshAlerts,
   saveBenefit,
   undo,
 } from "../src/index.ts";
 import { makeDeps } from "./helpers.ts";
 
 // Every name, employer and number here is made up.
+
+describe("a new plan year", () => {
+  const me = "owner-1";
+  const spouse = "owner-2";
+
+  it("switches over on January 1 in local time, with nothing imported", async () => {
+    const { deps } = await makeDeps(undefined);
+    deps.documents = memoryStore();
+    let clock = "2026-11-20T20:00:00Z";
+    deps.now = () => new Date(clock);
+    await deps.db.run("INSERT INTO owners (id, name) VALUES (?, ?)", [spouse, "Jordan Sample"]);
+    await importDocument(deps, { name: "spd.pdf", bytes: pdf(SPD) });
+    const thisYear = ENROLLMENT.replaceAll("01/01/2027", "01/01/2026").replace("11/16/2026", "11/16/2025");
+    // Next year's enrollment drops Jordan from vision.
+    const nextYear = ENROLLMENT.replace(/  Jordan B Sample {2,}Yes\n  Effective Date: 01\/01\/2027\n/, "");
+    expect(nextYear).not.toBe(ENROLLMENT);
+    await importDocument(deps, { name: "2026.pdf", bytes: pdf(thisYear) });
+    await importDocument(deps, { name: "2027.pdf", bytes: pdf(nextYear) });
+    const glasses = async (day: string) => (await listBenefits(deps.db, day, { person: spouse })).filter((b) => b.name === "Glasses and contacts" && b.status === "active").length;
+    await refreshAlerts(deps);
+    expect(await glasses("2026-12-10")).toBe(1);
+    // Late on December 31 in the west it's already January in UTC.
+    const zone = process.env.TZ;
+    process.env.TZ = "America/Los_Angeles";
+    try {
+      clock = "2027-01-01T03:00:00Z";
+      await refreshAlerts(deps);
+      expect(await glasses("2026-12-31")).toBe(1);
+      clock = "2027-01-01T12:00:00Z";
+      await refreshAlerts(deps);
+      expect(await glasses("2027-02-01")).toBe(0);
+      expect((await listBenefits(deps.db, "2027-02-01", { person: me })).some((b) => b.name === "Glasses and contacts")).toBe(true);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+});
 
 /** Pieces of a corporate Summary Plan Description, the way `pdftotext -layout` prints them. */
 const SPD = `Contoso Widgets 2026 Summary Plan Description

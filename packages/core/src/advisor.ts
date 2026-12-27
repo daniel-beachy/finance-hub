@@ -467,7 +467,7 @@ const toBrief = (r: Row): Brief => ({ ...(r as unknown as Brief), finding_ids: j
 
 /**
  * Save today's morning or weekly brief (a second save the same day replaces it).
- * New findings it carries become "briefed", so the next run knows Dan has seen them.
+ * New findings it carries, and snoozed ones whose date has come, become "briefed", so the next run knows Dan has seen them.
  */
 export async function saveBrief(deps: Deps, input: { kind?: unknown; date?: unknown; text?: unknown; finding_ids?: unknown; run_id?: unknown }): Promise<Brief> {
   const kind = oneOf(input.kind, ["morning", "weekly"] as const, "kind");
@@ -489,7 +489,7 @@ export async function saveBrief(deps: Deps, input: { kind?: unknown; date?: unkn
       await deps.db.run("INSERT INTO briefs (id, kind, date, text, finding_ids, run_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)", [id, kind, date, body, JSON.stringify(findingIds), runId, now]);
     }
     for (const f of findingIds) {
-      await deps.db.run("UPDATE findings SET status = 'briefed', updated_at = ? WHERE (id = ? OR key = ?) AND status = 'new'", [now, f, f]);
+      await deps.db.run("UPDATE findings SET status = 'briefed', updated_at = ? WHERE (id = ? OR key = ?) AND (status = 'new' OR (status = 'snoozed' AND snoozed_until <= ?))", [now, f, f, localDate(deps.now())]);
     }
     return toBrief((await first<Row>(deps.db, "SELECT * FROM briefs WHERE id = ?", [id]))!);
   });
@@ -613,7 +613,8 @@ export async function needsYou(db: SqlDriver, today: string, now: Date): Promise
   for (const c of await listConnections(db)) {
     const stale = c.last_synced_at && now.getTime() - Date.parse(c.last_synced_at) > 2 * 86400_000;
     if (c.status === "ok" && !stale) continue;
-    if (c.source !== "plaid") continue;
+    // Disconnected on purpose: nothing to fix.
+    if (c.source !== "plaid" || c.status === "removed") continue;
     items.push({
       id: `sync:${c.id}`,
       source: "sync",
@@ -683,7 +684,7 @@ export async function briefDecision(db: SqlDriver, today: string, now: Date, ite
   const last = await first<{ date: string; kind: string }>(db, "SELECT date, kind FROM briefs ORDER BY date DESC, created_at DESC LIMIT 1");
   const briefedToday = !!(await first(db, "SELECT 1 AS n FROM briefs WHERE kind = 'morning' AND date = ?", [today]));
   const urgent = list.filter((i) => i.priority === "urgent");
-  const fresh = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM findings WHERE owner = 'dan' AND status = 'new'");
+  const fresh = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM findings WHERE owner = 'dan' AND (status = 'new' OR (status = 'snoozed' AND snoozed_until <= ?))", [today]);
   const dueSoon = list.filter((i) => i.due_on && i.due_on <= plusDays(today, 3));
   const reasons: string[] = [];
   if (urgent.length) reasons.push(`${urgent.length} urgent item${urgent.length === 1 ? "" : "s"}`);
@@ -703,6 +704,12 @@ async function changesSince(db: SqlDriver, since: string) {
   };
 }
 
+/** Where each feed was last read up to: every cursor from the newest finished run of this kind that saved it. */
+async function latestCursors(db: SqlDriver, kind: RunKind): Promise<Record<string, string>> {
+  const rows = await db.all<{ cursors: string | null }>("SELECT cursors FROM agent_runs WHERE kind = ? AND finished_at IS NOT NULL ORDER BY started_at, rowid", [kind]);
+  return Object.assign({}, ...rows.map((r) => json<Record<string, string>>(r.cursors, {})));
+}
+
 /**
  * Everything a run needs in one call: its last run (cursors and all), what changed
  * since, Needs you and whether a brief is needed, open findings, what the hub knows
@@ -711,7 +718,14 @@ async function changesSince(db: SqlDriver, since: string) {
 export async function advisorContext(db: SqlDriver, now: Date, kind: RunKind) {
   const today = localDate(now);
   const last = (await db.all<Row>("SELECT * FROM agent_runs WHERE kind = ? AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1", [kind])).map(toRun)[0] ?? null;
-  const since = last?.started_at ?? new Date(now.getTime() - 7 * 86400_000).toISOString();
+  // A run that failed, or that read only one feed, leaves the other cursors where an earlier run put them.
+  if (last) last.cursors = await latestCursors(db, kind);
+  const done = await first<{ started_at: string }>(
+    db,
+    "SELECT started_at FROM agent_runs WHERE kind = ? AND status IN ('ok', 'quiet') AND finished_at IS NOT NULL ORDER BY started_at DESC LIMIT 1",
+    [kind],
+  );
+  const since = done?.started_at ?? new Date(now.getTime() - 7 * 86400_000).toISOString();
   const items = await needsYou(db, today, now);
   return {
     today,
