@@ -41,6 +41,8 @@ export const RECURRING_RULES = {
   amountTolerance: 0.15,
   /** A merchant whose every charge keeps the cadence is a bill even when the amount varies, up to this ratio. */
   billSpread: 3,
+  /** With two of the same subscription on one card, each charges this close to its own day of the month. */
+  twinDays: 3,
 } as const;
 
 /** Categories whose recurring charges are subscriptions rather than bills. */
@@ -86,7 +88,8 @@ export interface DetectedSeries {
   next_expected_date: string;
 }
 
-const days = (from: string, to: string): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
+/** Days from one date to another. */
+export const daysBetween = (from: string, to: string): number => Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 
 /** A date plus whole months, the day held where the month allows. */
 export function addMonths(date: string, months: number): string {
@@ -132,7 +135,7 @@ function runAt(charges: Charge[], c: Cadence): Charge[] | null {
   const runs: Charge[][] = [];
   let run = [charges[0]!];
   for (const charge of charges.slice(1)) {
-    const gap = days(run[run.length - 1]!.date, charge.date);
+    const gap = daysBetween(run[run.length - 1]!.date, charge.date);
     if (gap < lo) return null;
     if (gap <= hi) run.push(charge);
     else {
@@ -154,6 +157,26 @@ function bestRun(charges: Charge[]): { cadence: Cadence; kept: Charge[] } | null
     if (kept && (!best || kept.length > best.kept.length)) best = { cadence: c, kept };
   }
   return best;
+}
+
+/**
+ * Two monthly runs of one price on one account, taken apart by day of the
+ * month: the same subscription twice, or two people's. Together they keep no
+ * cadence, so without this neither would show. Every charge has to belong to
+ * one of the two. Runs half a month apart read as one charge every two weeks,
+ * because billing twice a month looks the same.
+ */
+function twinRuns(charges: Charge[], needed: number): { cadence: Cadence; kept: Charge[] }[] {
+  if (charges.length < needed * 2 + 1) return [];
+  const runs: Charge[][] = [];
+  for (const c of charges) {
+    const off = (run: Charge[]) => Math.abs(daysBetween(addMonths(run[0]!.date, run.length), c.date));
+    const near = runs.filter((r) => off(r) <= RECURRING_RULES.twinDays).sort((a, b) => off(a) - off(b))[0];
+    if (near) near.push(c);
+    else if (runs.length < 2) runs.push([c]);
+    else return [];
+  }
+  return runs.length === 2 && runs.every((r) => r.length >= needed) ? runs.map((kept) => ({ cadence: "monthly", kept })) : [];
 }
 
 const byDate = (a: Charge, b: Charge): number => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.id < b.id ? -1 : 1);
@@ -218,7 +241,9 @@ function seriesIn(charges: Charge[]): { cadence: Cadence; kept: Charge[] }[] {
   const out: { cadence: Cadence; kept: Charge[] }[] = [];
   for (const g of groups) {
     const run = bestRun(g);
-    if (run && run.kept.length >= needed) out.push(run);
+    if (run) {
+      if (run.kept.length >= needed) out.push(run);
+    } else out.push(...twinRuns(g, needed));
   }
   return out;
 }
@@ -270,6 +295,36 @@ export function detectSeries(charges: Charge[]): DetectedSeries[] {
     }
   }
   return out.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : a.account_id < b.account_id ? -1 : 1));
+}
+
+export const PRICE_RULES = {
+  /** A price is higher from this much on: cents, and share of the last one. Less is rounding or a tax rate. */
+  riseCents: 50,
+  riseShare: 0.02,
+  /** Up to this share on top of a list price can be sales tax. */
+  taxShare: 0.12,
+  /** From this many times the old price, a subscription more likely moved to a bigger plan (one person to a family) than went up. */
+  planRatio: 1.4,
+  /** And from this many times on, it's no longer a plan's step up but a first price that ended. */
+  planLimit: 2,
+} as const;
+
+/** Whether one price is worth calling higher than another. Sizes, not signed amounts. */
+export const isRise = (from: number, to: number): boolean => to - from >= Math.max(PRICE_RULES.riseCents, from * PRICE_RULES.riseShare);
+
+/** Whether a price looks like one a company sets ($9.99, $12.50, $30), not one with tax added. */
+const listPrice = (cents: number): boolean => cents % 10 === 9 || cents % 25 === 0 || cents % 100 === 95;
+
+/**
+ * What a step up in a steady charge most likely is: `rise`, the company's own;
+ * `tax`, when a list price got a tax's worth on top; `plan`, a subscription
+ * moved to a bigger plan; `none`, too small to matter. Sizes, not signed amounts.
+ */
+export function stepKind(from: number, to: number, isSubscription: boolean): "rise" | "tax" | "plan" | "none" {
+  if (!isRise(from, to)) return "none";
+  if (listPrice(from) && !listPrice(to) && to <= from * (1 + PRICE_RULES.taxShare)) return "tax";
+  if (isSubscription && to >= from * PRICE_RULES.planRatio && to < from * PRICE_RULES.planLimit) return "plan";
+  return "rise";
 }
 
 /** The status detection gives a series on `today`: ended once a whole cadence has passed with no charge. */

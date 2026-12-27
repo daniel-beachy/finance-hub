@@ -5,7 +5,7 @@ import { InvalidInput, NotFound } from "./errors.ts";
 import { type Actor, type EditResult, editRows } from "./mutations.ts";
 import { merchantLikeness } from "./orders/matchReceipts.ts";
 import { LABEL_SQL } from "./queries.ts";
-import type { Cadence, UpcomingCharge } from "./recurring.ts";
+import { type Cadence, isRise, type UpcomingCharge } from "./recurring.ts";
 import { day, fields, line, whole } from "./util/fields.ts";
 import { addDays } from "./util/money.ts";
 
@@ -34,13 +34,7 @@ export const BILL_RULES = {
   addedOnTop: 0.12,
   /** A series or an earlier charge is the same thing only if its price is within this many times the new one. */
   comparable: 2,
-  /** A price is higher from this much on: cents, and share of the last one. Less is rounding or a tax rate. */
-  riseCents: 50,
-  riseShare: 0.02,
 } as const;
-
-/** Whether one price is worth calling higher than another. Sizes, not signed amounts. */
-export const isRise = (from: number, to: number): boolean => to - from >= Math.max(BILL_RULES.riseCents, from * BILL_RULES.riseShare);
 
 export interface BillInput {
   /** Change this one; leave out to add one, or to change the one with the same payee, kind, due date and account. */

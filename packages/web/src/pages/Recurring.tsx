@@ -136,6 +136,8 @@ function Notices({ bills, today }: { bills: BillView[]; today: string }) {
 
 function SeriesList({ title, series, today, empty }: { title: string; series: RecurringView[]; today: string; empty: string }) {
   const [open, setOpen] = useState<string | null>(null);
+  /** Two of the same name are told apart by the account they charge. */
+  const shared = (s: RecurringView) => series.some((x) => x.id !== s.id && x.label === s.label);
   return (
     <Card title={title} action={series.length ? `${series.length}` : undefined}>
       {series.length === 0 ? (
@@ -159,6 +161,7 @@ function SeriesList({ title, series, today, empty }: { title: string; series: Re
                     {CADENCE[s.cadence]}
                     {s.status === "active" && s.next_expected_date && ` · next ${shortDate(s.next_expected_date, today)}`}
                     {s.status !== "active" && ` · ${s.status === "ended" ? "ended" : "ignored"}, last ${shortDate(s.last_date ?? "", today)}`}
+                    {shared(s) && s.account_name && ` · ${s.account_name}`}
                     {s.previous_amount_cents !== null && s.amount_cents < s.previous_amount_cents && ` · up from ${money(-s.previous_amount_cents)}`}
                   </span>
                 </span>
