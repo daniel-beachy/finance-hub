@@ -1,8 +1,28 @@
 # Checking the retirement math
 
-Whether the Plan page's retirement numbers can be trusted, from a second program written without looking at the first. Items R1 to R3 in `docs/cruise-queue.md`; R3 (the verdict and any further fixes) adds to this file.
+Whether the Plan page's retirement numbers can be trusted, from a second program written without looking at the first. Items R1 to R3 in `docs/cruise-queue.md`.
 
 Out of scope: the tax engine (yearly tax is taken from the hub's own `retirementYearTaxCents`, right or wrong), state tax, and house buying. Every household is made up.
+
+## Verdict (2026-12-27)
+
+**The numbers can be trusted as a planning guide, give or take about three years.** The arithmetic is right: a second program gets the same projection to the cent and the same chances within a point or so. The three real errors were all in the Social Security benefit fed into it, and are fixed. What's left is judgment about the future, and there the defaults lean cautious: with better-sourced ones, the earliest retirement age comes out about 2.5 years sooner.
+
+**Errors fixed**, each with a test that failed before:
+
+1. **Work after 62 was ignored** (R1).
+2. **The benefit didn't follow the retirement age.** Moving the "Retire at" slider, or searching for the earliest age, kept the benefit earned by working to the age in the profile. In the test, someone born in 1990 who stops at 45 was credited with working to 65, a benefit 30% too high. The earliest age came out too early for anyone whose profile says a later one. Now each age tried gets its own benefit.
+3. **The trust-fund cut skipped people who claim before 2034.** They kept the full benefit for life. Now it drops to 83% in 2034 for them too, and the Social Security card shows both amounts.
+
+**Limits that matter**
+
+- Returns: one point a year less on stocks and bonds means retiring about three years later. The page now says so under the chart.
+- Spending is taken as flat for life, and recent spending doesn't include health insurance that comes out of a paycheck.
+- Social Security claimed before retiring isn't counted until retirement. The assumptions under the card now say so.
+- For someone already past 60, the benefit estimate can run about 5% high (case B below).
+- A single percentage hides how much the first ten years decide. Retiring into a stretch like 1966 to 1975 costs about 25 points.
+
+**Not checked:** the tax engine, state tax, house plans, a couple with two different ages or earnings records, and market history outside the US.
 
 ## R1: worked out again from scratch (2026-12-27)
 
@@ -70,7 +90,7 @@ SSA's figures are its own two worked examples (`packages/core/test/fixtures/ssa-
 3. **Case B differs by design, by 5%.** The hub moves past wages to the latest wage year; SSA stops at the year the person turns 60 and adds cost-of-living increases after. For someone under 60 the two are the same idea. For someone already past 60 the hub is too high whenever wages have outrun prices since: $4,395 against $4,187 a month in SSA's example (born 1960, 2021 to 2026).
 4. **The year-by-year path runs above a typical outcome.** At a 70/30 mix the average real return is 3.95% a year and the median is about 3.3%. For the "Steady saver" the path reaches $1,893,661 at 65; growing at the median return it would reach $1,656,978. The Plan page is not misled by this: its line, "Likely at" figure and bands come from the simulation. It uses the path only to say when money runs out "at average returns". Anything else that quotes the path (Claude, through `run_projection`) should say it is the average.
 
-### Seen along the way, for R3
+### Seen along the way, for R3 (since dealt with: see the verdict)
 
 - **The page's 1,000 lives (seed 1) are an unlucky draw.** Out of 30 seeds, seed 1 gave one of the four lowest chances in 7 of the 12 households, about 2 points under the average. It also moves the earliest age: the check's own lives pass 90% a year sooner in 5 of the 12 (for example 65 instead of 66 with no Social Security), though some only just. 10,000 lives take 0.2 to 0.9 seconds per household here, against a tenth of that for 1,000; the earliest-age search would take ten times as long as it does now.
 - **A benefit that starts before retirement is dropped.** With claiming at 64 and work to 68, the hub counts nothing from Social Security until 68. Real life would save it (less what the earnings test holds back before full retirement age). It makes the answer too low for anyone whose claiming age is under their retirement age.
@@ -127,7 +147,7 @@ SSA's figures are its own two worked examples (`packages/core/test/fixtures/ssa-
 
 **Together the defaults lean cautious.** Switching bonds to 2.9%, spending falling 1% a year, benefits growing with wages, both health costs and tax on dividends all at once gives +7.0 points (+1.9 to +17.8) and −2.5 years (−4.6 to −1.3), from 1,500 lives. Most of that is the falling spending, an average that no single household is sure to follow.
 
-### For R3
+### For R3 (since done: see the verdict)
 
 - **Benefits that start before 2034 are never cut.** `socialSecurityDefault` in `plan.ts` takes 17% off only when the claiming year is 2034 or later. Someone claiming in 2030 keeps the full amount to 95, though the cut would reach everyone. For them the answer is too hopeful, by up to the size in the 83% row.
 - **What most changes the answer** is the return and the spending, in that order of size per plausible change. That's the sentence the page could use.
