@@ -4,10 +4,12 @@ import { getSetting, setSetting } from "../db/seed.ts";
 import { type CoreDeps, localDate } from "../deps.ts";
 import { anniversaryCreditsDetector } from "./anniversaryCredits.ts";
 import { benefitsDetector } from "./benefits.ts";
+import { billsDetector } from "./bills.ts";
 import { bunchingDetector } from "./bunching.ts";
 import { contributionRoomDetector } from "./contributionRoom.ts";
 import { giftMatchesDetector } from "./giftMatches.ts";
 import { harvestDetector } from "./harvest.ts";
+import { pricesDetector } from "./prices.ts";
 import { renewalsDetector } from "./renewals.ts";
 import { taxDatesDetector } from "./taxDates.ts";
 import type { Detector, Watched } from "./types.ts";
@@ -22,7 +24,9 @@ import { withholdingDetector } from "./withholding.ts";
 export const DETECTORS: readonly Detector[] = [
   benefitsDetector,
   anniversaryCreditsDetector,
+  billsDetector,
   renewalsDetector,
+  pricesDetector,
   taxDatesDetector,
   withholdingDetector,
   contributionRoomDetector,

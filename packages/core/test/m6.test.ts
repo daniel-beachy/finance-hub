@@ -10,6 +10,7 @@ import {
   dismissAlerts,
   generateDemoData,
   listAlerts,
+  listFindings,
   listRecurring,
   setBudget,
   settle,
@@ -148,8 +149,9 @@ describe("M6 on the demo household", () => {
       "missed_recurring: PetPal Insurance usually charges $24.50 a month and was due Nov 1, but nothing has arrived. Cancelled, or a card change?",
       "new_merchant: Qk Zrx Holdings charged $49.99 on Nov 2, the first charge from them.",
       "new_subscription: Wavelength Radio, $8.99 a month since Aug 28.",
-      "price_increase: Streamly went up from $15.99 to $17.99 a month.",
     ]);
+    // A higher price is a finding now, never an alert as well.
+    expect((await listFindings(deps.db, TODAY)).filter((f) => f.created_by === "watcher:prices").map((f) => f.title)).toContain("Streamly went up from $15.99 to $17.99 a month");
   });
 
   it("keeps a dismissed alert dismissed, and undo brings it back", async () => {
@@ -175,6 +177,7 @@ describe("M6 on the demo household", () => {
     const r = await updateRecurring(deps, streamly.id, { status: "ignored" });
     expect((await listRecurring(deps.db, TODAY)).find((s) => s.id === streamly.id)!.status).toBe("ignored");
     expect((await listAlerts(deps.db)).some((a) => a.kind === "price_increase")).toBe(false);
+    expect((await listFindings(deps.db, TODAY)).some((f) => f.title.startsWith("Streamly"))).toBe(false);
     await settle(deps);
     expect((await listRecurring(deps.db, TODAY)).find((s) => s.id === streamly.id)).toMatchObject({ status: "ignored", status_set_by: "user" });
 
@@ -283,7 +286,7 @@ describe("M6 on the demo household", () => {
     expect(Math.abs(d.average_weekly_cents - -prior.total_cents / 8)).toBeLessThanOrEqual(d.groups.length);
     expect(d.largest.map((c) => c.amount_cents)).toEqual([...d.largest.map((c) => c.amount_cents)].sort((x, y) => x - y));
     expect(d.new_merchants.map((m) => m.merchant)).toContain("MONTHLY MAINTENANCE FEE");
-    expect(d.alerts).toHaveLength(7);
+    expect(d.alerts).toHaveLength(6);
     expect(d.budget).not.toBeNull();
     for (const u of d.upcoming) expect(u.date >= TODAY && u.date <= addDays(TODAY, 14)).toBe(true);
     expect(d.upcoming.map((u) => u.label)).toContain("PetPal Insurance");
@@ -309,7 +312,7 @@ describe("M6 through Claude and the API", () => {
     expect(recurring.yearly_total_cents).toBeLessThan(0);
     const charges = await tool("recurring_list", { series_id: recurring.series[0].id });
     expect(charges.charges.length).toBeGreaterThanOrEqual(3);
-    expect((await tool("alerts_list")).alerts).toHaveLength(7);
+    expect((await tool("alerts_list")).alerts).toHaveLength(6);
     expect((await tool("weekly_digest")).from).toBe("2026-11-04");
     const overview = await tool("overview");
     expect(overview.open_alerts).toHaveLength(7);

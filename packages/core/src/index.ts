@@ -6,6 +6,7 @@ export * from "./alerts.ts";
 export * from "./api/app.ts";
 export * from "./archive.ts";
 export * from "./benefits.ts";
+export * from "./bills.ts";
 export * from "./budgets.ts";
 export * from "./categorize/normalize.ts";
 export * from "./categorize/rules.ts";

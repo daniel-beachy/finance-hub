@@ -22,6 +22,7 @@ import { listDocuments } from "../documents/importer.ts";
 import { stockRoutine } from "../equity.ts";
 import { esppSales } from "../esppSales.ts";
 import { InvalidInput, NotFound } from "../errors.ts";
+import { currentBills, removeBill } from "../bills.ts";
 import { type GiftInput, listGifts, saveGift, updateGiftMatch } from "../gifts.ts";
 import { linkReceipt } from "../orders/receipts.ts";
 import {
@@ -58,6 +59,8 @@ import {
   setPlanProfile,
   setSecurityClass,
   setTaxSplit,
+  type SplitPart,
+  splitTransaction,
   type TransactionPatch,
   undo,
   unmarkTransfer,
@@ -478,6 +481,18 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
     return c.json({ today: today(), ...(await listGifts(deps.db, today(), Number.isInteger(year) && year > 1900 ? { year } : {})) });
   });
 
+  // Accept the split an order's items suggest, with the categories picked on the page.
+  app.post("/api/transactions/:id/split", async (c) => {
+    const { parts } = await readJson(c.req.raw);
+    if (!Array.isArray(parts)) throw new InvalidInput("parts must be a list");
+    const list = parts.map((p): SplitPart => {
+      const part = (p && typeof p === "object" ? p : {}) as Record<string, unknown>;
+      if (typeof part.amount_cents !== "number" || typeof part.category_id !== "string") throw new InvalidInput("Each part needs amount_cents and category_id");
+      return { amount_cents: part.amount_cents, category_id: part.category_id, note: typeof part.note === "string" ? part.note : null };
+    });
+    return c.json(await splitTransaction(deps, c.req.param("id"), list));
+  });
+
   // Which charge a receipt is for, answered from Review.
   app.post("/api/receipts/:id/link", async (c) => {
     const { transaction_id } = await readJson(c.req.raw);
@@ -607,7 +622,13 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
 
   app.get("/api/recurring", async (c) => {
     const series = await listRecurring(deps.db, today());
-    return c.json({ today: today(), series, upcoming: upcomingCharges(series, today(), 30) });
+    return c.json({ today: today(), series, upcoming: upcomingCharges(series, today(), 30), bills: await currentBills(deps.db, today()) });
+  });
+
+  app.delete("/api/bills/:id", async (c) => {
+    const r = await removeBill(deps, c.req.param("id"), { tool: "dashboard" });
+    await refreshAlerts(deps);
+    return c.json(r);
   });
 
   app.get("/api/recurring/:id/charges", async (c) => c.json({ charges: await seriesCharges(deps.db, c.req.param("id")) }));

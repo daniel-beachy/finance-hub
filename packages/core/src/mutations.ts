@@ -1206,6 +1206,7 @@ const ROW_TABLES = new Set([
   "order_items",
   "order_refunds",
   "receipt_links",
+  "bills",
 ]);
 
 const ACCOUNT_COLUMNS = [
