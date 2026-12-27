@@ -122,6 +122,10 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 20:06 UTC | lock | F4
 
+2026-12-27 20:12 UTC | done | F4 | A watcher for losses in taxable accounts, October to the last weekday of the year: what a sale would save (worked out as long- and short-term, the smaller kept), by when, and what not to buy after. Quiet while any account, an IRA, a 401(k) or a spouse's included, bought the same security in the last 30 days, or a regular purchase or a vest is due in the next 30; "Not watched" then says why and until when. It says it can't see accounts that aren't linked. Rules read on irs.gov today (Publication 550 for 2025, Rev. Rul. 2008-5, Topic 409). 21 tests; seen at 1440, 1024 and 375 px, light only. No migration. Not covered: which lots to sell, since the feed gives one cost per holding. Subagents: none
+
+2026-12-27 20:12 UTC | lock | F5
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -137,3 +141,4 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27, F3:** the withholding finding leaves out credits (the child tax credit, say), because the tax engine has none, so it can say you owe more than you will. Room in a 401(k), HSA or IRA is raised from October. To reverse: take `withholdingDetector` or `contributionRoomDetector` out of `DETECTORS` in `packages/core/src/advisor/watch.ts`.
 - **2026-12-27:** from January 1 the withholding and room findings for 2027 stay quiet, and say so, until `packages/core/src/tax/params/2027.json` exists. No queue item covers that file yet.
 - **2026-12-27:** the merged branches `claude/wip-F2`, `F12` and `F3` can be deleted by hand too. Next in the queue is F4.
+- **2026-12-27, F4:** any purchase inside the 30 days keeps a loss quiet, even a small reinvested dividend that would only cost a small part of it; the reason shows under "Not watched yet" on the Advisor page. Why: quiet is the safe reading. Losses are raised from October. To reverse: take `harvestDetector` out of `DETECTORS` in `packages/core/src/advisor/watch.ts`. The merged branch `claude/wip-F4` can be deleted by hand.
