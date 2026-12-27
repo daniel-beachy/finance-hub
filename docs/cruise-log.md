@@ -142,6 +142,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 21:14 UTC | lock | F8
 
+2026-12-27 21:25 UTC | done | F8 | Any store's receipt finds its charge by amount and days, then merchant; shipments, charges that add up, and refunds too. When more than one answer fits it matches nothing and Review asks, with a button to say which. An exact match fills an empty note. Only fixed fields are accepted, so no email text can be stored (tested in every table). Three tools: `receipts`, `save_receipt`, `link_receipt`, all undoable. Migration 0026 is taken (orders.source, order_matches.note, receipt_links, receipt_rivals); the next one is 0027. 25 new tests; clicked through in the demo at 1440, 1024 and 375 px. Not covered: reading Gmail, tips added after the receipt. Subagents: none
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -164,3 +166,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27:** next in the queue is F7, the acceptance check, by a fresh run. Another run can take F8 meanwhile.
 - **2026-12-27, F7:** the tax estimate can go up a little after this update for a profile where someone entered qualified dividends but not the total: they counted as none before. To reverse: `ordinaryDividends` in `assess` (`packages/core/src/tax/federal.ts`).
 - **2026-12-27, F7:** from age 50 the 401(k) finding counts a tax saving only up to the ordinary limit, because catch-up money must be Roth for someone paid more than $150,000 by that employer the year before, and the hub doesn't check last year's pay. The merged branch `claude/wip-F7` can be deleted by hand.
+- **2026-12-27, F8:** a receipt that fits two equal charges within a week always asks, even if one is a day closer. For a place you visit often for the same price that may ask a lot. To loosen: `AFTER` in `packages/core/src/orders/matchReceipts.ts` (7 days). Marking the charge reviewed also ends the question.
+- **2026-12-27, F8:** receipts write what was bought into the charge's own note when it's empty, as the plan says. Amazon's order history still doesn't. To reverse: make `noteFor` in `packages/core/src/orders/store.ts` return null, and the notes it filled go away by themselves. The merged branch `claude/wip-F8` can be deleted by hand.
+- **2026-12-27:** next in the queue is F9; its splits should use `items_add_up` on `TransactionOrder`, because a receipt's items often leave out tax.
