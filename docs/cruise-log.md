@@ -150,6 +150,10 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 23:06 UTC | lock | F10
 
+2026-12-27 23:20 UTC | done | F10 | Findings for the same subscription twice, two that do the same job, and a trial that turned into the full price. Tax added to a list price is no longer a price increase, and a jump that looks like a bigger plan is listed under "Not watched" instead. Two equal monthly charges on one card used to hide each other from the Recurring page and now show as two. A yearly renewal needs two charges, not three. Nothing claims a subscription is unused. 25 new tests, each case with its look-alikes; the demo shows four of these; seen at 1440, 1024 and 375 px, light and dark; published. No migration. Not covered: free trials, which leave no charge; two equal charges half a month apart, which read as one every two weeks. Not seen on screen: two services that do the same job. Subagents: none
+
+2026-12-27 23:20 UTC | lock | F11
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -179,3 +183,5 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27, F9:** price increases moved from "Worth a look" to the Advisor page and Needs you, subscriptions included; one you dismissed stays dismissed. Below $100 more a year they are low priority and send no notification. To reverse: take `pricesDetector` out of `DETECTORS` in `packages/core/src/advisor/watch.ts`, and the alerts come back.
 - **2026-12-27, F9:** a payment up to 20 days before the due day counts for a bill. Last month's payment made more than 10 days late could then count for this month's: `paidBefore` in `packages/core/src/bills.ts`. The merged branch `claude/wip-F9` can be deleted by hand.
 - **2026-12-27:** next in the queue is F10. Its price increases are already found by `advisor/prices.ts`; what's left of that part is staying quiet when only the tax changed. Its yearly renewals are in `advisor/renewals.ts`.
+- **2026-12-27, F10:** a subscription that jumps by 40% to 100% isn't raised as a price increase, because that is what moving to a family plan looks like; it's named under "Not watched yet" on the Advisor page for 60 days. To raise those too: set `planRatio` in `PRICE_RULES` (`packages/core/src/recurring.ts`) to 2.
+- **2026-12-27, F10:** the same subscription on two people's cards stays quiet, though one family plan may cost less. To raise those too: drop `samePerson` from `isDouble` in `packages/core/src/advisor/subscriptions.ts`. Which services count as doing the same job is a short list in `advisor/services.ts`; video services aren't on it. The merged branch `claude/wip-F10` can be deleted by hand.
