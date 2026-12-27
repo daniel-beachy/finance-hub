@@ -36,4 +36,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:18 UTC | done | B13 | Employer HSA money and other earnings whose label says seed, lump, one-time, sign-on, relocation or severance count once, unless the last two regular stubs both show them. Tests failed before and pass now. A one-time line with an ordinary label on a single stub still repeats: nothing on the stub tells them apart. Subagents: none
 
+2026-12-27 17:18 UTC | done | B14 | (a) Corrections and refunds subtract within their kind; the pace for the rest of the year comes from a stub without a correction when there is one. (b) On a shared pay day the stub with the higher year to date counts as the later one. Tests in both import orders. Subagents: none
+
 ## For the owner
