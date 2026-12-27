@@ -4,6 +4,7 @@ import {
   allocation,
   completeLink,
   disconnect,
+  dismissAlerts,
   ESPP_ACCOUNTS_SETTING,
   holdingsReport,
   importFile,
@@ -510,6 +511,55 @@ describe("syncing against recorded Sandbox responses", () => {
     expect((await syncConnection(deps, connectionId)).status).toBe("ok");
     expect(await deps.db.all("SELECT id, status FROM connections")).toEqual([{ id: connectionId, status: "ok" }]);
     expect(await open()).toHaveLength(0);
+  });
+
+  it("raises one alert per outage, and dismissing it lasts until a new outage", async () => {
+    let problem: "login" | "error" | null = null;
+    let clock = "2026-11-10T12:00:00.000Z";
+    const { deps, connectionId } = await linked({
+      ...healthy(() => page({})),
+      "/item/get": () => {
+        if (problem === "error") throw new FakePlaidFailure("INTERNAL_SERVER_ERROR", 500);
+        return problem === "login" ? { item: { ...recorded.item.item, error: { error_code: "ITEM_LOGIN_REQUIRED", error_message: "login" } } } : recorded.item;
+      },
+    });
+    deps.now = () => new Date(clock);
+    const sync = async (on: string) => {
+      clock = `${on}T12:00:00.000Z`;
+      await syncConnection(deps, connectionId);
+      await settle(deps);
+      return deps.db.all<any>("SELECT id, message FROM alerts WHERE kind = 'connection' AND dismissed_at IS NULL");
+    };
+    for (const [kind, month] of [["login", "2026-12"], ["error", "2027-02"]] as const) {
+      problem = null;
+      expect(await sync(`${month}-01`)).toEqual([]);
+      problem = kind;
+      await sync(`${month}-04`);
+      const open = await sync(`${month}-05`);
+      expect(open).toHaveLength(1);
+      await dismissAlerts(deps, [open[0].id]);
+      expect(await sync(`${month}-06`)).toEqual([]);
+      expect(await sync(`${month}-09`)).toEqual([]);
+      // A good sync, then the same trouble again.
+      problem = null;
+      expect(await sync(`${month}-10`)).toEqual([]);
+      problem = kind;
+      await sync(`${month}-13`);
+      expect(await sync(`${month}-14`)).toHaveLength(1);
+    }
+  });
+
+  it("raises the sign-in alert as soon as a sync fails", async () => {
+    let broken = false;
+    const { deps, connectionId } = await linked({
+      ...healthy(() => page({})),
+      "/item/get": () => (broken ? { item: { ...recorded.item.item, error: { error_code: "ITEM_LOGIN_REQUIRED", error_message: "login" } } } : recorded.item),
+    });
+    broken = true;
+    await syncConnection(deps, connectionId);
+    const open = await deps.db.all<any>("SELECT key, message FROM alerts WHERE kind = 'connection' AND dismissed_at IS NULL");
+    expect(open).toHaveLength(1);
+    expect(open[0].key).toMatch(/^connection:/);
   });
 
   it("keeps syncing other connections when one fails", async () => {

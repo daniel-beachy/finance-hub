@@ -58,6 +58,7 @@ import { ADVISOR_TOOLS } from "./advisorTools.ts";
 import { ORDER_TOOLS } from "./orderTools.ts";
 import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
 import { checkSelect, SQL_ROW_LIMIT } from "./sql.ts";
+import { isDay } from "../util/money.ts";
 
 /** What the tools run against. */
 export interface McpContext {
@@ -122,10 +123,9 @@ const ids = (args: Args, key: string): string[] => {
   }
   return v as string[];
 };
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const date = (args: Args, key: string, required = false): string | undefined => {
   const v = str(args, key, required);
-  if (v !== undefined && !DATE.test(v)) throw new InvalidInput(`${key} must be a date like 2026-11-15`);
+  if (v !== undefined && !isDay(v)) throw new InvalidInput(`${key} must be a date like 2026-11-15`);
   return v;
 };
 

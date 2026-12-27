@@ -7,6 +7,7 @@ import { reviewCounts } from "./insights.ts";
 import { type Actor, type EditResult, editRows } from "./mutations.ts";
 import { listConnections } from "./queries.ts";
 import { manualTasks } from "./tasks.ts";
+import { isDay } from "./util/money.ts";
 
 /**
  * The advisor's office (docs/PLAN.md section 13, M10): what agents remember
@@ -111,7 +112,6 @@ export interface HubNote {
 
 // ---- checks ----------------------------------------------------------------
 
-const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 function oneOf<T extends string>(v: unknown, allowed: readonly T[], name: string, fallback?: T): T {
   if ((v === undefined || v === null || v === "") && fallback !== undefined) return fallback;
@@ -129,7 +129,7 @@ function optText(v: unknown, name: string, max = 4000): string | null {
 }
 function optDay(v: unknown, name: string): string | null {
   if (v === undefined || v === null || v === "") return null;
-  if (typeof v !== "string" || !DAY.test(v)) throw new InvalidInput(`${name} must be a date like 2026-12-31`);
+  if (!isDay(v)) throw new InvalidInput(`${name} must be a date like 2026-12-31`);
   return v;
 }
 function pct(v: unknown, name: string): number | null {

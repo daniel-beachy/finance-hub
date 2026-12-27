@@ -963,6 +963,8 @@ Cruise week fixes (from Dec 27, 2026; items in `docs/cruise-queue.md`):
 - **B5, undo.** Only the fields a change touched are checked and put back, so an automatic category move no longer blocks undoing a note. A rule changed since is skipped. A change to a pending charge is undone on the row that posted in its place (`rowNow` in `mutations.ts`).
 - **B20, pay stubs and their deposits.** `linkPaycheckDeposits` (`documents/deposits.ts`) runs in every `settle`, so a deposit that syncs after its stub is found; it links posted rows only and looks again when the linked row is gone.
 - **B7 and B8, investments after a gap.** Migration 0023 adds two account columns. `investments_synced_at`: the next fetch starts a month before it (two years back for an account never asked about). `positions_empty_on`: the feed listed the account with nothing in it, so older positions are history; every query for current positions uses `LATEST_POSITIONS` (`wealth.ts`). A sync replaces the day's positions.
+- **B9, dates.** One check, `isDay` (`util/money.ts`), for every date a person or Claude enters; balances, tax splits and snapshots can't be dated ahead of today.
+- **B10, connection alerts.** Only `alerts.ts` writes them. The key carries the last good sync, so there is one per outage and a dismissal lasts as long as it does. A failed sync refreshes alerts too.
 
 ## 13. The advisor (M10 to M15)
 
