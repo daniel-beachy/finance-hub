@@ -23,6 +23,7 @@ import { stockRoutine } from "../equity.ts";
 import { esppSales } from "../esppSales.ts";
 import { InvalidInput, NotFound } from "../errors.ts";
 import { type GiftInput, listGifts, saveGift, updateGiftMatch } from "../gifts.ts";
+import { linkReceipt } from "../orders/receipts.ts";
 import {
   type AccountChoice,
   assignImportAccount,
@@ -475,6 +476,13 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
   app.get("/api/gifts", async (c) => {
     const year = Number(c.req.query("year"));
     return c.json({ today: today(), ...(await listGifts(deps.db, today(), Number.isInteger(year) && year > 1900 ? { year } : {})) });
+  });
+
+  // Which charge a receipt is for, answered from Review.
+  app.post("/api/receipts/:id/link", async (c) => {
+    const { transaction_id } = await readJson(c.req.raw);
+    if (typeof transaction_id !== "string") throw new InvalidInput("transaction_id is required");
+    return c.json(await linkReceipt(deps, c.req.param("id"), transaction_id, { tool: "dashboard" }));
   });
 
   // Add (no id) or change a gift, and move its match along.

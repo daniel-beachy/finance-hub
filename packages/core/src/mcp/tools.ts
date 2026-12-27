@@ -183,8 +183,9 @@ export function compact(rows: Awaited<ReturnType<typeof listTransactions>>["rows
     set_by: t.category_source,
     ...(t.note ? { note: t.note } : {}),
     ...(t.order
-      ? { order: { store: t.order.store, ordered_on: t.order.ordered_on, kind: t.order.kind, confidence: t.order.confidence, items: t.order.items.slice(0, 10).map((i) => ({ name: i.name, total_cents: i.total_cents })), ...(t.order.items.length > 10 ? { more_items: t.order.items.length - 10 } : {}) } }
+      ? { order: { store: t.order.store, ordered_on: t.order.ordered_on, kind: t.order.kind, confidence: t.order.confidence, ...(t.order.items_add_up ? {} : { items_add_up: false }), ...(t.order.charges > 1 ? { paid_in_charges: t.order.charges } : {}), items: t.order.items.slice(0, 10).map((i) => ({ name: i.name, total_cents: i.total_cents })), ...(t.order.items.length > 10 ? { more_items: t.order.items.length - 10 } : {}) } }
       : {}),
+    ...(t.possible_receipts.length ? { possible_receipts: t.possible_receipts } : {}),
     ...(t.app_payment
       ? {
           app_payment: {
@@ -413,7 +414,7 @@ const READ: ToolDef[] = [
     description:
       "What is waiting in Review, grouped by merchant, biggest groups first. Each group carries the merchant key, Plaid's category and confidence, how this merchant was categorized before, a suggested category when its history agrees, any rule already on it, and `varies` (true for merchants like Amazon or Venmo whose charges mean different things). Enough to decide a group without more calls.",
     inputSchema: object({
-      reason: { type: "string", enum: ["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "overlap", "split_changed", "flagged"], description: "Only this reason. overlap: a row from an imported file that the bank feed may have sent too, so it may be counted twice. split_changed: the bank changed the amount of a split charge, and the largest part took the difference" },
+      reason: { type: "string", enum: ["uncategorized", "large", "unfamiliar", "unusual", "asked", "question", "overlap", "split_changed", "receipt", "flagged"], description: "Only this reason. receipt: a saved receipt fits this charge and another one equally well; settle it with link_receipt. overlap: a row from an imported file that the bank feed may have sent too, so it may be counted twice. split_changed: the bank changed the amount of a split charge, and the largest part took the difference" },
       limit: S.int("Most merchant groups, 1 to 100 (default 30)"),
       per_merchant: S.int("Most transactions listed per group (default 8)"),
     }),

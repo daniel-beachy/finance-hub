@@ -157,6 +157,7 @@ export function OrderItems({ order, today, className = "" }: { order: Order; tod
       <p className="text-xs text-muted">
         {order.kind === "refund" ? "Refund from the" : order.confidence === "likely" ? "Probably the" : "The"} {order.store} order of {shortDate(order.ordered_on, today)}
         {order.kind === "charge" && order.confidence === "likely" && order.gift_card && ", partly paid by gift card"}
+        {order.kind === "charge" && order.charges > 1 && !order.items_add_up && `, ${money(order.order_total_cents)} paid in ${order.charges} charges`}
       </p>
       {order.items.length > 0 ? (
         <ul className="mt-1 text-ink">
@@ -167,13 +168,39 @@ export function OrderItems({ order, today, className = "" }: { order: Order; tod
                 {i.quantity > 1 && <span className="num text-muted">{i.quantity} × </span>}
                 {i.name}
               </span>
-              <span className="num shrink-0 text-muted">{money(i.total_cents)}</span>
+              {i.total_cents > 0 && <span className="num shrink-0 text-muted">{money(i.total_cents)}</span>}
             </li>
           ))}
         </ul>
       ) : (
-        <p className="mt-1 text-ink">The order history doesn't say which item came back.</p>
+        <p className="mt-1 text-ink">
+          {order.source === "export" ? "The order history doesn't say which item came back." : order.kind === "refund" ? "The receipt doesn't say which item came back." : "The receipt doesn't list what was bought."}
+        </p>
       )}
+    </div>
+  );
+}
+
+/** Receipts that fit this charge and another one as well. Nothing is guessed: one press says it's this one. */
+export function ReceiptChoice({ receipts, today, onPick, className = "" }: { receipts: TransactionView["possible_receipts"]; today: string | undefined; onPick: (orderId: string) => void; className?: string }) {
+  return (
+    <div className={`rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px] ${className}`}>
+      {receipts.map((r) => (
+        <div key={r.order_id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 py-1">
+          <div className="min-w-0 flex-1 basis-48">
+            <p className="text-ink">
+              {r.store} receipt of {shortDate(r.ordered_on, today)}, <span className="num">{money(r.total_cents)}</span>
+            </p>
+            <p className="break-words text-xs text-muted">
+              {r.items.length > 0 && `${r.items.slice(0, 3).join("; ")}${r.items.length > 3 ? ` and ${r.items.length - 3} more` : ""}. `}
+              {r.other_charges > 0 ? `It fits ${r.other_charges === 1 ? "one other charge" : `${r.other_charges} other charges`} too.` : "Another receipt fits this charge too."}
+            </p>
+          </div>
+          <button type="button" className="btn" onClick={() => onPick(r.order_id)}>
+            It's for this charge
+          </button>
+        </div>
+      ))}
     </div>
   );
 }
@@ -259,6 +286,7 @@ const REASONS: Record<string, string> = {
   question: "Claude has a question",
   overlap: "May be counted twice",
   split_changed: "Split amount changed",
+  receipt: "Unclear receipt",
 };
 
 /** Why a transaction is waiting, plus its flag. Only flags wear the alert colour. */

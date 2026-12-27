@@ -47,6 +47,8 @@ export * from "./orders/amazon.ts";
 export * from "./orders/charges.ts";
 export * from "./orders/importer.ts";
 export * from "./orders/match.ts";
+export * from "./orders/matchReceipts.ts";
+export * from "./orders/receipts.ts";
 export * from "./orders/store.ts";
 export * from "./p2p/importer.ts";
 export * from "./p2p/store.ts";

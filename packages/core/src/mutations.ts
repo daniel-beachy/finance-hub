@@ -23,6 +23,7 @@ import { type CoreDeps, localDate } from "./deps.ts";
 import { InvalidInput, NotFound } from "./errors.ts";
 import { getPlanProfile, mergeProfile, PLAN_PROFILE_SETTING, type PlanProfile, PROJECTION_KINDS, type ProjectionKind, scenarioKindOf, validateProfile } from "./plan.ts";
 import { getTransaction, type TransactionView } from "./queries.ts";
+import { releaseOrder } from "./orders/store.ts";
 import { addMonths } from "./recurring.ts";
 import { UNCATEGORIZED } from "./seed/categories.ts";
 import { followOriginal } from "./sync/handWork.ts";
@@ -1201,6 +1202,10 @@ const ROW_TABLES = new Set([
   "facts",
   "findings",
   "gifts",
+  "orders",
+  "order_items",
+  "order_refunds",
+  "receipt_links",
 ]);
 
 const ACCOUNT_COLUMNS = [
@@ -1256,6 +1261,8 @@ async function writeRow(db: SqlDriver, table: string, key: Row, cols: string[], 
   const w = where(key);
   const exists = await first<{ n: number }>(db, `SELECT 1 AS n FROM ${table} WHERE ${w.sql}`, w.values);
   if (values === null) {
+    // Its matches are worked out from it, so they go with it.
+    if (exists && table === "orders") await releaseOrder(db, key.id as string);
     if (exists) await db.run(`DELETE FROM ${table} WHERE ${w.sql}`, w.values);
     return;
   }

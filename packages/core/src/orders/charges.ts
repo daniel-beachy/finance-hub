@@ -35,11 +35,12 @@ export interface OrderCharge {
   possible_orders?: PossibleOrder[];
 }
 
-/** Charges at stores with imported orders, with what each bought. Originals only: a split charge shows once. */
+/** Charges at stores with imported orders, and any charge with a receipt, with what each bought. Originals only: a split charge shows once. */
 export async function orderCharges(db: SqlDriver, opts: OrderChargeOptions): Promise<{ total: number; charges: OrderCharge[] }> {
   const where = [
     "t.removed_at IS NULL AND t.parent_id IS NULL AND t.pending = 0",
-    "EXISTS (SELECT 1 FROM orders o WHERE m.normalized_key = o.merchant_key OR m.normalized_key LIKE o.merchant_key || ' %')",
+    // A store with only a receipt or two has no history to compare its other charges with.
+    "(om.transaction_id IS NOT NULL OR EXISTS (SELECT 1 FROM orders o WHERE o.source = 'export' AND (m.normalized_key = o.merchant_key OR m.normalized_key LIKE o.merchant_key || ' %')))",
   ];
   const params: string[] = [];
   if (opts.show === "to_file") where.push("om.transaction_id IS NOT NULL AND t.is_split_parent = 0 AND COALESCE(t.category_source, '') NOT IN ('manual', 'claude', 'rule')");
