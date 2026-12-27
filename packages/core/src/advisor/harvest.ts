@@ -249,7 +249,7 @@ async function finding(db: SqlDriver, clear: Candidate[], today: string, end: st
         .join(" ")} Losses cancel gains first, then up to ${limit} of other income a year, and the rest carries forward${carried >= 100 ? ` (about ${wholeDollars(carried)} here)` : ""}. Part of the saving is only put off, because whatever replaces the shares starts at a lower cost.`,
       action: `Decide by ${shortDay(sellBy, today)} whether to sell.${early.map((c) => ` ${c.name} has to go by ${shortDay(c.sellBy, today)}, because ${c.before}.`).join("")}${
         reinvests.length ? ` Turn off reinvested dividends for ${list(reinvests)} first.` : ""
-      } After a sale, don't buy ${it} for ${WASH_DAYS} days in any account, retirement accounts and a spouse's included, or the loss doesn't count. A replacement that isn't nearly the same thing is fine: a fund that follows a different index, not the same index from another company.`,
+      } After a sale, don't buy ${it} for ${WASH_DAYS} days in any account, retirement accounts and a spouse's included, or the loss doesn't count. A replacement can't be "substantially identical". The IRS goes by the facts and names no rule for funds: one that follows a different index is safer than the same index from another company.`,
       sure: `No linked account shows a purchase in the last ${WASH_DAYS} days. Accounts that aren't linked can't be seen here, so check those yourself.${
         blind.length ? ` Purchases in ${list(blind)} may be missing too.` : ""
       } The IRS names IRAs and a spouse's purchases; a 401(k) or HSA is treated the same here, to be safe. Positions are from ${shortDay(asOf, today)} and give one cost for the whole holding, so the broker's figures by lot can differ.${
