@@ -12,4 +12,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:06 UTC | lock | B1
 
+2026-12-27 17:11 UTC | done | B1 | The first date moves earlier after every sync, investment-only connections included; file rows it then covers are soft-deleted and their hand work moves to the bank row, or they wait in Review as "May be counted twice". Migration 0022 is taken (`investment_transactions.removed_at`); the next one is 0023. Seven tests failed before and pass now. Not looked at in a browser: the new label in Review. Subagents: none
+
 ## For the owner
