@@ -20,6 +20,9 @@ import { makeDeps } from "./helpers.ts";
 // Every name, employer and number here is made up.
 
 describe("a new plan year", () => {
+  const me = "owner-1";
+  const spouse = "owner-2";
+
   it("switches over on January 1 in local time, with nothing imported", async () => {
     const { deps } = await makeDeps(undefined);
     deps.documents = memoryStore();
@@ -27,12 +30,12 @@ describe("a new plan year", () => {
     deps.now = () => new Date(clock);
     await deps.db.run("INSERT INTO owners (id, name) VALUES (?, ?)", [spouse, "Jordan Sample"]);
     await importDocument(deps, { name: "spd.pdf", bytes: pdf(SPD) });
-    const this_year = ENROLLMENT.replaceAll("01/01/2027", "01/01/2026").replace("11/16/2026", "11/16/2025");
+    const thisYear = ENROLLMENT.replaceAll("01/01/2027", "01/01/2026").replace("11/16/2026", "11/16/2025");
     // Next year's enrollment drops Jordan from vision.
-    const next_year = ENROLLMENT.replace(/  Jordan B Sample {2,}Yes\n  Effective Date: 01\/01\/2027\n/, "");
-    expect(next_year).not.toBe(ENROLLMENT);
-    await importDocument(deps, { name: "2026.pdf", bytes: pdf(this_year) });
-    await importDocument(deps, { name: "2027.pdf", bytes: pdf(next_year) });
+    const nextYear = ENROLLMENT.replace(/  Jordan B Sample {2,}Yes\n  Effective Date: 01\/01\/2027\n/, "");
+    expect(nextYear).not.toBe(ENROLLMENT);
+    await importDocument(deps, { name: "2026.pdf", bytes: pdf(thisYear) });
+    await importDocument(deps, { name: "2027.pdf", bytes: pdf(nextYear) });
     const glasses = async (day: string) => (await listBenefits(deps.db, day, { person: spouse })).filter((b) => b.name === "Glasses and contacts" && b.status === "active").length;
     await refreshAlerts(deps);
     expect(await glasses("2026-12-10")).toBe(1);
