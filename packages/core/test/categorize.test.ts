@@ -381,7 +381,7 @@ describe("undo after something else changed", () => {
     const note = await updateTransaction(deps, a, { note: "for the trip" });
     await createRule(deps, { match: { merchant_key: "SPACE AGE FUEL" }, category_id: "travel.activities" });
     expect(await cat(a)).toBe("travel.activities/rule");
-    expect((await undo(deps, note.batch_id)).skipped).toEqual([]);
+    expect((await undo(deps, note.batch_id!)).skipped).toEqual([]);
     expect(await get(a)).toMatchObject({ note: null, category_id: "travel.activities", category_source: "rule" });
   });
 
@@ -390,7 +390,7 @@ describe("undo after something else changed", () => {
     await settle(deps);
     const both = await updateTransaction(deps, a, { category_id: "travel.activities", note: "for the trip" }, "user", { remember: false });
     await updateTransaction(deps, a, { category_id: "food.coffee" }, "user", { remember: false });
-    expect((await undo(deps, both.batch_id)).skipped[0]!.reason).toMatch(/category_id was changed again/);
+    expect((await undo(deps, both.batch_id!)).skipped[0]!.reason).toMatch(/category_id was changed again/);
     expect(await get(a)).toMatchObject({ note: "for the trip", category_id: "food.coffee" });
   });
 });

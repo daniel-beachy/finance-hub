@@ -222,9 +222,9 @@ describe("syncing against recorded Sandbox responses", () => {
     await syncConnection(deps, connectionId);
     expect(await row("post-1")).toMatchObject({ category_id: "food.coffee", note: "team coffee" });
 
-    expect((await undo(deps, note.batch_id)).skipped).toEqual([]);
+    expect((await undo(deps, note.batch_id!)).skipped).toEqual([]);
     expect(await row("post-1")).toMatchObject({ category_id: "food.coffee", category_source: "manual", note: null });
-    expect((await undo(deps, edit.batch_id)).skipped).toEqual([]);
+    expect((await undo(deps, edit.batch_id!)).skipped).toEqual([]);
     const posted = await row("post-1");
     expect(posted.category_source).not.toBe("manual");
     expect(posted.category_id).toBe(pending.category_id);
