@@ -108,6 +108,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 18:40 UTC | done | B19 | Reinvested dividends aren't ESPP purchases; an export covers the yearly award only from two weeks after the anniversary, or when it already has the new award. Tests failed before and pass now. Subagents: none
 
+2026-12-27 19:06 UTC | lock | F2
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
