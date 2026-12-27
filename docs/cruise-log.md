@@ -42,6 +42,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:23 UTC | done | R1 | The projection agrees to the cent in every year for 12 made-up households, the simulation within 1 point, Social Security with both of the official examples as designed. One real error found and fixed: work after 62 was ignored. Tables, every gap and two points for R3 in docs/reviews/retirement-math.md. Not checked: the tax function, the defaults (R2). Subagents: none
 
+2026-12-27 18:06 UTC | lock | R2
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
