@@ -207,6 +207,32 @@ describe("syncing against recorded Sandbox responses", () => {
     expect(await count(deps.db, "external_id = 'pend-1' AND removed_at IS NOT NULL")).toBe(1);
   });
 
+  it("undoes a change made while a charge was pending on the row that posted", async () => {
+    const { deps, connectionId } = await linked(
+      healthy((_body, n) =>
+        n === 0
+          ? page({ added: [tx("pend-1", { pending: true, amount: 20 })], next_cursor: "c1" })
+          : page({ added: [tx("post-1", { pending_transaction_id: "pend-1", amount: 23.5 })], removed: [{ transaction_id: "pend-1" }], next_cursor: "c2" }),
+      ),
+    );
+    const row = async (id: string) => (await deps.db.all<any>("SELECT * FROM transactions WHERE external_id = ?", [id]))[0];
+    const pending = await row("pend-1");
+    const edit = await updateTransaction(deps, pending.id, { category_id: "food.coffee", tags: ["work"] }, "user", { remember: false });
+    const note = await updateTransaction(deps, pending.id, { note: "team coffee" });
+    await syncConnection(deps, connectionId);
+    expect(await row("post-1")).toMatchObject({ category_id: "food.coffee", note: "team coffee" });
+
+    expect((await undo(deps, note.batch_id)).skipped).toEqual([]);
+    expect(await row("post-1")).toMatchObject({ category_id: "food.coffee", category_source: "manual", note: null });
+    expect((await undo(deps, edit.batch_id)).skipped).toEqual([]);
+    const posted = await row("post-1");
+    expect(posted.category_source).not.toBe("manual");
+    expect(posted.category_id).toBe(pending.category_id);
+    expect(await deps.db.all("SELECT * FROM transaction_tags")).toEqual([]);
+    expect((await row("pend-1")).removed_at).not.toBeNull();
+    expect(await count(deps.db, "removed_at IS NULL")).toBe(1);
+  });
+
   it("applies modified and removed, and never overwrites a manual category", async () => {
     const { deps, connectionId } = await linked(
       healthy((_body, n) =>
@@ -641,6 +667,33 @@ describe("the parts of a split follow the original", () => {
     ]);
     expect((await t.row("posted")).is_split_parent).toBe(1);
     expect(await t.total()).toBe(-6000);
+  });
+
+  it("comes off the posted charge when it's undone", async () => {
+    const t = await split(
+      { pending: true },
+      { added: [tx("posted", { amount: 50, pending_transaction_id: "shop" })], removed: [{ transaction_id: "shop" }] },
+    );
+    await t.next();
+    expect((await undo(t.deps, t.batch)).skipped).toEqual([]);
+    expect(await t.parts()).toEqual([]);
+    expect((await t.row("posted")).is_split_parent).toBe(0);
+    expect(await t.total()).toBe(-5000);
+  });
+
+  it("puts earlier parts back on the posted charge", async () => {
+    const t = await split(
+      { pending: true },
+      { added: [tx("posted", { amount: 50, pending_transaction_id: "shop" })], removed: [{ transaction_id: "shop" }] },
+    );
+    const again = await splitTransaction(t.deps, (await t.row("shop")).id, [
+      { amount_cents: -1000, category_id: "food.groceries" },
+      { amount_cents: -4000, category_id: "food.restaurants" },
+    ]);
+    await t.next();
+    expect((await undo(t.deps, again.batch_id)).skipped).toEqual([]);
+    expect((await t.parts()).map((p) => [p.amount_cents, p.pending])).toEqual([[-2000, 0], [-3000, 0]]);
+    expect(await t.total()).toBe(-5000);
   });
 
   it("follows it too when the pending charge is removed a sync before it posts", async () => {

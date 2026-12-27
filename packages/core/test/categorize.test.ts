@@ -355,6 +355,46 @@ describe("undo", () => {
   });
 });
 
+describe("undo after something else changed", () => {
+  it("leaves a rule alone when it was changed since", async () => {
+    const made = await createRule(deps, { match: { merchant_key: "SPACE AGE FUEL" }, category_id: "food.coffee" });
+    const id = made.rule!.id;
+    const priority = await updateRule(deps, id, { priority: 50 });
+    const category = await updateRule(deps, id, { category_id: "travel.activities" });
+    const rule = async () => (await listRules(db))[0];
+    for (const batch of [priority.batch_id, made.batch_id]) {
+      const result = await undo(deps, batch!);
+      expect(result.undone).toEqual([]);
+      expect(result.skipped[0]!.reason).toMatch(/rule was changed again/);
+    }
+    expect(await rule()).toMatchObject({ priority: 50, actions: { category_id: "travel.activities" } });
+    // Newest first, each one comes off cleanly. A match in between only counts hits, which isn't a change.
+    await fuel();
+    await settle(deps);
+    for (const batch of [category.batch_id, priority.batch_id, made.batch_id]) expect((await undo(deps, batch!)).skipped).toEqual([]);
+    expect(await rule()).toBeUndefined();
+  });
+
+  it("puts a note back though a rule moved the category in between, and keeps that move", async () => {
+    const a = await fuel();
+    await settle(deps);
+    const note = await updateTransaction(deps, a, { note: "for the trip" });
+    await createRule(deps, { match: { merchant_key: "SPACE AGE FUEL" }, category_id: "travel.activities" });
+    expect(await cat(a)).toBe("travel.activities/rule");
+    expect((await undo(deps, note.batch_id)).skipped).toEqual([]);
+    expect(await get(a)).toMatchObject({ note: null, category_id: "travel.activities", category_source: "rule" });
+  });
+
+  it("still won't undo a category that was changed by hand since, even when the note is untouched", async () => {
+    const a = await fuel();
+    await settle(deps);
+    const both = await updateTransaction(deps, a, { category_id: "travel.activities", note: "for the trip" }, "user", { remember: false });
+    await updateTransaction(deps, a, { category_id: "food.coffee" }, "user", { remember: false });
+    expect((await undo(deps, both.batch_id)).skipped[0]!.reason).toMatch(/category_id was changed again/);
+    expect(await get(a)).toMatchObject({ note: "for the trip", category_id: "food.coffee" });
+  });
+});
+
 describe("money in with no category yet", () => {
   it("is left out of spending and income until it's filed, and never makes spending negative", async () => {
     const pay = await tx({ account: "chk", cents: 400_000, description: "ACME CORP DIR DEP", primary: "INCOME", detailed: "INCOME_SALARY", confidence: "LOW" });
