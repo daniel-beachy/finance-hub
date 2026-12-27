@@ -196,6 +196,7 @@ interface TxRow {
 }
 
 const EPS = 0.002;
+const REINVESTED = /reinvest|dividend|\bdrip\b/i;
 
 /** Every lot that landed in a stock plan account in the last year or so, and how far along the routine it is. */
 export async function stockRoutine(db: SqlDriver, today: string): Promise<StockRoutine> {
@@ -227,6 +228,8 @@ export async function stockRoutine(db: SqlDriver, today: string): Promise<StockR
     const own = tx.filter((t) => t.account_id === p.id);
     for (const t of own) {
       if (!isStock(t) || !(t.quantity > 0)) continue;
+      // A dividend put back into the stock is a buy too, but not an ESPP purchase.
+      if (REINVESTED.test(`${t.subtype ?? ""} ${t.description ?? ""}`)) continue;
       const espp = t.type === "buy";
       const vestTransfer = t.type === "transfer" || /deposit/i.test(t.description ?? "");
       if (!espp && !vestTransfer) continue;

@@ -254,6 +254,38 @@ describe("stock awards in the hub", () => {
     expect(alerts[0]!.message).toMatch(/^Vest on Nov 30: 8\.4 CNTS shares \(about \$4,200\) are in Stock plan\./);
   });
 
+  it("doesn't take a reinvested dividend for an ESPP purchase", async () => {
+    await importExport([SUMMARY, SCHEDULE, TRANSACTIONS]);
+    const buy = (id: string, subtype: string, quantity: number, description: string) =>
+      deps.db.run(
+        "INSERT INTO investment_transactions (id, account_id, external_id, date, security_id, type, subtype, quantity, price, amount_cents, description) VALUES (?, 'plan', ?, '2026-12-01', 's1', 'buy', ?, ?, 500, ?, ?)",
+        [id, id, subtype, quantity, Math.round(-quantity * 50_000), description],
+      );
+    await buy("d1", "dividend reinvestment", 0.12, "CONTOSO WIDGETS");
+    await buy("d2", "buy", 0.13, "REINVESTMENT CONTOSO WIDGETS (CNTS)");
+    const espp = async () => (await stockRoutine(deps.db, "2026-12-02")).lots.filter((l) => l.source === "espp").map((l) => l.shares);
+    expect(await espp()).toEqual([]);
+    expect((await equityAlerts(deps.db, "2026-12-02")).filter((a) => /ESPP/.test(a.message))).toEqual([]);
+    await buy("e1", "buy", 12, "YOU BOUGHT ESPP");
+    expect(await espp()).toEqual([12]);
+  });
+
+  it("still asks for the yearly export when the last one was taken before the new award showed", async () => {
+    await importExport([SUMMARY, SCHEDULE, TRANSACTIONS]);
+    const task = async (day: string) => (await manualTasks(deps.db, day)).find((t) => t.id === "stock_export")!;
+    // The award's anniversary is August 31, 2027. An export five days after it doesn't have the new award yet.
+    await deps.db.run("UPDATE documents SET imported_at = '2027-09-05T12:00:00Z' WHERE kind = 'stock_awards'");
+    expect(await task("2027-09-06")).toMatchObject({ status: "ok", next_due: "2027-09-14" });
+    expect(await task("2027-09-15")).toMatchObject({ status: "due", due_since: "2027-09-14" });
+    // One taken after the two weeks counts, whatever it shows.
+    await deps.db.run("UPDATE documents SET imported_at = '2027-09-14T12:00:00Z' WHERE kind = 'stock_awards'");
+    expect(await task("2027-09-15")).toMatchObject({ status: "ok", next_due: "2028-09-14" });
+    // So does an early one that already has the new annual award.
+    await deps.db.run("UPDATE documents SET imported_at = '2027-09-05T12:00:00Z' WHERE kind = 'stock_awards'");
+    await deps.db.run("UPDATE equity_grants SET grant_date = '2027-08-31' WHERE award_id = 'A200'");
+    expect(await task("2027-09-15")).toMatchObject({ status: "ok", next_due: "2028-09-14" });
+  });
+
   it("asks for the export only after award season or when shares arrive that no award explains", async () => {
     // Shares landed but no export yet.
     let task = (await manualTasks(deps.db, TODAY)).find((t) => t.id === "stock_export")!;

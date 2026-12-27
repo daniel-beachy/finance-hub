@@ -1,6 +1,6 @@
 import { first, type SqlDriver, type SqlValue } from "./db/driver.ts";
-import { DEFAULT_OWNER_ID } from "./db/seed.ts";
-import type { CoreDeps } from "./deps.ts";
+import { DEFAULT_OWNER_ID, getSetting, setSetting } from "./db/seed.ts";
+import { type CoreDeps, localDate } from "./deps.ts";
 import type { PlanDocument } from "./documents/benefits.ts";
 import { resolvePerson } from "./documents/importer.ts";
 
@@ -64,13 +64,25 @@ function inForce(docs: PlanDocRow[], year: number): PlanDocRow | null {
   return [...dated].reverse().find((d) => d.doc.plan_year! <= year) ?? dated[0] ?? docs[docs.length - 1] ?? null;
 }
 
+/** The year the documents were last read for. */
+const BENEFITS_YEAR = "benefits_year";
+
+/** On the first refresh of a new year, read the documents again: a plan imported in the fall takes over on January 1. */
+export async function refreshPlanYear(deps: Pick<CoreDeps, "db" | "now" | "newId">): Promise<void> {
+  const last = await getSetting<number | null>(deps.db, BENEFITS_YEAR, null);
+  if (last === Number(localDate(deps.now()).slice(0, 4))) return;
+  const kept = await first(deps.db, "SELECT 1 FROM documents WHERE kind = 'benefits' AND parser = 'benefits' AND status = 'parsed' AND data IS NOT NULL LIMIT 1");
+  if (kept) await deriveBenefits(deps);
+}
+
 /**
  * Bring `benefits` in line with the plan documents kept. Returns how many
  * rows were added or changed.
  */
 export async function deriveBenefits(deps: Pick<CoreDeps, "db" | "now" | "newId">): Promise<number> {
   const { db } = deps;
-  const year = Number(deps.now().toISOString().slice(0, 4));
+  const year = Number(localDate(deps.now()).slice(0, 4));
+  await setSetting(db, BENEFITS_YEAR, year);
   const rows = await db.all<{ id: string; data: string }>(
     "SELECT id, data FROM documents WHERE kind = 'benefits' AND parser = 'benefits' AND status = 'parsed' AND data IS NOT NULL ORDER BY imported_at",
   );

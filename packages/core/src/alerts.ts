@@ -3,7 +3,7 @@ import { getSetting } from "./db/seed.ts";
 import type { CoreDeps } from "./deps.ts";
 import { localDate } from "./deps.ts";
 import { addDays, shortDay } from "./util/money.ts";
-import { benefitAlerts } from "./benefits.ts";
+import { benefitAlerts, refreshPlanYear } from "./benefits.ts";
 import { equityAlerts } from "./equity.ts";
 import { taskAlerts } from "./tasks.ts";
 import { CADENCE_DAYS, type Cadence, graceDays } from "./recurring.ts";
@@ -307,6 +307,7 @@ function alertFor(c: ChargeRow, kind: AlertKind, message: string, data: Record<s
  */
 export async function refreshAlerts(deps: Pick<CoreDeps, "db" | "now" | "newId">): Promise<number> {
   const { db } = deps;
+  await refreshPlanYear(deps);
   const desired = await desiredAlerts(db, localDate(deps.now()));
   const stored = await db.all<{ id: string; key: string; dismissed_at: string | null; message: string }>(
     "SELECT id, key, dismissed_at, message FROM alerts WHERE key IS NOT NULL",
