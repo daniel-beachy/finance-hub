@@ -338,6 +338,7 @@ function Row({
               <button type="button" className="btn !py-1 text-xs" disabled={transfer.isPending} onClick={() => transfer.mutate({ unmark: tx.id })}>
                 Not a transfer
               </button>
+              {transfer.error && <p role="alert" className="basis-full text-alert">{transfer.error.message}</p>}
             </div>
           )}
           {ruling ? (
