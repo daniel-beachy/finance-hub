@@ -38,4 +38,6 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 17:18 UTC | done | B14 | (a) Corrections and refunds subtract within their kind; the pace for the rest of the year comes from a stub without a correction when there is one. (b) On a shared pay day the stub with the higher year to date counts as the later one. Tests in both import orders. Subagents: none
 
+2026-12-27 17:18 UTC | lock | R1
+
 ## For the owner
