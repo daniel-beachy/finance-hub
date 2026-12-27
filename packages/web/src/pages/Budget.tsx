@@ -223,7 +223,15 @@ function Editor({ line: l, month, onDone }: { line: BudgetLine; month: string; o
   const save = () => {
     if (cents === null) return;
     edit.mutate(
-      { category_id: l.category_id, month: scope === "month" ? month : null, amount_cents: cents, rollover, message: `${l.name} budget saved` },
+      {
+        category_id: l.category_id,
+        month: scope === "month" ? month : null,
+        amount_cents: cents,
+        rollover,
+        // "Every month" includes this one, so an amount of its own gives way.
+        ...(scope === "default" && l.source === "month" ? { clear_month: month } : {}),
+        message: `${l.name} budget saved`,
+      },
       { onSuccess: onDone },
     );
   };

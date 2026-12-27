@@ -146,12 +146,13 @@ export function useDebounced<T>(value: T, ms = 200): T {
 export function useBudgetEdit() {
   const client = useQueryClient();
   return useMutation({
-    mutationFn: (input: { category_id: string; month: string | null; amount_cents: number | null; rollover?: boolean; message: string }) =>
+    mutationFn: (input: { category_id: string; month: string | null; amount_cents: number | null; rollover?: boolean; clear_month?: string; message: string }) =>
       api<{ batch_id: string; change_ids: string[] }>("/api/budgets", {
         category_id: input.category_id,
         month: input.month,
         amount_cents: input.amount_cents,
         rollover: input.rollover,
+        clear_month: input.clear_month,
       }),
     onSuccess: (res, input) => offerUndo(input.message, res.change_ids.length ? res.batch_id : null),
     onSettled: () => client.invalidateQueries(),

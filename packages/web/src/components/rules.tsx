@@ -1,5 +1,5 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useLocation } from "react-router";
 import { api, type CategoryView, type RuleEditResult, type RuleMatch } from "../api.ts";
 import { money, shortDate } from "../lib/format.ts";
@@ -7,6 +7,7 @@ import { type RuleBody, useDebounced, useRuleEdit, useUndo } from "../lib/hooks.
 import { dismissUndo, holdUndo, useUndoOffer } from "../lib/undo.ts";
 import { CloseIcon } from "./icons.tsx";
 import { CategorySelect } from "./tx.tsx";
+import { parseDollars } from "./wealth.tsx";
 
 /** A rule's match, as a sentence fragment: `merchant is BLUE DOOR PIZZA, money out`. */
 export function describeMatch(m: RuleMatch, accountName?: (id: string) => string | undefined): string {
@@ -24,7 +25,7 @@ export function describeMatch(m: RuleMatch, accountName?: (id: string) => string
   return parts.join(", ");
 }
 
-interface Draft {
+export interface Draft {
   merchant_key: string;
   description_contains: string;
   direction: "" | "in" | "out";
@@ -34,12 +35,14 @@ interface Draft {
   priority: string;
 }
 
-const toCents = (dollars: string): number | undefined => {
-  const n = Number(dollars.replace(/[$,\s]/g, ""));
-  return dollars.trim() === "" || !Number.isFinite(n) || n < 0 ? undefined : Math.round(n * 100);
-};
+/** An amount limit: undefined when blank (no limit), null when it isn't an amount. */
+function limitCents(text: string): number | null | undefined {
+  if (text.trim() === "") return undefined;
+  const cents = parseDollars(text);
+  return cents === null || cents < 0 ? null : cents;
+}
 
-function draftFrom(match: RuleMatch, categoryId: string | null, priority = 100): Draft {
+export function draftFrom(match: RuleMatch, categoryId: string | null, priority = 100): Draft {
   return {
     merchant_key: match.merchant_key ?? "",
     description_contains: match.description_contains ?? "",
@@ -60,11 +63,23 @@ function matchFrom(d: Draft, keep: RuleMatch): RuleMatch {
   if (d.merchant_key.trim()) m.merchant_key = d.merchant_key.trim().toUpperCase();
   if (d.description_contains.trim()) m.description_contains = d.description_contains.trim();
   if (d.direction) m.direction = d.direction;
-  const min = toCents(d.min);
-  const max = toCents(d.max);
-  if (min !== undefined) m.amount_min_cents = min;
-  if (max !== undefined) m.amount_max_cents = max;
+  const min = limitCents(d.min);
+  const max = limitCents(d.max);
+  if (typeof min === "number") m.amount_min_cents = min;
+  if (typeof max === "number") m.amount_max_cents = max;
   return m;
+}
+
+/** What the form would send, and what's wrong with any field it can't read. Nothing is sent while there are problems. */
+export function ruleFrom(d: Draft, keep: RuleMatch): { body: RuleBody; problems: Partial<Record<"min" | "max" | "priority", string>> } {
+  const problems: Partial<Record<"min" | "max" | "priority", string>> = {};
+  for (const k of ["min", "max"] as const) if (limitCents(d[k]) === null) problems[k] = "Type an amount like 20 or 20.50, or leave it blank for no limit.";
+  const text = d.priority.trim();
+  if (text !== "" && !/^\d{1,6}$/.test(text)) problems.priority = "Type a whole number, or leave it blank.";
+  const body: RuleBody = { match: matchFrom(d, keep), category_id: d.category_id ?? undefined };
+  // Blank means "no opinion": a new rule gets the usual priority, an existing one keeps its own.
+  if (text !== "" && !problems.priority) body.priority = Number(text);
+  return { body, problems };
 }
 
 /**
@@ -90,15 +105,12 @@ export function RuleEditor({
 }) {
   const [draft, setDraft] = useState(() => draftFrom(initialMatch, initialCategory, initialPriority));
   const edit = useRuleEdit();
-  const match = matchFrom(draft, initialMatch);
-  const priority = Number(draft.priority);
-  const body: RuleBody = {
-    match,
-    category_id: draft.category_id ?? undefined,
-    priority: Number.isInteger(priority) ? priority : undefined,
-  };
+  const { body, problems } = ruleFrom(draft, initialMatch);
+  const problem = problems.min ?? problems.max ?? problems.priority;
+  const problemId = useId();
+  const marked = (k: keyof typeof problems) => (problems[k] ? { "aria-invalid": true, "aria-describedby": problemId } : {});
   if (!ruleId && fromTransaction) body.created_from_transaction_id = fromTransaction;
-  const ready = Object.keys(match).length > 0 && draft.category_id !== null;
+  const ready = Object.keys(body.match ?? {}).length > 0 && draft.category_id !== null && !problem;
   const key = useDebounced(JSON.stringify(body), 300);
 
   const dry = useQuery({
@@ -146,11 +158,11 @@ export function RuleEditor({
         <div className="grid grid-cols-2 gap-2">
           <label className="grid gap-1 text-xs text-muted">
             At least $
-            <input className="field num" inputMode="decimal" value={draft.min} placeholder="0" onChange={(e) => set({ min: e.target.value })} />
+            <input className="field num" inputMode="decimal" value={draft.min} {...marked("min")} placeholder="0" onChange={(e) => set({ min: e.target.value })} />
           </label>
           <label className="grid gap-1 text-xs text-muted">
             At most $
-            <input className="field num" inputMode="decimal" value={draft.max} placeholder="No limit" onChange={(e) => set({ max: e.target.value })} />
+            <input className="field num" inputMode="decimal" value={draft.max} {...marked("max")} placeholder="No limit" onChange={(e) => set({ max: e.target.value })} />
           </label>
         </div>
         <div className="grid gap-1 text-xs text-muted">
@@ -159,7 +171,7 @@ export function RuleEditor({
         </div>
         <label className="grid gap-1 text-xs text-muted">
           Priority (lower runs first)
-          <input className="field num" inputMode="numeric" value={draft.priority} onChange={(e) => set({ priority: e.target.value })} />
+          <input className="field num" inputMode="numeric" value={draft.priority} {...marked("priority")} onChange={(e) => set({ priority: e.target.value })} />
         </label>
       </div>
 
@@ -168,7 +180,9 @@ export function RuleEditor({
       )}
 
       <div aria-live="polite" className="rounded-md border border-line-soft bg-panel px-3 py-2 text-[13px]">
-        {!ready ? (
+        {problem ? (
+          <span id={problemId} className="text-alert">{problem}</span>
+        ) : !ready ? (
           <span className="text-muted">Give the rule at least one condition and a category.</span>
         ) : dry.error ? (
           <span className="text-alert">{dry.error instanceof Error ? dry.error.message : "That rule can't be saved."}</span>

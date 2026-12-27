@@ -9,7 +9,13 @@ export interface SqlDriver {
   run(sql: string, params?: SqlValue[]): Promise<{ changes: number }>;
   /** Run one or more statements with no parameters (migrations). */
   exec(sql: string): Promise<void>;
-  /** Run `fn` atomically. Nested calls join the outer transaction. */
+  /**
+   * Run `fn` atomically. Nested calls join the outer transaction, and so does
+   * anything else that asks for one meanwhile. So `fn` may wait only for this
+   * database, which answers at once: waiting for hashing, a file, the network
+   * or a timer lets another request's edit slip in, to be rolled back or
+   * half-kept with this one. Do that work before opening the transaction.
+   */
   transaction<T>(fn: () => Promise<T>): Promise<T>;
 }
 

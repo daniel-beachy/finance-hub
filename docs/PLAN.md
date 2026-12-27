@@ -965,6 +965,9 @@ Cruise week fixes (from Dec 27, 2026; items in `docs/cruise-queue.md`):
 - **B7 and B8, investments after a gap.** Migration 0023 adds two account columns. `investments_synced_at`: the next fetch starts a month before it (two years back for an account never asked about). `positions_empty_on`: the feed listed the account with nothing in it, so older positions are history; every query for current positions uses `LATEST_POSITIONS` (`wealth.ts`). A sync replaces the day's positions.
 - **B9, dates.** One check, `isDay` (`util/money.ts`), for every date a person or Claude enters; balances, tax splits and snapshots can't be dated ahead of today.
 - **B10, connection alerts.** Only `alerts.ts` writes them. The key carries the last good sync, so there is one per outage and a dismissal lasts as long as it does. A failed sync refreshes alerts too.
+- **B11 and B21, budgets.** A month's first own amount takes the default's rollover setting. `clear_month` (with the default) takes that month's own amount off in the same undoable edit; the page sends it for "Every month".
+- **B12, waits inside a transaction.** File fingerprints are worked out before the import's transaction opens. `db/driver.ts` says why nothing in one may wait on anything but the database.
+- **B22, the rule form.** `ruleFrom` (`components/rules.tsx`) reads the form and names any field it can't read; Save stays off until it's fixed.
 
 ## 13. The advisor (M10 to M15)
 

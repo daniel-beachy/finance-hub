@@ -827,8 +827,10 @@ export interface BudgetInput {
   month: string | null;
   /** Whole cents, zero or more. Null removes the budget. */
   amount_cents: number | null;
-  /** Carry what's left (or overspent) into the next month. Left out, it stays as it was (off for a new budget). */
+  /** Carry what's left (or overspent) into the next month. Left out, it stays as it was; a month's first own amount takes the default's setting. */
   rollover?: boolean;
+  /** With the default: a month whose own amount comes off in the same edit, so the new default shows there too. */
+  clear_month?: string;
 }
 
 /** Set, change or remove one category's budget for a month or as the default. */
@@ -845,8 +847,12 @@ export async function setBudget(
   if (input.amount_cents !== null && (!Number.isInteger(input.amount_cents) || input.amount_cents < 0)) {
     throw new InvalidInput("amount_cents must be a whole number of cents, zero or more");
   }
+  if (input.clear_month !== undefined && (input.month !== null || !MONTH.test(input.clear_month))) {
+    throw new InvalidInput("clear_month goes with the default budget, and must look like 2026-11");
+  }
   const thisMonth = localDate(deps.now()).slice(0, 7);
   return inBatch(deps, options.actor ?? "user", options.tool ?? "set_budget", async (batch) => {
+    const own = input.clear_month ? await budgetRow(db, input.category_id, input.clear_month) : undefined;
     const before = (await budgetRow(db, input.category_id, input.month)) ?? null;
     let after: BudgetSnapshot | null = null;
     if (input.amount_cents !== null) {
@@ -855,14 +861,19 @@ export async function setBudget(
         input.category_id,
       ]);
       const sinceNew = input.month ?? thisMonth;
+      const inherited = before ?? (input.month ? await budgetRow(db, input.category_id, null) : undefined);
       after = {
         id: before?.id ?? deps.newId(),
         category_id: input.category_id,
         month: input.month,
         amount_cents: input.amount_cents,
-        rollover: input.rollover === undefined ? (before?.rollover ?? 0) : input.rollover ? 1 : 0,
+        rollover: input.rollover === undefined ? (inherited?.rollover ?? 0) : input.rollover ? 1 : 0,
         since_month: before?.since_month ?? (earliest?.since && earliest.since < sinceNew ? earliest.since : sinceNew),
       };
+    }
+    if (own) {
+      await writeBudget(db, null, input.category_id, own.month);
+      await log(deps, batch, "budget", `${input.category_id}|${own.month}`, own, null);
     }
     if (JSON.stringify(before) === JSON.stringify(after)) return { ...done(batch), budget: after };
     await writeBudget(db, after, input.category_id, input.month);
