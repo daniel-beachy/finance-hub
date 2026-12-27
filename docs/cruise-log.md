@@ -126,6 +126,10 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 20:12 UTC | lock | F5
 
+2026-12-27 20:17 UTC | done | F5 | The engine takes adjustments, student loan interest first: both 2025 examples in IRS Publication 970 match, and Worksheet 4-1 worked line by line with 2026's incomes (Rev. Proc. 2025-32). 20,000 made-up households without adjustments give the same result as the old engine. The Plan has a field for the year's interest and says why less counts; clicked through at 1440, 1024 (dark) and 375 px. A watcher says when giving next year's gifts this year too would make itemizing worth it, with hand-worked figures. Recorded gifts now count in the tax estimate. No migration. Not seen on screen: the bunching finding, since the demo's gifts are too small for it. Form 1098-E isn't read from documents. Subagents: none
+
+2026-12-27 20:17 UTC | lock | F6
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -142,3 +146,5 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27:** from January 1 the withholding and room findings for 2027 stay quiet, and say so, until `packages/core/src/tax/params/2027.json` exists. No queue item covers that file yet.
 - **2026-12-27:** the merged branches `claude/wip-F2`, `F12` and `F3` can be deleted by hand too. Next in the queue is F4.
 - **2026-12-27, F4:** any purchase inside the 30 days keeps a loss quiet, even a small reinvested dividend that would only cost a small part of it; the reason shows under "Not watched yet" on the Advisor page. Why: quiet is the safe reading. Losses are raised from October. To reverse: take `harvestDetector` out of `DETECTORS` in `packages/core/src/advisor/watch.ts`. The merged branch `claude/wip-F4` can be deleted by hand.
+- **2026-12-27, F5:** recorded gifts now count in the tax estimate, up to the limit for people who don't itemize, or on Schedule A. An amount entered in the profile's tax inputs still wins. To reverse: take the `giftsGiven` block out of `taxDefaults` in `packages/core/src/plan.ts`.
+- **2026-12-27, F5:** the Plan asks for student loan interest only if a student loan is among the accounts and the income leaves something to deduct. Typing an amount on the page says the loan qualifies and isn't from a relative; the note under the field says so. The merged branch `claude/wip-F5` can be deleted by hand.
