@@ -22,7 +22,7 @@ import { listDocuments } from "../documents/importer.ts";
 import { stockRoutine } from "../equity.ts";
 import { esppSales } from "../esppSales.ts";
 import { InvalidInput, NotFound } from "../errors.ts";
-import { currentBills, removeBill } from "../bills.ts";
+import { currentBills, removeBill, withBills } from "../bills.ts";
 import { type GiftInput, listGifts, saveGift, updateGiftMatch } from "../gifts.ts";
 import { linkReceipt } from "../orders/receipts.ts";
 import {
@@ -622,7 +622,8 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
 
   app.get("/api/recurring", async (c) => {
     const series = await listRecurring(deps.db, today());
-    return c.json({ today: today(), series, upcoming: upcomingCharges(series, today(), 30), bills: await currentBills(deps.db, today()) });
+    const bills = await currentBills(deps.db, today());
+    return c.json({ today: today(), series, upcoming: withBills(upcomingCharges(series, today(), 30), bills, today()), bills });
   });
 
   app.delete("/api/bills/:id", async (c) => {

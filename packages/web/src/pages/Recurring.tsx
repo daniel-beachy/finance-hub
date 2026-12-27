@@ -42,22 +42,22 @@ export function Recurring() {
 
       <div className="grid gap-4 md:grid-cols-[1fr_1.4fr]">
         <div className="grid content-start gap-4">
-        <Card title="Next 30 days" action={<span className="num">{money(next30, { whole: true })}</span>}>
-          {upcoming.length === 0 ? (
-            <Empty>Nothing expected in the next 30 days.</Empty>
-          ) : (
-            <ul className="pt-1.5 pb-1.5">
-              {upcoming.map((u) => (
-                <li key={`${u.series_id}-${u.date}`} className="flex items-center gap-3 px-4 py-1.5">
-                  <span className="num w-14 shrink-0 text-xs text-faint">{u.late ? <span className="text-alert">Late</span> : u.date === today ? "Today" : shortDate(u.date, today)}</span>
-                  <span className="min-w-0 flex-1 truncate text-[13px]">{u.label}</span>
-                  <Amount cents={u.amount_cents} className="text-[13px]" />
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-        {data.bills.length > 0 && <Notices bills={data.bills} today={today} />}
+          <Card title="Next 30 days" action={<span className="num">{money(next30, { whole: true })}</span>}>
+            {upcoming.length === 0 ? (
+              <Empty>Nothing expected in the next 30 days.</Empty>
+            ) : (
+              <ul className="pt-1.5 pb-1.5">
+                {upcoming.map((u) => (
+                  <li key={`${u.series_id}-${u.date}`} className="flex items-center gap-3 px-4 py-1.5">
+                    <span className="num w-14 shrink-0 text-xs text-faint">{u.late ? <span className="text-alert">Late</span> : u.date === today ? "Today" : shortDate(u.date, today)}</span>
+                    <span className="min-w-0 flex-1 truncate text-[13px]">{u.label}</span>
+                    <Amount cents={u.amount_cents} className="text-[13px]" />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+          {data.bills.length > 0 && <Notices bills={data.bills} today={today} />}
         </div>
 
         <div className="grid content-start gap-4">

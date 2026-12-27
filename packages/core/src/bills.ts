@@ -5,7 +5,7 @@ import { InvalidInput, NotFound } from "./errors.ts";
 import { type Actor, type EditResult, editRows } from "./mutations.ts";
 import { merchantLikeness } from "./orders/matchReceipts.ts";
 import { LABEL_SQL } from "./queries.ts";
-import type { Cadence } from "./recurring.ts";
+import type { Cadence, UpcomingCharge } from "./recurring.ts";
 import { day, fields, line, whole } from "./util/fields.ts";
 import { addDays } from "./util/money.ts";
 
@@ -270,6 +270,16 @@ function lastTime(b: Stored, x: { mine: Charge[]; own: Set<string> | undefined; 
   const recent = past.filter((p) => p.on >= addDays(b.due_on, -400));
   if (recent.length < 3) return null;
   return { ...recent.reduce((most, p) => (p.cents > most.cents ? p : most)), from: "most" };
+}
+
+/** Expected charges, with the day and amount an unpaid bill or notice gives in place of the ones guessed from last time. */
+export function withBills(upcoming: UpcomingCharge[], bills: BillView[], today: string): UpcomingCharge[] {
+  return upcoming
+    .map((u) => {
+      const b = bills.find((x) => x.series?.id === u.series_id && !x.paid && x.due_on >= today && x.due_on >= addDays(u.date, -BILL_RULES.renewedBefore) && x.due_on <= addDays(u.date, BILL_RULES.renewedBefore));
+      return b ? { ...u, date: b.due_on, amount_cents: b.amount_cents === null ? u.amount_cents : -b.amount_cents, late: false } : u;
+    })
+    .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.label < b.label ? -1 : 1));
 }
 
 /** Bills and notices from two weeks ago on: what's due, and what was just paid. */
