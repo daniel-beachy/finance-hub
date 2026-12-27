@@ -1,3 +1,4 @@
+import { currentBills, withBills } from "./bills.ts";
 import { type AlertView, listAlerts } from "./alerts.ts";
 import { budgetStatus } from "./budgets.ts";
 import type { SqlDriver } from "./db/driver.ts";
@@ -121,6 +122,6 @@ export async function weeklyDigest(db: SqlDriver, today: string): Promise<Weekly
         }
       : null,
     review: await reviewCounts(db),
-    upcoming: upcomingCharges(await listRecurring(db, today), today, 14),
+    upcoming: withBills(upcomingCharges(await listRecurring(db, today), today, 14), await currentBills(db, today), today),
   };
 }

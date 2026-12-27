@@ -1,3 +1,4 @@
+import { currentBills, withBills } from "../bills.ts";
 import { listAlerts, refreshAlerts } from "../alerts.ts";
 import { listBenefits } from "../benefits.ts";
 import { budgetStatus } from "../budgets.ts";
@@ -56,6 +57,7 @@ import { taxFormsOverview } from "../taxForms.ts";
 import { ASSET_CLASSES, type AssetClass, allocation, BUCKETS, contributions, equityView, listSnapshots, netWorthBreakdown, TAX_TREATMENTS, type Vest } from "../wealth.ts";
 import { CHECK_TOOLS } from "./checkTools.ts";
 import { ADVISOR_TOOLS } from "./advisorTools.ts";
+import { BILL_TOOLS } from "./billTools.ts";
 import { GIFT_TOOLS } from "./giftTools.ts";
 import { ORDER_TOOLS } from "./orderTools.ts";
 import { claudeInbox, holdingsReport, recordReviewRun, reviewQueue, type SummaryGroup, type SummaryKind, spendingSummary, syncStatus } from "./reports.ts";
@@ -223,7 +225,7 @@ const READ: ToolDef[] = [
       const connections = await listConnections(ctx.read);
       const alerts = (await listAlerts(ctx.read, { limit: 20 })).map((x) => ({ id: x.id, kind: x.kind, date: x.date, message: x.message }));
       const budget = await budgetStatus(ctx.read, o.month.month, o.today);
-      const upcoming = upcomingCharges(await listRecurring(ctx.read, o.today), o.today, 7);
+      const upcoming = withBills(upcomingCharges(await listRecurring(ctx.read, o.today), o.today, 7), await currentBills(ctx.read, o.today), o.today);
       return {
         today: o.today,
         net_worth: o.net_worth,
@@ -519,7 +521,7 @@ const READ: ToolDef[] = [
           since: x.first_date,
           yearly_cents: x.yearly_cents,
         })),
-        upcoming: upcomingCharges(all, today(ctx), days),
+        upcoming: withBills(upcomingCharges(all, today(ctx), days), await currentBills(ctx.read, today(ctx)), today(ctx)),
       };
     },
   },
@@ -1355,4 +1357,4 @@ const WRITE: ToolDef[] = [
   },
 ];
 
-export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...CHECK_TOOLS, ...ORDER_TOOLS, ...GIFT_TOOLS, ...ADVISOR_TOOLS];
+export const TOOLS: ToolDef[] = [...READ, ...WRITE, ...CHECK_TOOLS, ...ORDER_TOOLS, ...BILL_TOOLS, ...GIFT_TOOLS, ...ADVISOR_TOOLS];

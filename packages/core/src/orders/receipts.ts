@@ -5,7 +5,8 @@ import { type CoreDeps, localDate } from "../deps.ts";
 import { InvalidInput, NotFound } from "../errors.ts";
 import { type Actor, type EditResult, editRows } from "../mutations.ts";
 import { LABEL_SQL } from "../queries.ts";
-import { addDays, isDay } from "../util/money.ts";
+import { fields as object, line, rows, whole, day as date } from "../util/fields.ts";
+import { addDays } from "../util/money.ts";
 
 /**
  * One receipt or order confirmation, from any store. These fields are all the
@@ -43,40 +44,6 @@ export type ReceiptResult = EditResult & { order_id: string; status: "saved" | "
 const FIELDS = ["store", "order_ref", "ordered_on", "total_cents", "card_mask", "items", "refunds"];
 const ITEM_FIELDS = ["name", "quantity", "total_cents", "shipped_on", "shipment"];
 const REFUND_FIELDS = ["refunded_on", "amount_cents"];
-const MOST_ITEMS = 100;
-
-function object(v: unknown, what: string, fields: string[]): Record<string, unknown> {
-  if (typeof v !== "object" || v === null || Array.isArray(v)) throw new InvalidInput(`${what} must be an object`);
-  const extra = Object.keys(v).filter((k) => !fields.includes(k));
-  if (extra.length) throw new InvalidInput(`${what} takes only ${fields.join(", ")}. Leave out ${extra.map((k) => k.slice(0, 30)).join(", ")}: the text of a message is never kept.`);
-  return v as Record<string, unknown>;
-}
-/** One short line. The words themselves aren't repeated in the error, since errors get logged. */
-function line(v: unknown, what: string, most: number): string {
-  if (typeof v !== "string" || !v.trim()) throw new InvalidInput(`${what} is required`);
-  // biome-ignore lint/suspicious/noControlCharactersInRegex: line breaks and control characters are what this refuses
-  if (/[\u0000-\u001f\u007f\u2028\u2029]/.test(v.trim())) throw new InvalidInput(`${what} must be a single line`);
-  const text = v.trim().replace(/\s+/g, " ");
-  if (text.length > most) throw new InvalidInput(`${what} can be at most ${most} characters`);
-  return text;
-}
-function whole(v: unknown, what: string, least: number, most = 100_000_000): number {
-  const n = typeof v === "string" && /^\d{1,12}$/.test(v.trim()) ? Number(v) : v;
-  if (typeof n !== "number" || !Number.isInteger(n) || n < least || n > most) throw new InvalidInput(`${what} must be a whole number, ${least} or more`);
-  return n;
-}
-function date(v: unknown, what: string, today?: string): string {
-  if (!isDay(v)) throw new InvalidInput(`${what} must be a date like 2026-12-05`);
-  if (today && v > today) throw new InvalidInput(`${what} can't be after today`);
-  return v;
-}
-function rows(v: unknown, what: string): unknown[] {
-  if (v === undefined || v === null) return [];
-  if (!Array.isArray(v)) throw new InvalidInput(`${what} must be a list`);
-  if (v.length > MOST_ITEMS) throw new InvalidInput(`${what} can hold at most ${MOST_ITEMS}`);
-  return v;
-}
-
 /** Check everything before anything is written. */
 function checked(raw: unknown, today: string) {
   const r = object(raw, "A receipt", FIELDS);

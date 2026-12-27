@@ -419,7 +419,8 @@ export interface RecurringView {
   late: boolean;
 }
 
-const PER_YEAR: Record<Cadence, number> = { weekly: 52, biweekly: 26, monthly: 12, quarterly: 4, yearly: 1 };
+/** How many times a year each cadence charges. */
+export const PER_YEAR: Record<Cadence, number> = { weekly: 52, biweekly: 26, monthly: 12, quarterly: 4, yearly: 1 };
 
 export async function listRecurring(db: SqlDriver, today: string): Promise<RecurringView[]> {
   const rows = await db.all<Omit<RecurringView, "yearly_cents" | "late" | "amount_cents"> & { typical_amount_cents: number }>(

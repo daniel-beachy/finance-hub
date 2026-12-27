@@ -4,7 +4,7 @@ import { Link, useSearchParams } from "react-router";
 import { api, type ReviewCounts, type ReviewItem } from "../api.ts";
 import { CheckIcon, FlagIcon } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice } from "../components/tx.tsx";
+import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice, SplitProposal } from "../components/tx.tsx";
 import { money, shortDate, txLink } from "../lib/format.ts";
 import { useEdit, type TransactionPatch, useCategories, useGet, useStatus, useUpdateTransaction } from "../lib/hooks.ts";
 
@@ -284,6 +284,7 @@ export function Review() {
                           {accountLabel(t)} · {t.description_raw}
                         </p>
                         {t.order && <OrderItems order={t.order} today={today} className="mt-2" />}
+                        <SplitProposal tx={t} className="mt-2" />
                         {t.possible_receipts.length > 0 && (
                           <ReceiptChoice
                             receipts={t.possible_receipts}

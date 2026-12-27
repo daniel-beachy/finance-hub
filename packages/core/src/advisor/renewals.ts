@@ -1,9 +1,13 @@
 import { dollarsShort } from "../benefits.ts";
+import { currentBills } from "../bills.ts";
 import { addDays, shortDay } from "../util/money.ts";
+import { announced, lastTimeText, payeeName, RENEWAL_NOTICE_DAYS } from "./bills.ts";
 import type { Detector, Watched } from "./types.ts";
 
 /** How many days ahead a yearly renewal is raised: time to compare prices or cancel. */
 export const RENEWAL_DAYS = 30;
+/** A notice speaks for the yearly charge expected this close to its day. */
+const SAME_RENEWAL_DAYS = 45;
 
 /** Yearly bills that renew by themselves and can be shopped around, besides subscriptions. */
 const POLICY_CATEGORIES = ["housing.insurance", "transport.car-insurance", "health.insurance"];
@@ -11,7 +15,9 @@ const POLICY_CATEGORIES = ["housing.insurance", "transport.car-insurance", "heal
 /**
  * A yearly subscription or insurance policy about to charge again. Monthly
  * charges come too often to raise, and other yearly charges (a property tax
- * bill, a yearly visit) aren't renewals anyone can decline.
+ * bill, a yearly visit) aren't renewals anyone can decline. A renewal notice
+ * takes the place of the date and price guessed from last year's charge, and
+ * keeps the answer given to it. One with a higher price is for the prices watcher.
  */
 export const renewalsDetector: Detector = {
   name: "renewals",
@@ -33,7 +39,35 @@ export const renewalsDetector: Detector = {
        ORDER BY s.next_expected_date, s.label`,
       [today, addDays(today, RENEWAL_DAYS), ...POLICY_CATEGORIES],
     );
-    const findings = rows.map((s): Watched => {
+    const notices = (await currentBills(db, today)).filter((b) => b.kind === "renewal" && !b.paid && b.due_on >= today && b.due_on <= addDays(today, RENEWAL_NOTICE_DAYS));
+    /** The key a yearly charge's own finding has, when the notice is about that one. */
+    const keyOf = (b: (typeof notices)[number]): string | null => {
+      const s = b.series;
+      if (!s || s.cadence !== "yearly" || s.status !== "active") return null;
+      const next = s.next_expected_date;
+      return b.due_on >= addDays(next, -SAME_RENEWAL_DAYS) && b.due_on <= addDays(next, SAME_RENEWAL_DAYS) ? `renewal:${s.id}:${next.slice(0, 4)}` : null;
+    };
+    const spokenFor = new Set(notices.map(keyOf));
+    const fromNotices = notices
+      .filter((b) => !announced(b, today))
+      .map((b): Watched => {
+        const due = shortDay(b.due_on, today);
+        const cost = b.amount_cents ? ` for ${dollarsShort(b.amount_cents)}` : "";
+        return {
+          key: keyOf(b) ?? `renewal:bill:${b.id}`,
+          kind: "subscription",
+          title: `${payeeName(b)} renews ${due}${cost}`,
+          detail: [`${b.payee} says so in a notice.`, lastTimeText(b, today)].filter(Boolean).join(" "),
+          action: `Still want it? If not, cancel before ${due}.`,
+          sure: "The day and the price are the notice's own.",
+          math: { bill_id: b.id, amount_cents: b.amount_cents, last_cents: b.last?.cents ?? null },
+          sources: [`${b.payee}'s renewal notice for ${due}`],
+          priority: "normal",
+          due_on: b.due_on,
+          value_cents: b.amount_cents,
+        };
+      });
+    const findings = rows.filter((s) => !spokenFor.has(`renewal:${s.id}:${s.next_expected_date.slice(0, 4)}`)).map((s): Watched => {
       const cents = Math.abs(s.typical_amount_cents);
       const by = shortDay(s.next_expected_date, today);
       return {
@@ -50,6 +84,6 @@ export const renewalsDetector: Detector = {
         value_cents: cents,
       };
     });
-    return { findings };
+    return { findings: [...findings, ...fromNotices] };
   },
 };

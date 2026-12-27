@@ -4,6 +4,7 @@ import type { RuleMatch } from "../categorize/rules.ts";
 import { settle } from "../categorize/settle.ts";
 import type { SqlDriver } from "../db/driver.ts";
 import { DEFAULT_OWNER_ID, setSetting } from "../db/seed.ts";
+import { saveBill } from "../bills.ts";
 import { type GiftInput, type GiftMatchInput, saveGift, updateGiftMatch } from "../gifts.ts";
 import { saveOrders } from "../orders/store.ts";
 import { saveAppPayments } from "../p2p/store.ts";
@@ -1006,12 +1007,21 @@ async function demoBenefits(db: SqlDriver, asOf: string, newId: () => string): P
     );
     await db.run("INSERT INTO benefit_uses (id, benefit_id, used_on, amount_cents, source, created_at) VALUES (?, ?, ?, ?, 'user', ?)", [newId(), id, addDays(asOf, -40), b.used, at(-39)]);
   }
+  await demoBills(db, asOf, newId);
   await demoGifts(db, asOf, newId);
   await refreshAlerts({ db, now: () => new Date(`${asOf}T12:00:00.000Z`), newId });
   const [fsa] = await db.all<{ id: string }>("SELECT id FROM findings WHERE created_by = 'watcher:benefits' AND title LIKE '%FSA%'");
   if (!fsa) return new Map();
   await db.run("UPDATE findings SET status = 'briefed', created_at = ? WHERE id = ?", [at(-9), fsa.id]);
   return new Map([["fsa", fsa.id]]);
+}
+
+/** A bill to pay by hand, one that pays itself, and a notice that the internet plan is about to cost more. */
+async function demoBills(db: SqlDriver, asOf: string, newId: () => string): Promise<void> {
+  const deps = { db, now: () => new Date(`${asOf}T12:00:00.000Z`), newId };
+  await saveBill(deps, { kind: "bill", payee: "Bright Smile Dental", due_on: addDays(asOf, 6), amount_cents: 21_450, autopay: false });
+  await saveBill(deps, { kind: "bill", payee: "Brightgrid Energy", due_on: addDays(asOf, 8), amount_cents: 11_815, autopay: true });
+  await saveBill(deps, { kind: "renewal", payee: "Fiberline", due_on: addDays(asOf, 11), amount_cents: 7_900, autopay: true });
 }
 
 /** Gifts at every stage of an employer match: some from charges, one entered before its charge has posted. */
