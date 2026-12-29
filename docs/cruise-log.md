@@ -156,6 +156,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-27 23:28 UTC | done | F11 | A finding keeps the owner's answer, the reason, and later its outcome and worth. A run sees the last 90 days of answers, dismissed ones too, and gets a warning when it raises a subject already answered under another key. New tool `advice_scorecard`, and a card on the Advisor page with the past year's counts, a "Say why" field and a choice for how each turned out. Migration 0028 is taken (seven columns on findings; earlier answers get the day they last changed); the next one is 0029. 11 new tests, with the scorecard worked out by hand and the migration run on an old database; clicked through in the demo; seen at 1440, 1024 and 375 px, light and dark; published. Not covered: nothing fills in outcomes by itself; the weekly run is asked to. Every item above the extra round is done. Subagents: none
 
+2026-12-29 01:06 UTC | lock | Z1
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
