@@ -1,6 +1,6 @@
 # Bugs found
 
-The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one was reproduced by running the code or clicking through a browser, all on made-up data. Nothing here is fixed yet: that is item Z2, for a run that didn't write this list.
+The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one was reproduced by running the code or clicking through a browser, all on made-up data. A second reader then tried to disprove each one with steps of their own: none fell, 19 were corrected. Nothing here is fixed yet: that is item Z2, for a run that didn't write this list.
 
 **How to see them.** Page bugs: `npm run dev:demo`, unless the entry says otherwise. "With the server failing" means the local build in Playwright, with `/api` answered by `createApp` on a copy of `demo.sqlite` and some calls failed on purpose. Core bugs: a small script or test on `makeDeps` (`packages/core/test/helpers.ts`). A bare file name means `packages/core/src/<name>`, and `web/` means `packages/web/src/`.
 
@@ -34,24 +34,24 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 5. The search box on Transactions drops letters
 
-- **What happens:** type "coffee shop" at about four letters a second (tried 250, 260 and 280 ms apart, on the demo). The box ends up with "cfeeso", "cfee shop" and "cffee shop", and searches for that. Faster or slower typing (up to 230 ms, or 320 ms and more) is fine.
+- **What happens:** type "coffee shop" at about four letters a second (tried 250, 260 and 280 ms apart, on the demo). The box ends up with "cfeeso", "cfee shop" and "cffee shop", and searches for that. A perfectly even rhythm outside that range is fine, but people don't type evenly: with uneven gaps averaging 180 to 280 ms, 5 of 6 tries lost letters ("cofee shop").
 - **Should:** never change what was typed.
 - **Where:** `web/pages/Transactions.tsx`, the search box: the address follows the text after 250 ms, and `useEffect(() => setSearch(urlQ), [urlQ])` then writes the older text back over the newer.
 
 ### 6. An edit that fails to save says nothing
 
-- **What happens:** with the server failing, open a charge on Transactions, type a note and press Enter. The note stays in the box as if it were saved; no message appears. The same on Review, where Enter should send it to Claude. A category just jumps back without a word.
-- **Should:** say it wasn't saved, as the other pages do.
-- **Where:** `useUpdateTransaction` and `useCategorizeMany` in `web/lib/hooks.ts`: nothing on `Transactions.tsx` or `Review.tsx` shows their `error`.
+- **What happens:** with the server failing, open a charge on Transactions, type a note and press Enter. The note stays in the box as if it were saved; no message appears. The same on Review, where Enter should send it to Claude. A category just jumps back without a word, and moving several selected charges fails as quietly.
+- **Should:** say it wasn't saved, as Budget and Net worth do.
+- **Where:** `useUpdateTransaction` and `useCategorizeMany` in `web/lib/hooks.ts`: nothing on `Transactions.tsx` or `Review.tsx` shows their `error`. "Turn off" on Rules is as silent, and by reading only, so are the edits in `Recurring.tsx`.
 
 ### 7. On Review, Enter doesn't open any link
 
 - **What happens:** open Review, Tab to "Spending" in the menu (or to "129 earlier charges") and press Enter. Nothing opens; the note box gets the focus instead. On every other page Enter works. A keyboard user can't leave Review through the menu.
-- **Where:** `web/pages/Review.tsx`, `onKey`: Enter is taken for the note, except on a `BUTTON`. A link (`A`) and `SUMMARY` need the same exception.
+- **Where:** `web/pages/Review.tsx`, `onKey`: Enter is taken for the note, except on a `BUTTON`. A link (`A`) needs the same exception.
 
 ### 8. From January 1 the demo's Plan says "Federal tax, 2027" over 2026's figures
 
-- **What happens:** the demo's clock stands at its data's last day (November 2026), but three places ask the visitor's own clock for the year. With the browser at January 3, 2027: the Plan card is titled "Federal tax, 2027" with 2026's amounts, the profile asks for "Student loan interest paid in 2027", and Investments opens on "Contributions 2027: No retirement or HSA contributions found".
+- **What happens:** the demo's clock stands at its data's last day (November 2026), but three places ask the visitor's own clock for the year. With the browser at January 3, 2027: the Plan card is titled "Federal tax, 2027" with 2026's amounts, the profile asks for "Student loan interest paid in 2027", and Investments opens on "Contributions 2027: No retirement or HSA contributions found". Saving a student loan amount fails with "student_loan_interest.year must be the year the interest was paid". This is the public demo only: in the real app the page and the server share a clock.
 - **Should:** use the hub's own `today`, as the other pages do.
 - **Where:** `new Date().getFullYear()` in `web/pages/Plan.tsx` (`Tax`, `ProfileCard`) and `web/pages/Investments.tsx`.
 
@@ -105,13 +105,13 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - **Should:** be quiet: `priceSteps` promises a step "from a steady price".
 - **Where:** `recurring.ts:274` keeps the last step even if the amount keeps moving after it; `advisor/prices.ts:107` pairs that date with today's amount.
 
+## Minor
+
 ### 18. An undo that did nothing looks like it worked
 
-- **What happens:** change a category on Transactions, and have Claude or another tab change it again before pressing Undo. The server answers `undone: []` with a reason, but the message just closes, as after a real undo. Also: once an undo has failed, every later edit's message reads "Couldn't undo: …", though that edit was saved.
+- **What happens:** change a category on Transactions, and have Claude or another tab change it again before pressing Undo. The server answers `undone: []` with a reason, but the message just closes, as after a real undo. Also: once an undo has failed, every later edit's message reads "Couldn't undo: …", though that edit was saved. (The message is up for 15 seconds, so the first half needs the other edit within that time; the second lasts until an undo works.)
 - **Should:** say what was left alone and why; start clean with each new edit.
 - **Where:** `useUndo` in `web/lib/hooks.ts` ignores `skipped`; `UndoToast` in `web/components/rules.tsx` shows `undo.error`, which nothing resets.
-
-## Minor
 
 ### 19. "All categories" doesn't clear the category filter
 
@@ -136,10 +136,10 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 23. The net worth chart can blank the app
 
-- Net worth: rest the mouse on the right end of the chart, then switch from 2Y to 6M with the keyboard. The page goes empty ("Cannot read properties of undefined (reading 't')").
+- Net worth: rest the mouse on the right end of the chart, then switch from 2Y to 6M with the keyboard. (Clicking with the mouse or tapping on a phone is fine.) The page goes empty ("Cannot read properties of undefined (reading 't')").
 - **Where:** `LineChart` in `web/components/charts.tsx`: `hover` keeps an index the shorter line doesn't have.
 
-### 24. A page of transactions can empty itself with no way back
+### 24. A page of transactions can empty itself, with no button back
 
 - 51 transactions in one category, page 2 with the last one. Move it to another category: "50 transactions", but "No transactions match these filters", and the Newer button is gone because one page is left.
 - **Where:** `web/pages/Transactions.tsx`: `page` isn't limited to the pages there are.
@@ -206,17 +206,17 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 37. Clearing a note on Review with Enter doesn't save
 
-- Give a charge that has a category a note, empty the box and press Enter. The box is empty, but the note is still stored, and nothing was sent. Leaving the box with Tab does save it.
+- Give a charge that has a category a note, empty the box and press Enter. An empty Enter is meant only to ask, never to send, but the note is still stored while the box shows nothing. Leaving the box with Tab does save it. The same on a charge with no category.
 - **Where:** `web/pages/Review.tsx`, `sendNote(null)`, together with `entered` in `NoteField` (`web/components/tx.tsx`), which skips the save on leaving.
 
 ### 38. "Earlier charges" on Review counts later ones
 
-- Demo, the Venmo charge of August 7, 2026, the first one: "7 earlier charges since Aug 22". All seven came after it. It should be "First charge from this merchant."
-- **Where:** `insights.ts:229`, `merchantHistory`, has no limit on the date.
+- Demo, the Venmo charge of August 7, 2026, the first one: "7 earlier charges since Aug 22". All seven came after it. It should be "First charge from this merchant." Every Venmo row says 7, so all but the newest are wrong.
+- **Where:** `insights.ts:229`, `merchantHistory`, returns every other charge, whatever its date.
 
 ### 39. With the server down, Spending and Budget are blank
 
-- With every `/api` call failing, `/spending` and `/budget` show an empty page, where the other pages say what failed. Accounts shows its buttons, but no error and no accounts.
+- With every `/api` call failing, `/spending` and `/budget` show an empty page, where the other pages say what failed. Accounts shows its buttons, but no error and no accounts. A failed `/api/status` alone is enough to blank Spending.
 - **Where:** `if (!period || !today) return null` in `web/pages/Spending.tsx`, the same in `Budget.tsx`; `Accounts.tsx` never reads `error`.
 
 ### 40. The profile calls a typed amount "your recent spending"
@@ -224,14 +224,14 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - Set "Spending a year in retirement" to $40,000. The line under it says "Blank uses your recent spending, $40,000 a year", though recent spending is $82,781.
 - **Where:** `web/pages/Plan.tsx`, `ProfileCard`: it shows the figure in use, not the one from the data.
 
-### 41. Refinancing to a higher rate reads as a double negative
+### 41. Refinancing to a higher rate reads backwards
 
-- Plan, "A house", Refinance, new rate 9: "−$363 more a month". Saved as a scenario it reads "−$363/mo saved".
+- Plan, "A house", Refinance, new rate 9: "−$363 more a month", a double negative. Saved as a scenario it reads "−$363/mo saved"; "$363/mo more" is meant.
 - **Where:** `web/pages/Plan.tsx`, `HouseResult` and `headline`.
 
 ### 42. Rules and Recurring are unreadable at tablet width
 
-- At 768 px the condition column is one letter wide ("d-e-s-c-r-i-p-t-i-o-n" down the page) and the page scrolls sideways by 47 px. At 800 px it still scrolls by 15 px; from 820 px it fits. On Recurring at 768 px, "Bills and notices" breaks names every two letters and "Next 30 days" shows "PetP…".
+- From 768 to about 880 px the condition column on Rules is one letter wide ("d-e-s-c-r-i-p-t-i-o-n" down the page) and the Delete button sticks out of the card; it stays cramped up to about 940 px. Up to about 815 px the page also scrolls sideways, by 47 px at 768. On Recurring at 768 px, "Bills and notices" breaks names every two letters and "Next 30 days" shows "PetP…".
 - **Where:** `web/pages/Rules.tsx` and `Recurring.tsx`: the wide layout starts at `md`, which is also where the side menu appears and takes 208 px.
 
 ### 43. A month with more refunds than spending shows a full bar
@@ -239,10 +239,10 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - When refunds beat charges early in a month (−$300 so far), Home's spending bar is full instead of empty.
 - **Where:** `web/pages/Home.tsx`: a negative `width` is ignored by the browser, so the bar takes the whole track.
 
-### 44. Two totals open a list with another total
+### 44. Three totals open a list with another total
 
-- Budget's "Spent $3,247, in budgeted categories" opens a list of all spending, net −$3,679. Spending's "Spent" for October 2026 ($8,305.90) opens a list that comes to −$8,292.40, because money in that has no category is left out of one and not the other.
-- **Where:** the `to` of those figures in `web/pages/Budget.tsx` and `Spending.tsx`; the list doesn't apply `COUNTED_SQL`.
+- Demo, November 2026: "Spent $3,563" on Home and Spending opens a list that comes to −$3,678.73, because the list counts three pending charges ($115.91) and the total doesn't. In October ($8,305.90 against −$8,292.40) the difference is $13.50 of money in that has no category. Budget's "Spent $3,247, in budgeted categories" opens the same list of all spending, so $315.52 outside the budget is in it too.
+- **Where:** the links on those figures in `web/pages/Home.tsx`, `Spending.tsx` and `Budget.tsx`; `listTransactions` doesn't apply `COUNTED_SQL`.
 
 ### 45. The budget editor keeps last month's amount when the month changes
 
@@ -253,3 +253,16 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 - Advisor, "Recent runs": a run started at 7:30 PM Pacific on November 14 shows as "Nov 15".
 - **Where:** `web/pages/Advisor.tsx`: `r.started_at.slice(0, 10)` is the UTC day; `localDay` in `web/lib/format.ts` is there for this.
+
+## Belong together
+
+- 2, 3, 25 and 40 are all in the Plan's `ProfileCard`.
+- 1 and 23 each need their own fix, but an error boundary would keep either from taking the whole app down.
+- 4, 13, 14 and 26 all reach the tax and contribution findings; 14 and 26 are both about January.
+
+## Looked at, nothing found
+
+- All 13 pages with an empty database at 375 px, with odd addresses (a month that doesn't exist, page 9999, dates the wrong way round), and in dark mode at 375 px (12 of them, all but Rules).
+- Files with quotes, a byte-order mark, blank rows and amounts in brackets; rent or buy, pay off or invest, and refinance; a stock award of February 29.
+- Read, not tried: `categorize/`, `p2p/`, `budgets.ts`, `queries.ts`, `digest.ts`, `alerts.ts`, `tax/`, the backup and the sync schedule.
+- Not looked at: Safari, Firefox, a real phone, the Mac app, launchd, the Keychain, real bank files, `demo/generate.ts`, `orders/match.ts` and `orders/amazon.ts`.
