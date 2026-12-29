@@ -5,7 +5,7 @@ import { InvalidInput, NotFound } from "./errors.ts";
 import { type Actor, type EditResult, editRows } from "./mutations.ts";
 import { merchantLikeness } from "./orders/matchReceipts.ts";
 import { LABEL_SQL } from "./queries.ts";
-import { type Cadence, isRise, type UpcomingCharge } from "./recurring.ts";
+import { type Cadence, daysBetween, isRise, type UpcomingCharge } from "./recurring.ts";
 import { day, fields, line, whole } from "./util/fields.ts";
 import { addDays } from "./util/money.ts";
 
@@ -266,11 +266,23 @@ function lastTime(b: Stored, x: { mine: Charge[]; own: Set<string> | undefined; 
   return { ...recent.reduce((most, p) => (p.cents > most.cents ? p : most)), from: "most" };
 }
 
-/** Expected charges, with the day and amount an unpaid bill or notice gives in place of the ones guessed from last time. */
+/**
+ * Expected charges, with the day and amount an unpaid bill or notice gives in
+ * place of the ones guessed from last time. A bill is one charge: the nearest,
+ * and of two as near the first.
+ */
 export function withBills(upcoming: UpcomingCharge[], bills: BillView[], today: string): UpcomingCharge[] {
+  const off = (u: UpcomingCharge, b: BillView) => Math.abs(daysBetween(u.date, b.due_on));
+  const billFor = new Map<UpcomingCharge, BillView>();
+  for (const b of bills) {
+    if (b.paid || b.due_on < today) continue;
+    const u = upcoming.filter((x) => x.series_id === b.series?.id && off(x, b) <= BILL_RULES.renewedBefore).sort((x, y) => off(x, b) - off(y, b) || (x.date < y.date ? -1 : 1))[0];
+    const other = u && billFor.get(u);
+    if (u && (!other || off(u, b) < off(u, other))) billFor.set(u, b);
+  }
   return upcoming
     .map((u) => {
-      const b = bills.find((x) => x.series?.id === u.series_id && !x.paid && x.due_on >= today && x.due_on >= addDays(u.date, -BILL_RULES.renewedBefore) && x.due_on <= addDays(u.date, BILL_RULES.renewedBefore));
+      const b = billFor.get(u);
       return b ? { ...u, date: b.due_on, amount_cents: b.amount_cents === null ? u.amount_cents : -b.amount_cents, late: false } : u;
     })
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : a.label < b.label ? -1 : 1));

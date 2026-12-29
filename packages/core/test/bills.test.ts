@@ -207,6 +207,29 @@ describe("a price above last time", () => {
     expect(await coming()).toEqual([["2026-11-19", -7900], ["2026-12-18", -7000]]);
   });
 
+  it("puts a bill in place of one coming charge, the nearest", async () => {
+    const coming = async (days = 30) => withBills(upcomingCharges(await listRecurring(deps.db, today()), today(), days), await listBills(deps.db), today()).map((u) => [u.date, u.amount_cents / 100]);
+    for (const day of ["2026-10-01", "2026-10-15", "2026-10-29"]) await charge(day, -8000, "Fernway Internet");
+    await settle(deps);
+    expect(await coming()).toEqual([["2026-11-12", -80], ["2026-11-26", -80], ["2026-12-10", -80]]);
+    // As far from one as from the other: it's the first one that comes late.
+    const { bill_id } = await saveBill(deps, { kind: "bill", payee: "Fernway Internet", due_on: "2026-11-19", amount_cents: 9000 });
+    expect(await coming()).toEqual([["2026-11-19", -90], ["2026-11-26", -80], ["2026-12-10", -80]]);
+    await saveBill(deps, { id: bill_id, due_on: "2026-11-25" });
+    expect(await coming()).toEqual([["2026-11-12", -80], ["2026-11-25", -90], ["2026-12-10", -80]]);
+    // A second bill takes the charge nearest to it, not one that is taken.
+    await saveBill(deps, { kind: "bill", payee: "Fernway Internet", due_on: "2026-12-09", amount_cents: 8500 });
+    expect(await coming()).toEqual([["2026-11-12", -80], ["2026-11-25", -90], ["2026-12-09", -85]]);
+  });
+
+  it("puts a bill in place of a weekly charge due the same day, and leaves the weeks around it", async () => {
+    for (const day of ["2026-10-20", "2026-10-27", "2026-11-03", "2026-11-10"]) await charge(day, -2500, "Trailhead Lessons", { category: "personal.education" });
+    await saveBill(deps, { kind: "bill", payee: "Trailhead Lessons", due_on: "2026-11-24", amount_cents: 3000 });
+    await settle(deps);
+    const coming = withBills(upcomingCharges(await listRecurring(deps.db, today()), today(), 28), await listBills(deps.db), today());
+    expect(coming.map((u) => [u.date, u.amount_cents])).toEqual([["2026-11-17", -2500], ["2026-11-24", -3000], ["2026-12-01", -2500], ["2026-12-08", -2500]]);
+  });
+
   it("raises a step up nobody announced, once, with its yearly cost", async () => {
     await monthly("Fernway Internet", "08", [["2026-07", -7000], ["2026-08", -7000], ["2026-09", -7000], ["2026-10", -7000], ["2026-11", -8000]]);
     const found = await raised();
