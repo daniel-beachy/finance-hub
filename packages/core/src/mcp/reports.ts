@@ -5,7 +5,7 @@ import type { SqlDriver } from "../db/driver.ts";
 import { InvalidInput } from "../errors.ts";
 import { COUNTED_SQL, IN_REVIEW_SQL, LABEL_SQL, listConnections, listSyncRuns } from "../queries.ts";
 import { UNCATEGORIZED } from "../seed/categories.ts";
-import { LATEST_POSITIONS } from "../wealth.ts";
+import { allocation } from "../wealth.ts";
 
 /**
  * Read models the MCP tools need beyond what the dashboard already has.
@@ -71,38 +71,10 @@ export async function spendingSummary(
   };
 }
 
-/** Latest positions per investment account, with totals by asset class and by tax treatment. */
+/** Latest positions per investment account, with totals by asset class and by tax treatment, as the Investments page has them. */
 export async function holdingsReport(db: SqlDriver) {
-  const positions = await db.all<{
-    account_id: string;
-    account_name: string;
-    tax_treatment: string;
-    as_of: string;
-    ticker: string | null;
-    security_name: string | null;
-    asset_class: string;
-    quantity: number;
-    price: number | null;
-    value_cents: number;
-    cost_basis_cents: number | null;
-  }>(
-    `SELECT h.account_id, a.name AS account_name, a.tax_treatment, h.as_of, s.ticker, s.name AS security_name,
-       s.asset_class, h.quantity, h.price, h.value_cents, h.cost_basis_cents
-     FROM holdings h
-     JOIN accounts a ON a.id = h.account_id
-     JOIN securities s ON s.id = h.security_id
-     WHERE a.closed_at IS NULL AND h.as_of = ${LATEST_POSITIONS}
-     ORDER BY a.name, h.value_cents DESC`,
-  );
-  const total = positions.reduce((n, p) => n + p.value_cents, 0);
-  const by = (field: "asset_class" | "tax_treatment") => {
-    const sums = new Map<string, number>();
-    for (const p of positions) sums.set(p[field], (sums.get(p[field]) ?? 0) + p.value_cents);
-    return [...sums]
-      .map(([key, value_cents]) => ({ key, value_cents, share: total ? Math.round((value_cents / total) * 1000) / 1000 : 0 }))
-      .sort((a, b) => b.value_cents - a.value_cents);
-  };
-  return { total_cents: total, by_asset_class: by("asset_class"), by_tax_treatment: by("tax_treatment"), positions };
+  const { accounts: _, ...report } = await allocation(db);
+  return report;
 }
 
 export async function syncStatus(db: SqlDriver) {

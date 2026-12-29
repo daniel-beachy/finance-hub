@@ -358,7 +358,7 @@ const READ: ToolDef[] = [
   },
   {
     name: "holdings",
-    description: "Latest investment positions per account, with allocation by asset class and by tax treatment. Values in cents.",
+    description: "Latest investment positions per account, with allocation by asset class and by tax treatment, the same as the Investments page. by_tax_treatment divides an account by its tax split (Roth and pre-tax) where one is set; a position names only its account's main treatment. An account with a balance but no positions counts as other. Accounts left out of net worth aren't here. Values in cents.",
     inputSchema: object({}),
     readOnly: true,
     run: async (ctx) => holdingsReport(ctx.read),
