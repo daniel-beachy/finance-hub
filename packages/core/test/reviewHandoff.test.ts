@@ -7,6 +7,7 @@ import {
   listAlwaysReview,
   listBenefits,
   listTransactions,
+  merchantHistory,
   recordBenefitUse,
   refreshReviewQueue,
   reviewCounts,
@@ -128,6 +129,26 @@ describe("what Review's tabs count", () => {
     await splitTransaction(deps, flagged, []);
     await splitTransaction(deps, asked, []);
     expect(await both()).toEqual({ counted: [1, 1], listed: [1, 1] });
+  });
+});
+
+describe("what a merchant charged before", () => {
+  it("counts only the charges before this one, each seen from its own day", async () => {
+    const first = await tx(-1000, "HARBOR HARDWARE", "2026-08-07");
+    const second = await tx(-3000, "HARBOR HARDWARE", "2026-09-07");
+    // Two on one day: the second row came after the first.
+    const third = await tx(-2000, "HARBOR HARDWARE", "2026-10-07");
+    const sameDay = await tx(-2500, "HARBOR HARDWARE", "2026-10-07");
+    await tx(-700, "CORNER CAFE", "2026-08-01");
+    const before = async (id: string) => {
+      const h = await merchantHistory(db, (await listTransactions(db, { limit: 50 })).rows.find((r) => r.id === id)!);
+      return [h.count, h.first_date, h.median_cents, h.recent.map((r) => r.id)];
+    };
+    expect(await before(first)).toEqual([0, null, null, []]);
+    expect(await before(second)).toEqual([1, "2026-08-07", -1000, [first]]);
+    expect((await before(third)).slice(0, 2)).toEqual([2, "2026-08-07"]);
+    // Of $10, $20 and $30 the middle one is $20, and the newest is listed first.
+    expect(await before(sameDay)).toEqual([3, "2026-08-07", -2000, [third, second, first]]);
   });
 });
 

@@ -225,18 +225,18 @@ export interface MerchantHistory {
   count: number;
   first_date: string | null;
   median_cents: number | null;
-  /** The most recent other charges from the same merchant. */
+  /** The latest of them, newest first. */
   recent: { id: string; posted_date: string; amount_cents: number; category_name: string | null }[];
 }
 
-/** What else this merchant has charged: context for judging one transaction. */
-export async function merchantHistory(db: SqlDriver, tx: Pick<TransactionView, "id" | "label">): Promise<MerchantHistory> {
+/** What this merchant charged before a transaction: context for judging it. */
+export async function merchantHistory(db: SqlDriver, tx: Pick<TransactionView, "id" | "label" | "posted_date">): Promise<MerchantHistory> {
   const rows = await db.all<{ id: string; posted_date: string; amount_cents: number; category_name: string | null }>(
     `SELECT t.id, t.posted_date, t.amount_cents, c.name AS category_name
      FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-     WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND ${LABEL_SQL} = ? AND t.id != ?
+     WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND ${LABEL_SQL} = ? AND (t.posted_date, t.id) < (?, ?)
      ORDER BY t.posted_date DESC, t.id DESC`,
-    [tx.label, tx.id],
+    [tx.label, tx.posted_date, tx.id],
   );
   const amounts = rows.map((r) => r.amount_cents).sort((a, b) => a - b);
   return {
