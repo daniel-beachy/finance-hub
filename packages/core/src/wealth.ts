@@ -812,6 +812,13 @@ export async function listSnapshots(db: SqlDriver): Promise<Snapshot[]> {
   return [...byDate.values()];
 }
 
+/**
+ * Whether a balance (`balances b` of `accounts a`) shows where live data begins:
+ * it came from the bank feed, or from a file for an account only files feed. A
+ * value entered by hand, or an old file's balance on a linked account, doesn't.
+ */
+export const LIVE_BALANCE_SQL = "(b.source = 'plaid' OR a.feed = 'file')";
+
 /** The last quarter end strictly before `today`. */
 export function lastQuarterEnd(today: string): string {
   const y = Number(today.slice(0, 4));
@@ -832,10 +839,10 @@ export async function closeQuarter(deps: Pick<CoreDeps, "db" | "now">, today: st
   const date = lastQuarterEnd(today);
   const exists = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM net_worth_snapshots WHERE date = ?", [date]);
   if ((exists[0]?.n ?? 0) > 0) return null;
-  // Live data must reach back to the quarter's end: a backdated manual
-  // balance alone doesn't make a snapshot.
+  // Live data must reach back to the quarter's end: a backdated balance, by
+  // hand or from an old file, doesn't make a snapshot.
   const live = await db.all<{ first: string | null }>(
-    "SELECT MIN(b.as_of) AS first FROM balances b JOIN accounts a ON a.id = b.account_id WHERE a.feed != 'manual'",
+    `SELECT MIN(b.as_of) AS first FROM balances b JOIN accounts a ON a.id = b.account_id WHERE ${LIVE_BALANCE_SQL}`,
   );
   if (!live[0]?.first || live[0].first > date) return null;
   const rows = await db.all<{ type: string; subtype: string | null; tax_treatment: string; tax_split: string | null; current_cents: number }>(

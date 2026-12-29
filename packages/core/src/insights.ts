@@ -3,6 +3,7 @@ import type { SqlDriver } from "./db/driver.ts";
 import { type MoneyFlow, moneyFlow } from "./moneyFlow.ts";
 import { COUNTED_SQL, FLAGGED_SQL, IN_REVIEW_SQL, LABEL_SQL, listTransactions, netWorth, type TransactionView } from "./queries.ts";
 import { addDays } from "./util/money.ts";
+import { LIVE_BALANCE_SQL } from "./wealth.ts";
 
 /**
  * Read models for the dashboard. Conventions: "spending" is the net of every
@@ -139,17 +140,18 @@ export interface NetWorthPoint {
  * on different days still add up.
  */
 export async function netWorthHistory(db: SqlDriver, today: string, months: number): Promise<NetWorthPoint[]> {
-  const rows = await db.all<{ account_id: string; as_of: string; current_cents: number; feed: string }>(
-    `SELECT b.account_id, b.as_of, b.current_cents, a.feed FROM balances b JOIN accounts a ON a.id = b.account_id
+  const rows = await db.all<{ account_id: string; as_of: string; current_cents: number; live: number }>(
+    `SELECT b.account_id, b.as_of, b.current_cents, ${LIVE_BALANCE_SQL} AS live FROM balances b JOIN accounts a ON a.id = b.account_id
      WHERE a.include_in_net_worth = 1 AND a.closed_at IS NULL AND b.as_of <= ?
      ORDER BY b.as_of`,
     [today],
   );
   // Before live balances began, recorded snapshots (a spreadsheet's quarterly
   // totals) fill in the line. Live means a bank feed: a car's value entered
-  // with an older date doesn't start the live line on its own.
+  // with an older date, or an old file for a linked account, doesn't start the
+  // live line on its own.
   const start = monthEnd(shiftMonth(monthOf(today), -months));
-  const before = (rows.find((r) => r.feed !== "manual") ?? rows[0])?.as_of ?? today;
+  const before = (rows.find((r) => r.live) ?? rows[0])?.as_of ?? today;
   const snaps = await db.all<{ date: string; assets: number; liabilities: number }>(
     `SELECT date, SUM(CASE WHEN cents >= 0 THEN cents ELSE 0 END) AS assets, SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END) AS liabilities
      FROM net_worth_snapshots WHERE date >= ? AND date < ? GROUP BY date ORDER BY date`,

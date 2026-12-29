@@ -188,3 +188,44 @@ describe("net worth history with backdated manual values", () => {
     expect(points[1]!.net_cents).toBe(52_000_000);
   });
 });
+
+describe("net worth history and the quarter close with old bank files", () => {
+  /** An account, with the balances it has, each a date, an amount and where it came from. */
+  async function account(deps: CoreDeps, id: string, feed: "plaid" | "file", balances: [string, number, "plaid" | "file"][]) {
+    await deps.db.run(
+      "INSERT INTO accounts (id, owner_id, name, type, feed, tax_treatment, include_in_net_worth, created_at) VALUES (?, 'owner-1', ?, 'depository', ?, 'none', 1, '2026-11-01T00:00:00Z')",
+      [id, id, feed],
+    );
+    for (const [date, cents, source] of balances) await deps.db.run("INSERT INTO balances (account_id, as_of, current_cents, source) VALUES (?, ?, ?, ?)", [id, date, cents, source]);
+  }
+  const line = async (deps: CoreDeps) => (await netWorthHistory(deps.db, TODAY, 24)).map((p) => [p.date, p.net_cents / 100, p.source]);
+
+  it("keeps the snapshots when an old file adds a balance to a linked account", async () => {
+    const { deps } = await makeDeps(undefined);
+    await account(deps, "Checking", "plaid", [["2025-06-20", 500_000, "file"], ["2026-11-05", 30_000_000, "plaid"]]);
+    await recordNetWorthSnapshot(deps, { date: "2025-06-30", buckets: { cash: 20_000_000 } });
+    await recordNetWorthSnapshot(deps, { date: "2026-06-30", buckets: { cash: 28_000_000 } });
+    // September 30 is before the bank feed began, so there is nothing to close it from.
+    expect(await closeQuarter(deps, TODAY)).toBeNull();
+    expect(await line(deps)).toEqual([
+      ["2025-06-30", 200_000, "snapshot"],
+      ["2026-06-30", 280_000, "snapshot"],
+      [TODAY, 300_000, "live"],
+    ]);
+  });
+
+  it("still counts an account that only files feed as live, beside a linked one or alone", async () => {
+    for (const linked of [true, false]) {
+      const { deps } = await makeDeps(undefined);
+      await account(deps, "Savings", "file", [["2026-08-31", 1_000_000, "file"], ["2026-10-31", 1_200_000, "file"]]);
+      if (linked) await account(deps, "Checking", "plaid", [["2026-11-05", 300_000, "plaid"]]);
+      expect(await closeQuarter(deps, TODAY)).toBe("2026-09-30");
+      expect(await line(deps)).toEqual([
+        ["2026-08-31", 10_000, "live"],
+        ["2026-09-30", 10_000, "live"],
+        ["2026-10-31", 12_000, "live"],
+        [TODAY, linked ? 15_000 : 12_000, "live"],
+      ]);
+    }
+  });
+});
