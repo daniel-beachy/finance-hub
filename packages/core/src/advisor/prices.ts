@@ -26,7 +26,8 @@ export const EVERY: Record<Cadence, string> = { weekly: "a week", biweekly: "eve
 export const pricesDetector: Detector = {
   name: "prices",
   async detect(db, today) {
-    const bills = await listBills(db, { from: addDays(today, -400) });
+    // Every notice there ever was: the rise it announced stays known for as long as the step shows.
+    const bills = await listBills(db);
     const steps = await priceSteps(db, today);
     // However long ago: a trial that is no longer news isn't an increase either.
     const trials = new Set((await paidTrials(db, today, "")).map((t) => t.paid[0]!.id));

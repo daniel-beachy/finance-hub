@@ -183,6 +183,22 @@ describe("a price above last time", () => {
     expect((await listRecurring(deps.db, today()))[0]).toMatchObject({ amount_cents: -7900, previous_amount_cents: -7000 });
   });
 
+  it("still knows a year and more later that a rise was announced, and raises the next one", async () => {
+    setDay("2025-11-10");
+    await monthly("Fernway Internet", "05", [["2025-09", -1500], ["2025-10", -1500], ["2025-11", -1500]]);
+    await saveBill(deps, { kind: "renewal", payee: "Fernway Internet", due_on: "2025-12-05", amount_cents: 1800 });
+    const [announced] = await raised();
+    expect(announced!.title).toBe("Fernway Internet goes up from $15 to $18 on Dec 5");
+    await updateFinding(deps, announced!.id, { status: "dismissed" });
+    await monthly("Fernway Internet", "05", ["2025-12", ...Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, "0")}`), "2027-01"].map((m) => [m, -1800]));
+    // 401 days after the notice's day.
+    setDay("2027-01-10");
+    expect(await titles()).toEqual([]);
+    await charge("2027-02-05", -2100, "Fernway Internet");
+    setDay("2027-02-06");
+    expect(await titles()).toEqual(["Fernway Internet went up from $18 to $21 a month"]);
+  });
+
   it("puts the notice's day and price in the coming charges, once", async () => {
     await monthly("Fernway Internet", "18", [["2026-08", -7000], ["2026-09", -7000], ["2026-10", -7000]]);
     await saveBill(deps, { kind: "renewal", payee: "Fernway Internet", due_on: "2026-11-19", amount_cents: 7900 });
