@@ -226,13 +226,13 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 41. Refinancing to a higher rate reads as a double negative
 
-- Plan, "A house", Refinance, new rate 9: "−$363 more a month".
-- **Where:** `web/pages/Plan.tsx`, `HouseResult`, and `headline` for a saved one ("−$363/mo saved").
+- Plan, "A house", Refinance, new rate 9: "−$363 more a month". Saved as a scenario it reads "−$363/mo saved".
+- **Where:** `web/pages/Plan.tsx`, `HouseResult` and `headline`.
 
-### 42. Rules is unreadable at tablet width
+### 42. Rules and Recurring are unreadable at tablet width
 
-- At 768 px the condition column is one letter wide ("d-e-s-c-r-i-p-t-i-o-n" down the page) and the page scrolls sideways by 47 px. At 800 px it still scrolls by 15 px; from 820 px it fits.
-- **Where:** `web/pages/Rules.tsx`: the table layout starts at `md`, which is also where the side menu appears.
+- At 768 px the condition column is one letter wide ("d-e-s-c-r-i-p-t-i-o-n" down the page) and the page scrolls sideways by 47 px. At 800 px it still scrolls by 15 px; from 820 px it fits. On Recurring at 768 px, "Bills and notices" breaks names every two letters and "Next 30 days" shows "PetP…".
+- **Where:** `web/pages/Rules.tsx` and `Recurring.tsx`: the wide layout starts at `md`, which is also where the side menu appears and takes 208 px.
 
 ### 43. A month with more refunds than spending shows a full bar
 
