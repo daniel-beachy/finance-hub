@@ -1,0 +1,255 @@
+# Bugs found
+
+The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one was reproduced by running the code or clicking through a browser, all on made-up data. Nothing here is fixed yet: that is item Z2, for a run that didn't write this list.
+
+**How to see them.** Page bugs: `npm run dev:demo`, unless the entry says otherwise. "With the server failing" means the local build in Playwright, with `/api` answered by `createApp` on a copy of `demo.sqlite` and some calls failed on purpose. Core bugs: a small script or test on `makeDeps` (`packages/core/test/helpers.ts`). A bare file name means `packages/core/src/<name>`, and `web/` means `packages/web/src/`.
+
+**When fixing:** reproduce first, write the test, see it fail, then fix. Mark each entry `Fixed`, `Dropped` or `Left` with the reason.
+
+## Major
+
+### 1. A 0 in "Years you'd stay" blanks the whole app
+
+- **What happens:** Plan, "A house", "Rent or buy": typing 0 (or 0.4, on the way to something else) empties the page, menu included. Only a reload brings it back.
+- **Should:** say the number has to be 1 or more, or show nothing.
+- **Where:** `web/pages/Plan.tsx`, `HouseResult`, `rent_vs_buy`: `r.years[r.years.length - 1]` is undefined for 0 years, then `last.year` throws ("Cannot read properties of undefined (reading 'year')"). There is no error boundary anywhere, so any such error takes the whole app down (see 23 too).
+
+### 2. A percent sign in the Plan's profile turns a return into 0%
+
+- **What happens:** Plan, Profile, type `5%` in Stocks (labelled "% a year") and save. It says "Profile saved", and the demo household's chance goes from 81% to 12%. The stored `realReturn` is `null`, which counts as no return. An empty box does the same with 0, and `x` in Inflation stores `null`. In the same form, a birth year of `199o` is saved as no birth year.
+- **Should:** read `5%` as 5, and refuse what isn't a number, next to the field.
+- **Where:** `web/pages/Plan.tsx`, `ProfileCard`, `build` (`num` and `pct` give `NaN`, which JSON sends as `null`). `plan.ts:173` lets it through because `null > -0.5` is true; `inflation` isn't checked at all.
+
+### 3. Typing over one savings figure sets the others to $0
+
+- **What happens:** the profile says "Grey numbers come from your pay stubs, Social Security Statement and accounts. Type over one to set it yourself; clear it to go back." On the demo with `annual_savings` set to null through the API, the grey numbers are $22,464 pre-tax, $4,004 HSA and $6,274 brokerage. Typing 5,000 in HSA alone saves $0 for the rest, and the chance falls from 64.5% to 20.8%. Clearing HSA again doesn't go back: all four are now $0 and the chance is 13.4%.
+- **Should:** keep the figures from the data for the boxes left blank, and go back to them when a box is cleared.
+- **Where:** `web/pages/Plan.tsx`, `build`: `savings` turns blank into 0, and `anySavings` stays true once anything was saved.
+
+### 4. An ESPP purchase counts as wages in the tax estimate
+
+- **What happens:** single, $240,000 of pay, $10,000 of RSU income on the stubs from a recorded May 15 vest. Saving a June 30 ESPP purchase of 1,000 shares (price now $30), all still held, adds $30,000 of "stock income still to come". An $816 refund becomes the finding "Expect to owe about $2,184 in federal tax for 2026".
+- **Should:** change nothing. ESPP shares bring no income until they're sold, and `esppSales.ts` counts the sale ("reach the tax estimate once each", plan M11).
+- **Where:** `payroll.ts:257` (`rsuNotOnStubs`) takes the vests of every grant, and each ESPP purchase is a "vest" on a grant of kind `espp`. It shows when the purchase is after the last recorded RSU vest, or when no vest is recorded and it's on or after the latest stub's pay day. Read, not run: `plan.ts:523` (`equity.upcoming`) has the same gap for pay entered by hand.
+
+### 5. The search box on Transactions drops letters
+
+- **What happens:** type "coffee shop" at about four letters a second (tried 250, 260 and 280 ms apart, on the demo). The box ends up with "cfeeso", "cfee shop" and "cffee shop", and searches for that. Faster or slower typing (up to 230 ms, or 320 ms and more) is fine.
+- **Should:** never change what was typed.
+- **Where:** `web/pages/Transactions.tsx`, the search box: the address follows the text after 250 ms, and `useEffect(() => setSearch(urlQ), [urlQ])` then writes the older text back over the newer.
+
+### 6. An edit that fails to save says nothing
+
+- **What happens:** with the server failing, open a charge on Transactions, type a note and press Enter. The note stays in the box as if it were saved; no message appears. The same on Review, where Enter should send it to Claude. A category just jumps back without a word.
+- **Should:** say it wasn't saved, as the other pages do.
+- **Where:** `useUpdateTransaction` and `useCategorizeMany` in `web/lib/hooks.ts`: nothing on `Transactions.tsx` or `Review.tsx` shows their `error`.
+
+### 7. On Review, Enter doesn't open any link
+
+- **What happens:** open Review, Tab to "Spending" in the menu (or to "129 earlier charges") and press Enter. Nothing opens; the note box gets the focus instead. On every other page Enter works. A keyboard user can't leave Review through the menu.
+- **Where:** `web/pages/Review.tsx`, `onKey`: Enter is taken for the note, except on a `BUTTON`. A link (`A`) and `SUMMARY` need the same exception.
+
+### 8. From January 1 the demo's Plan says "Federal tax, 2027" over 2026's figures
+
+- **What happens:** the demo's clock stands at its data's last day (November 2026), but three places ask the visitor's own clock for the year. With the browser at January 3, 2027: the Plan card is titled "Federal tax, 2027" with 2026's amounts, the profile asks for "Student loan interest paid in 2027", and Investments opens on "Contributions 2027: No retirement or HSA contributions found".
+- **Should:** use the hub's own `today`, as the other pages do.
+- **Where:** `new Date().getFullYear()` in `web/pages/Plan.tsx` (`Tax`, `ProfileCard`) and `web/pages/Investments.tsx`.
+
+### 9. Undoing a restore restores nothing and says it worked
+
+- **What happens:** `fh restore` keeps the replaced database as `finance.db.before-restore`, so the restore can be undone. Running `fh restore <data>/finance.db.before-restore` reports success, but the live database is still the old backup. The real data survives only under a third name, `finance.db.before-restore.<time>`.
+- **Where:** `packages/server/src/recovery.ts:53`: the file being restored from is moved out of the way first, then the live database takes its name and is copied back over itself.
+
+### 10. One file name in the inbox stops every sync's backup
+
+- **What happens:** put a file called `Alex's 1098, 2026.pdf` in the inbox folder. An apostrophe, comma, `&`, `[` or accent is enough. `fh sync` imports it, then stops with "ENOENT: no such file or directory", before the backup. Every later sync does the same: two runs, no backup. Files after it are never read, and Discard on the page fails too. Uploads through the page are safe.
+- **Where:** `packages/server/src/inbox.ts:49` and `:52`: `archive` and `discard` look for the cleaned-up name, while `list` gives the real one.
+
+### 11. Importing one old bank file replaces the net worth history
+
+- **What happens:** five snapshots from June 2025 ($200,000) to June 2026 ($280,000) and $300,000 today from the bank feed. Import a June 2025 QFX of the checking account with a $5,000 balance. Every month from June 2025 to October 2026 now shows $5,000, the snapshots are gone from the line, and a lasting quarter-end snapshot of $5,000 is recorded for September 30, 2026.
+- **Should:** leave the snapshots alone. The code's own comments say "Live means a bank feed".
+- **Where:** `insights.ts:152` and `wealth.ts:837` test the account's feed, not where the balance came from, so a balance with `source = 'file'` on a linked account counts as live.
+
+### 12. Closing an account erases it from past net worth
+
+- **What happens:** a $20,000 car and $5,000 of cash. Sell the car, set cash to $25,000 today and press "Close account". Every past month drops from $25,000 to $5,000, so the line shows a $20,000 gain that never happened.
+- **Should:** "it leaves net worth, its history stays" (`AccountPatch.closed`). `closeQuarter` does this right.
+- **Where:** `insights.ts:144` (`a.closed_at IS NULL`).
+
+### 13. The 401(k) finding can send someone over the IRS limit
+
+- **What happens:** stubs with $1,000 a paycheck up to November 13 ($21,000 so far), and today is December 1, with the November 30 stub not in yet. The finding says "You can still put $1,500 more", about $750 a paycheck. Followed, that comes to $25,500, over the $24,500 limit. With the missing stub in, it says $500 and $250.
+- **Should:** count the payday whose stub is missing, as the HSA part of the same file and the tax estimate do.
+- **Where:** `advisor/contributionRoom.ts:84` and `:94`: `paydays` leaves out paydays up to today that no stub shows.
+
+### 14. In January, last year's ESPP sale disappears from last year's estimate
+
+- **What happens:** 100 shares bought in June and sold in September, and 100 bought on December 31. On December 30 the 2026 estimate has the sale ($430 of income, $700 of gain). Once the purchase lands (January 4), it has none and lists nothing as missing. In a larger case the finding "Expect to owe about $1,293" goes away on January 5.
+- **Where:** `esppSales.ts:82` and `:147`: the shares held "before" come from January's position, but only moves up to December 31 are taken off it. That invents 100 older shares, which are counted as sold first.
+
+### 15. A gift charged to a card on December 31 lands in the next tax year
+
+- **What happens:** a $500 gift authorized December 31, 2026 and posted January 2, 2027 is proposed and saved for January 2. 2026 shows $0 given and $0 of the deduction used.
+- **Should:** 2026. The plan (M11, checked against IRS Publication 526) and the bunching finding both say a card gift counts on the day it's charged.
+- **Where:** `gifts.ts:302`, and `:101` for the proposals by year: `posted_date` is used although `authorized_date` is stored.
+
+### 16. An after-tax life insurance deduction is added to taxable pay
+
+- **What happens:** "Voluntary Life Insurance 50.00-" under after-tax deductions, single, $4,000 a paycheck: W-2 wages come to $92,400 instead of $91,200, and federal tax to $11,498 instead of $11,234.
+- **Where:** `documents/paystub.ts:60` calls every line with "life ins" imputed income, whatever its section or sign; `payroll.ts` then adds its size to pay.
+
+### 17. A bill that varies is reported as a price increase
+
+- **What happens:** a water bill of $31, $31, $45.12, $38.90, $52.33, $41.05, $36.75, $44.20 a month raises "Harbor Water went up from $31 to $44.20 a month … The new price first charged on May 14. It comes to $158.40 more a year." May 14 charged $45.12, and there is no new price. Two equal months anywhere are enough.
+- **Should:** be quiet: `priceSteps` promises a step "from a steady price".
+- **Where:** `recurring.ts:274` keeps the last step even if the amount keeps moving after it; `advisor/prices.ts:107` pairs that date with today's amount.
+
+### 18. An undo that did nothing looks like it worked
+
+- **What happens:** change a category on Transactions, and have Claude or another tab change it again before pressing Undo. The server answers `undone: []` with a reason, but the message just closes, as after a real undo. Also: once an undo has failed, every later edit's message reads "Couldn't undo: …", though that edit was saved.
+- **Should:** say what was left alone and why; start clean with each new edit.
+- **Where:** `useUndo` in `web/lib/hooks.ts` ignores `skipped`; `UndoToast` in `web/components/rules.tsx` shows `undo.error`, which nothing resets.
+
+## Minor
+
+### 19. "All categories" doesn't clear the category filter
+
+- Transactions: choose a category in the filter, then "All categories". It jumps back to the category. Only "Clear filters" gets rid of it, along with every other filter.
+- **Where:** `CategorySelect` in `web/components/tx.tsx`: `e.target.value && onChange(…)` drops the empty choice.
+
+### 20. The affordability calculator gives a price when nothing is affordable
+
+- $3,000 a month of income, $1,200 of other debts and $100,000 down: the budget for housing is $0, yet it says "most you could pay $100,000", which costs $229 a month. With no income it says the same. $500,000 down on $1,500 a month gives $500,000, at $546 a month against $420.
+- **Should:** say nothing fits. "The highest price whose monthly cost stays within both" isn't there. It can also stop $1,000 below the highest price that fits ($220,000 where $221,000 costs $1,679 of $1,680).
+- **Where:** `projections/house.ts:174` and `:180`: the starting price is returned even when it doesn't fit.
+
+### 21. Contributions in Fidelity and NetBenefits files don't count toward the limits
+
+- $2,000 of 401(k) contributions and $7,000 of "CASH CONTRIBUTION CURRENT YEAR" to a Roth IRA, both from files: `contributions(2026)` is empty, so Investments shows nothing paid in.
+- **Where:** `wealth.ts:374` looks for `type = 'cash'`; `import/fidelity.ts:69` and `:217` write `type = 'transfer'`.
+
+### 22. MCP `holdings` disagrees with the Investments page
+
+- With a 401(k) split into $100,000 Roth and $69,890.13 pre-tax, the page says 40.5% Roth and the tool 7.9%. With the brokerage left out of net worth, the page totals $248,419.75 and the tool $306,754.20.
+- **Where:** `mcp/reports.ts:94` and `:100` ignore the tax split and `include_in_net_worth`.
+
+### 23. The net worth chart can blank the app
+
+- Net worth: rest the mouse on the right end of the chart, then switch from 2Y to 6M with the keyboard. The page goes empty ("Cannot read properties of undefined (reading 't')").
+- **Where:** `LineChart` in `web/components/charts.tsx`: `hover` keeps an index the shorter line doesn't have.
+
+### 24. A page of transactions can empty itself with no way back
+
+- 51 transactions in one category, page 2 with the last one. Move it to another category: "50 transactions", but "No transactions match these filters", and the Newer button is gone because one page is left.
+- **Where:** `web/pages/Transactions.tsx`: `page` isn't limited to the pages there are.
+
+### 25. An undone profile change comes back with the next save
+
+- Plan, Profile: set "Plan to age" to 90, save, press Undo (the profile is 95 again). The form still shows 90, and saving any other field stores 90.
+- **Where:** `web/pages/Plan.tsx`, `ProfileCard`: `useState(initial)` is only read once.
+
+### 26. January's interest and dividends count in last year's estimate
+
+- $400 of interest on the 2nd of each month: $4,800 for 2026 on December 31, $5,200 on January 4, and the finding goes from $1,106 to $1,194.
+- **Where:** `plan.ts:222`, `:227`, `:232` and `:238` have no last day; the withholding watcher calls them for last year until January 15.
+
+### 27. A dismissed trial comes back as a price increase
+
+- Three charges of $1, then $11.99 from September 5. Dismiss the trial finding on September 10. On November 6 a new one says "Streamly went up from $1 to $11.99 a month … $131.88 more a year".
+- **Where:** `advisor/prices.ts:44` relies on `paidTrials`, which forgets a trial after 60 days (`advisor/trials.ts:42`).
+
+### 28. A dismissed price rise comes back after 400 days
+
+- A notice announces $15 to $18 for December 5, 2025, and the finding is dismissed. On January 10, 2027 the same rise is raised as new.
+- **Where:** `advisor/prices.ts:29` looks for notices 400 days back, while `priceSteps` has no age limit.
+
+### 29. The full-pay chart says a refund was left out when it wasn't
+
+- An $800 tax payment and a $250 IRS refund for 2025, both filed under Taxes. The note says the refund "belongs to 2025, so it's left out here", but Financial shows $550 (not $800) and Saved $2,650 (not $2,400).
+- **Where:** `moneyFlow.ts:194` only finds a refund that shows as its own source; the note is added either way.
+
+### 30. Undoing an older save of a receipt takes away its items
+
+- Save a receipt with two items at $130, save it again at $140.40, then undo the first save. The receipt is rightly left alone ("changed again afterwards"), but both its items are deleted.
+- **Where:** `undo` in `mutations.ts` works row by row, and `saveReceipt` (`orders/receipts.ts`) logs nothing for items that didn't change.
+
+### 31. One bill replaces two expected charges
+
+- An $80 charge every two weeks, due November 12, November 26 and December 10, and a $90 bill due November 19. "Next 30 days" shows two $90 charges, both on November 19.
+- **Where:** `bills.ts:270`: the window is 10 days either way, and a bill can be used more than once.
+
+### 32. A wrong link between a gift and a charge can't be removed
+
+- `save_gift` with `transaction_id: null` logs a change, and the gift is linked straight back to the same charge.
+- **Where:** `gifts.ts:278`: `linkGiftCharges` runs right after the edit.
+
+### 33. Splitting a flagged charge leaves a count nobody can clear
+
+- Flag one charge, hand another to Claude, and split both. Review's tabs count one flagged and one with Claude; both lists are empty.
+- **Where:** `insights.ts:210` and `:213` lack the `is_split_parent = 0` that the lists have.
+
+### 34. A PDF that couldn't be read once is never tried again
+
+- If `pdftotext` is missing or fails during a scan of Downloads, every PDF there is marked as seen. After installing it, the next scan finds nothing; the same file with the scan's memory cleared is imported.
+- **Where:** `packages/server/src/documents.ts:221`.
+
+### 35. An older Social Security Statement overwrites newer earnings
+
+- The 2026 statement has $100,000 for 2024. Importing the 2025 one afterwards, with $62,000 for 2024, leaves $62,000. "Keep the newest statement's facts" covers only the summary.
+- **Where:** `documents/importer.ts:386`.
+
+### 36. Without a linked bank, the scheduled job does nothing
+
+- With no connection due, `fh sync --trigger schedule` ends before it reads the inbox or makes a backup; `fh sync` by hand does both. Only matters for a setup with files alone.
+- **Where:** `packages/server/src/cli.ts:307`.
+
+### 37. Clearing a note on Review with Enter doesn't save
+
+- Give a charge that has a category a note, empty the box and press Enter. The box is empty, but the note is still stored, and nothing was sent. Leaving the box with Tab does save it.
+- **Where:** `web/pages/Review.tsx`, `sendNote(null)`, together with `entered` in `NoteField` (`web/components/tx.tsx`), which skips the save on leaving.
+
+### 38. "Earlier charges" on Review counts later ones
+
+- Demo, the Venmo charge of August 7, 2026, the first one: "7 earlier charges since Aug 22". All seven came after it. It should be "First charge from this merchant."
+- **Where:** `insights.ts:229`, `merchantHistory`, has no limit on the date.
+
+### 39. With the server down, Spending and Budget are blank
+
+- With every `/api` call failing, `/spending` and `/budget` show an empty page, where the other pages say what failed. Accounts shows its buttons, but no error and no accounts.
+- **Where:** `if (!period || !today) return null` in `web/pages/Spending.tsx`, the same in `Budget.tsx`; `Accounts.tsx` never reads `error`.
+
+### 40. The profile calls a typed amount "your recent spending"
+
+- Set "Spending a year in retirement" to $40,000. The line under it says "Blank uses your recent spending, $40,000 a year", though recent spending is $82,781.
+- **Where:** `web/pages/Plan.tsx`, `ProfileCard`: it shows the figure in use, not the one from the data.
+
+### 41. Refinancing to a higher rate reads as a double negative
+
+- Plan, "A house", Refinance, new rate 9: "−$363 more a month".
+- **Where:** `web/pages/Plan.tsx`, `HouseResult`, and `headline` for a saved one ("−$363/mo saved").
+
+### 42. Rules is unreadable at tablet width
+
+- At 768 px the condition column is one letter wide ("d-e-s-c-r-i-p-t-i-o-n" down the page) and the page scrolls sideways by 47 px. At 800 px it still scrolls by 15 px; from 820 px it fits.
+- **Where:** `web/pages/Rules.tsx`: the table layout starts at `md`, which is also where the side menu appears.
+
+### 43. A month with more refunds than spending shows a full bar
+
+- When refunds beat charges early in a month (−$300 so far), Home's spending bar is full instead of empty.
+- **Where:** `web/pages/Home.tsx`: a negative `width` is ignored by the browser, so the bar takes the whole track.
+
+### 44. Two totals open a list with another total
+
+- Budget's "Spent $3,247, in budgeted categories" opens a list of all spending, net −$3,679. Spending's "Spent" for October 2026 ($8,305.90) opens a list that comes to −$8,292.40, because money in that has no category is left out of one and not the other.
+- **Where:** the `to` of those figures in `web/pages/Budget.tsx` and `Spending.tsx`; the list doesn't apply `COUNTED_SQL`.
+
+### 45. The budget editor keeps last month's amount when the month changes
+
+- Give Rent $999 for this month only, press Edit, then the arrow to the next month. The editor stays open with $999 and "December 2026 only", and Save stores that for December.
+- **Where:** `web/pages/Budget.tsx`: `Editor` isn't reset when `month` changes.
+
+### 46. An evening run is dated the next day
+
+- Advisor, "Recent runs": a run started at 7:30 PM Pacific on November 14 shows as "Nov 15".
+- **Where:** `web/pages/Advisor.tsx`: `r.started_at.slice(0, 10)` is the UTC day; `localDay` in `web/lib/format.ts` is there for this.
