@@ -34,8 +34,8 @@ function cells(s: string): string[] {
 const LEFT_SECTIONS = /^(earnings|taxes|statutory deductions|benefits|deductions|before-tax deductions|after-tax deductions|voluntary deductions|other|other deductions)$/i;
 const RIGHT_SECTIONS = /^(retirement|net pay distribution|other benefits and information|personal time balance|deposits|employer contributions)$/i;
 
-/** What a pay stub line is, from its label and the section it's in. */
-export function lineKind(rawLabel: string, section: string): PayLineKind {
+/** What a pay stub line is, from its label and the section it's in, and for life insurance whether it's printed negative. */
+export function lineKind(rawLabel: string, section: string, negative = false): PayLineKind {
   const label = rawLabel.replace(/^\*+/, "").toLowerCase().replace(/\s+/g, " ").trim();
   const s = section.toLowerCase();
   if (/^total\b/.test(label)) return "total";
@@ -57,7 +57,12 @@ export function lineKind(rawLabel: string, section: string): PayLineKind {
   if (/cares|pfml|paid family|paid leave|\bsdi\b|\bfli\b|\bltc\b/.test(label) && (s.startsWith("tax") || /cares|pfml|paid family/.test(label))) return "state_payroll_tax";
   if (/state income|\bsit\b|^[a-z]{2} (state )?(income )?tax|withholding tax/.test(label)) return "state_tax";
   if (/city|local|county|school district/.test(label)) return "local_tax";
-  if (/imputed|group term life|\bgtl\b|life ins/.test(label)) return "imputed";
+  if (/imputed/.test(label)) return "imputed";
+  if (/group term life|\bgtl\b|life ins/.test(label)) {
+    // Taken out of the check it's a premium the person pays. Otherwise it's the value of the employer's cover, which is taxed.
+    if (!/deduction/.test(s) && (!negative || s.startsWith("earning"))) return "imputed";
+    return /before-tax/.test(s) ? "health" : "other_deduction";
+  }
   if (/stock award|rsu|restricted stock|stock unit/.test(label)) return "stock";
   if (/bonus|incentive|commission|award|spot/.test(label)) return "bonus";
   if (/salary|regular|hourly|overtime|holiday|vacation|\bpto\b|sick|retro|shift/.test(label)) return "regular";
@@ -96,6 +101,8 @@ function amounts(nums: string[]): Pick<PaycheckLine, "current_cents" | "ytd_cent
   if (v.length === 3) return { current_cents: v[1]!, ytd_cents: v[2]!, hours: v[0]! / 100, rate: null };
   return { current_cents: v[v.length - 2]!, ytd_cents: v[v.length - 1]!, hours: v[v.length - 3]! / 100, rate: v[v.length - 4]! / 100 };
 }
+
+const takenOut = (l: Pick<PaycheckLine, "current_cents" | "ytd_cents">) => (l.current_cents || l.ytd_cents || 0) < 0;
 
 /** The column where the right half of the stub begins. */
 function splitColumn(lines: string[]): number {
@@ -174,7 +181,8 @@ export function parseStubPage(page: string): ParsedPaycheck | null {
       if (left.nums.length === 0) {
         if (LEFT_SECTIONS.test(left.label)) leftSection = left.label;
       } else if (left.label && !/^Rate|Hours/.test(left.label)) {
-        out.push({ section: leftSection, label: left.label, kind: lineKind(left.label, leftSection), ...amounts(left.nums) });
+        const read = amounts(left.nums);
+        out.push({ section: leftSection, label: left.label, kind: lineKind(left.label, leftSection, takenOut(read)), ...read });
       }
     }
 
@@ -221,7 +229,8 @@ export function parseStubPage(page: string): ParsedPaycheck | null {
       continue;
     }
     const section = rightSection || "Other Benefits and Information";
-    out.push({ section, label: right.label, kind: lineKind(right.label, section), ...amounts(right.nums) });
+    const read = amounts(right.nums);
+    out.push({ section, label: right.label, kind: lineKind(right.label, section, takenOut(read)), ...read });
   }
 
   const total = out.find((l) => l.kind === "total" && /earnings|gross/i.test(l.label));

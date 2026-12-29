@@ -215,7 +215,7 @@ export async function derivedFacts(db: SqlDriver, today: string): Promise<Derive
   return { birth_year: birth ? Number(birth.slice(0, 4)) : null, state, payroll: await payrollYears(db, today), sources };
 }
 
-/** Taxable interest and dividends over the last year, scaled up where history is shorter than a year. */
+/** Taxable interest and dividends over the year up to a day, scaled up where history is shorter than a year. */
 export async function investmentIncome(db: SqlDriver, today: string): Promise<{ interestCents: number; ordinaryDividendsCents: number; qualifiedDividendsCents: number; source: string } | null> {
   const from = shiftMonth(today.slice(0, 7), -12) + today.slice(7);
   // History shorter than a year is scaled up to one (from at least a month of it).
@@ -230,24 +230,24 @@ export async function investmentIncome(db: SqlDriver, today: string): Promise<{ 
   const interest = await scale(
     "SELECT MIN(t.posted_date) AS d FROM transactions t JOIN accounts a ON a.id = t.account_id WHERE a.tax_treatment IN ('none', 'taxable') AND a.type = 'depository'",
     `SELECT SUM(t.amount_cents) FROM transactions t JOIN accounts a ON a.id = t.account_id
-     WHERE t.removed_at IS NULL AND t.category_id = 'income.interest' AND a.tax_treatment IN ('none', 'taxable') AND t.posted_date > ?`,
-    [from],
+     WHERE t.removed_at IS NULL AND t.category_id = 'income.interest' AND a.tax_treatment IN ('none', 'taxable') AND t.posted_date > ? AND t.posted_date <= ?`,
+    [from, today],
   );
   const invInterest = await scale(
     "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND a.tax_treatment = 'taxable'",
-    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND i.subtype = 'interest' AND a.tax_treatment = 'taxable' AND i.date > ?`,
-    [from],
+    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND i.subtype = 'interest' AND a.tax_treatment = 'taxable' AND i.date > ? AND i.date <= ?`,
+    [from, today],
   );
   const dividends = await scale(
     "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND a.tax_treatment = 'taxable'",
-    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ?`,
-    [from],
+    `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ? AND i.date <= ?`,
+    [from, today],
   );
   const qualified = await scale(
     "SELECT MIN(i.date) AS d FROM investment_transactions i JOIN accounts a ON a.id = i.account_id WHERE i.removed_at IS NULL AND a.tax_treatment = 'taxable'",
     `SELECT SUM(i.amount_cents) FROM investment_transactions i JOIN accounts a ON a.id = i.account_id LEFT JOIN securities s ON s.id = i.security_id
-     WHERE i.removed_at IS NULL AND i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ? AND COALESCE(s.asset_class, 'us_stock') NOT IN ('bond', 'cash')`,
-    [from],
+     WHERE i.removed_at IS NULL AND i.subtype = 'dividend' AND a.tax_treatment = 'taxable' AND i.date > ? AND i.date <= ? AND COALESCE(s.asset_class, 'us_stock') NOT IN ('bond', 'cash')`,
+    [from, today],
   );
   if (!interest.cents && !invInterest.cents && !dividends.cents) return null;
   const covered = Math.max(interest.days, dividends.days);
@@ -534,8 +534,8 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   const earners: EarnerInput[] = tax.earners.map((e) => ({ ...e }));
   // RSU vests still to come this year, at the latest price, for the first earner if none were entered (pay stubs bring their own).
   if (earners[0] && !earners[0].rsuVests && entered) {
-    const equity = await equityView(db, today);
-    const rest = equity.upcoming.filter((v) => v.date.startsWith(String(year)) && v.date > today).reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
+    const { grants } = await equityView(db, today);
+    const rest = grants.flatMap((g) => (g.kind === "rsu" ? g.vests : [])).filter((v) => v.date.startsWith(String(year)) && v.date > today).reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
     if (rest > 0) {
       earners[0].rsuVests = { toDateCents: 0, restOfYearCents: rest };
       sources.rsuVests = `Vests left in ${year} from the RSU grants at the latest price, for ${earners[0].label}. Vests so far this year aren't counted unless entered.`;

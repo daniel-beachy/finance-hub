@@ -250,11 +250,12 @@ const get = (a: Amounts, ...kinds: PayLineKind[]) => kinds.reduce((n, k) => n + 
  * is still to come on a stub. Vests the export recorded count at their real
  * income; scheduled ones at the latest price. When the export has this
  * year's vests, they're checked against the stubs' total instead, so a vest
- * isn't counted twice whichever stub it landed on.
+ * isn't counted twice whichever stub it landed on. An ESPP purchase is no
+ * income: that comes when the shares are sold (`esppSales.ts`).
  */
 function rsuNotOnStubs(equity: EquityView, grantOwner: Map<string, string>, person: string, year: number, latestPay: string, stubStockYtd: number): number {
   const inYear = (d: string) => d.startsWith(String(year));
-  const own = equity.grants.filter((g) => (grantOwner.get(g.id) ?? person) === person);
+  const own = equity.grants.filter((g) => g.kind === "rsu" && (grantOwner.get(g.id) ?? person) === person);
   const events = own.flatMap((g) => g.vest_events.filter((e) => inYear(e.date)));
   const lastEvent = events.map((e) => e.date).sort().at(-1) ?? null;
   const near = (a: string, b: string) => Math.abs(Date.parse(a) - Date.parse(b)) <= 5 * 86_400_000;

@@ -107,6 +107,33 @@ describe("tax split", () => {
   });
 });
 
+describe("the holdings tool", () => {
+  it("agrees with the Investments page on tax splits and accounts left out of net worth", async () => {
+    const { deps } = await makeDeps(undefined);
+    await deps.db.run("INSERT INTO securities (id, ticker, name, type, asset_class) VALUES ('f', 'EXTMX', 'Example Total Market', 'mutual fund', 'us_stock')");
+    const add = async (id: string, treatment: string, dollars: number, more: { split?: object; counted?: number; hidden?: number; positions?: boolean } = {}) => {
+      await deps.db.run(
+        "INSERT INTO accounts (id, owner_id, name, type, feed, tax_treatment, include_in_net_worth, hidden, tax_split, created_at) VALUES (?, 'owner-1', ?, 'investment', 'plaid', ?, ?, ?, ?, '2026-01-01T00:00:00Z')",
+        [id, id, treatment, more.counted ?? 1, more.hidden ?? 0, more.split ? JSON.stringify(more.split) : null],
+      );
+      await deps.db.run("INSERT INTO balances (account_id, as_of, current_cents, source) VALUES (?, ?, ?, 'plaid')", [id, TODAY, dollars * 100]);
+      if (more.positions !== false) await deps.db.run("INSERT INTO holdings (account_id, security_id, as_of, quantity, price, value_cents) VALUES (?, 'f', ?, ?, 1, ?)", [id, TODAY, dollars, dollars * 100]);
+    };
+    await add("Work plan", "traditional", 160_000, { split: { as_of: TODAY, parts: { roth: 3, traditional: 1 } } }); // 120,000 Roth, 40,000 pre-tax
+    await add("Roth IRA", "roth", 40_000, { hidden: 1 }); // off the lists, still in net worth
+    await add("Old plan", "traditional", 50_000, { positions: false });
+    await add("Brokerage", "taxable", 70_000, { counted: 0 });
+    const mcp = createMcpServer({ deps, read: deps.db });
+    const out = (await mcp.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "holdings", arguments: {} } })) as { result: { content: { text: string }[] } };
+    const r = JSON.parse(out.result.content[0]!.text);
+    expect(r.total_cents).toBe(25_000_000);
+    const slices = (list: { key: string; value_cents: number; share: number }[]) => list.map((s) => [s.key, s.value_cents, s.share]);
+    expect(slices(r.by_tax_treatment)).toEqual([["roth", 16_000_000, 0.64], ["traditional", 9_000_000, 0.36]]);
+    expect(slices(r.by_asset_class)).toEqual([["us_stock", 20_000_000, 0.8], ["other", 5_000_000, 0.2]]);
+    expect(r.positions.map((p: { account_name: string }) => p.account_name)).toEqual(["Roth IRA", "Work plan"]);
+  });
+});
+
 describe("hidden accounts", () => {
   it("hides from lists without leaving net worth, and undoes", async () => {
     const deps = await demo();

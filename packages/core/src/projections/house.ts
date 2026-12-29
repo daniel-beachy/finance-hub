@@ -154,38 +154,43 @@ export interface AffordabilityInput extends Omit<BuyingInput, "priceCents"> {
 }
 
 export interface AffordabilityResult {
-  maxPriceCents: number;
+  /** Null when no price fits, not even $1,000. */
+  maxPriceCents: number | null;
   /** Which ratio sets the limit. */
   limitedBy: "front_end" | "back_end";
   maxHousingCents: number;
-  at: BuyingResult;
+  /** The cost at that price, or null when none fits. */
+  at: BuyingResult | null;
   assumptions: string[];
   notice: string;
 }
 
-/** The highest price whose monthly cost stays within both the 28% and 36% rules, to the nearest $1,000. */
+/** The highest price tried, in thousands: $100 million. */
+const TOP_PRICE = 100_000;
+
+/** The highest price, to $1,000, whose monthly cost stays within both the 28% and 36% rules. One below the down payment is bought outright. */
 export function affordability(input: AffordabilityInput): AffordabilityResult {
   const front = round(input.grossMonthlyIncomeCents * (input.frontEndRatio ?? 0.28));
   const back = round(input.grossMonthlyIncomeCents * (input.backEndRatio ?? 0.36)) - input.monthlyDebtsCents;
   const maxHousing = Math.max(0, Math.min(front, back));
-  const fits = (price: number) => monthlyCost({ ...input, priceCents: price }).totalCents <= maxHousing;
-  let lo = input.downPaymentCents;
-  let hi = Math.max(lo, 100_000_000_00);
-  if (!fits(lo)) hi = lo;
-  while (hi - lo > 100_000) {
-    const mid = round((lo + hi) / 2);
-    if (fits(mid)) lo = mid;
-    else hi = mid;
+  const buying = (thousands: number): BuyingInput => ({ ...input, priceCents: thousands * 100_000, downPaymentCents: Math.min(input.downPaymentCents, thousands * 100_000) });
+  // The monthly cost only rises with the price, so halve the range between a price that fits and one that doesn't.
+  let best = 0;
+  let over = TOP_PRICE + 1;
+  while (over - best > 1) {
+    const mid = Math.floor((best + over) / 2);
+    if (monthlyCost(buying(mid)).totalCents <= maxHousing) best = mid;
+    else over = mid;
   }
-  const price = Math.floor(lo / 100_000) * 100_000;
-  const at = buyingCost({ ...input, priceCents: Math.max(price, input.downPaymentCents) });
+  const at = buyingCost(buying(best));
   return {
-    maxPriceCents: price,
+    maxPriceCents: best ? best * 100_000 : null,
     limitedBy: front <= back ? "front_end" : "back_end",
     maxHousingCents: maxHousing,
-    at,
+    at: best ? at : null,
     assumptions: [
       `Housing cost at most ${((input.frontEndRatio ?? 0.28) * 100).toFixed(0)}% of gross income, and housing plus other debts at most ${((input.backEndRatio ?? 0.36) * 100).toFixed(0)}%`,
+      ...(best && best * 100_000 < input.downPaymentCents ? ["Bought outright: the highest price that fits is below the down payment"] : []),
       ...at.assumptions,
     ],
     notice: ESTIMATE_NOTICE,

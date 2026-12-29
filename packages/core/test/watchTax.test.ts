@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { type CoreDeps, createIdFactory, type Finding, listFindings, refreshFindings, type SqlDriver, updateFinding } from "../src/index.ts";
+import { type CoreDeps, createIdFactory, type Finding, investmentIncome, listFindings, refreshFindings, type SqlDriver, updateFinding } from "../src/index.ts";
 import { openWasmDb } from "./helpers.ts";
 
 /**
@@ -149,6 +149,30 @@ describe("withholding", () => {
     expect(await found("withholding")).toEqual([]);
   });
 
+  it("leaves January's interest and dividends out of last year", async () => {
+    await account("bank", "checking");
+    await account("taxable", "brokerage");
+    await db.run("UPDATE accounts SET tax_treatment = 'taxable' WHERE id = 'taxable'");
+    const month = async (date: string) => {
+      await pay(date, -300, "INTEREST PAID");
+      for (const [subtype, dollars] of [["interest", 100], ["dividend", 50]] as const)
+        await db.run("INSERT INTO investment_transactions (id, account_id, external_id, date, type, subtype, amount_cents, description) VALUES (?, 'taxable', ?, ?, 'cash', ?, ?, '')", [`i${n}`, `x${n++}`, date, subtype, dollars * 100]);
+      await db.run("UPDATE transactions SET category_id = 'income.interest' WHERE description_raw = 'INTEREST PAID'");
+    };
+    for (let m = 1; m <= 12; m++) await month(`2026-${String(m).padStart(2, "0")}-02`);
+    await steady(450);
+    await stub("2026-12-31", [["regular", 5000, 120_000], ["401k_pretax", -500, -12_000], ["federal_tax", -450, -10_800]]);
+    // 12 x 400 of interest at 22% is $1,056, and 12 x 50 of qualified dividends at 15% is $90, on top of the $14,930.
+    const tax = 1_493_000 + 105_600 + 9_000;
+    today = "2026-12-31";
+    expect((await found("withholding"))[0]!.math).toMatchObject({ tax_cents: tax });
+    await month("2027-01-02");
+    today = "2027-01-04";
+    expect((await found("withholding"))[0]!.math).toMatchObject({ tax_cents: tax });
+    // The last 12 months on January 4 do have it: the February to January payments.
+    expect(await investmentIncome(db, today)).toMatchObject({ interestCents: 480_000, ordinaryDividendsCents: 60_000, qualifiedDividendsCents: 60_000 });
+  });
+
   it("doesn't guess from old stubs or the first weeks of a year", async () => {
     await stub("2026-09-15", [["regular", 5000, 85_000], ["federal_tax", -100, -1700]]);
     expect(await found("withholding")).toEqual([]);
@@ -169,6 +193,54 @@ describe("401(k) room", () => {
     // All of it comes off income taxed at 22%.
     expect(f!.math).toMatchObject({ limit_cents: 2_450_000, planned_cents: 1_200_000, room_cents: 1_250_000, tax_saved_cents: 198_000 });
     expect(f!.action).toContain("about $4,500 a paycheck through Dec 31");
+  });
+
+  /** Twice a month at $5,000 with $1,000 to a pre-tax 401(k): $21,000 in by November 13, the 21st payday of 24. */
+  const lateStub = async () => {
+    for (const [date, nth] of [["2026-10-15", 19], ["2026-10-30", 20], ["2026-11-13", 21]] as const)
+      await stub(date, [["regular", 5000, 5000 * nth], ["401k_pretax", -1000, -1000 * nth], ["federal_tax", -600, -600 * nth]]);
+  };
+
+  it("counts a payday whose stub isn't in yet", async () => {
+    await lateStub();
+    // In: 21,000, 1,000 on November 30, and 2 x 1,000: 24,000 of 24,500. The 500 left is taxed at 22%.
+    const expected = { planned_cents: 2_400_000, room_cents: 50_000, fits_cents: 50_000, paychecks_left: 2, tax_saved_cents: 11_000 };
+    const [f] = await found("contribution_room");
+    expect(f!.math).toMatchObject({ so_far_cents: 2_100_000, ...expected });
+    expect(f!.detail).toContain("$21,000 is in so far. The Nov 30 paycheck, whose stub isn't in yet, and the 2 paychecks left would bring it to $24,000 of the $24,500 limit.");
+    expect(f!.action).toContain("about $250 a paycheck through Dec 31");
+    // The stub changes nothing when it comes.
+    await stub("2026-11-30", [["regular", 5000, 110_000], ["401k_pretax", -1000, -22_000], ["federal_tax", -600, -13_200]]);
+    const [g] = await found("contribution_room");
+    expect(g!.math).toMatchObject({ so_far_cents: 2_200_000, ...expected });
+    expect(g!.detail).toContain("$22,000 is in so far, and the 2 paychecks left would bring it to $24,000 of the $24,500 limit.");
+  });
+
+  it("counts every payday since the last stub when none has come for a while", async () => {
+    for (const [date, nth] of [["2026-08-14", 15], ["2026-08-31", 16], ["2026-09-15", 17]] as const)
+      await stub(date, [["regular", 5000, 5000 * nth], ["401k_pretax", -500, -500 * nth], ["federal_tax", -600, -600 * nth]]);
+    // 8,500 in, five paydays since (Sep 30 to Nov 30) and two to come at 500: 12,000.
+    const [f] = await found("contribution_room");
+    expect(f!.math).toMatchObject({ so_far_cents: 850_000, planned_cents: 1_200_000, paychecks_left: 2 });
+    expect(f!.detail).toContain("$8,500 is in so far. The last 5 paychecks, whose stubs aren't in yet, and the 2 paychecks left would bring it to $12,000");
+  });
+
+  it("doesn't count that payday again when a plan statement has it", async () => {
+    await lateStub();
+    await account("plan", "401k", "owner-1");
+    const statement = async (end: string, dollars: number) => {
+      await db.run("DELETE FROM retirement_statements");
+      await db.run("INSERT INTO retirement_statements (id, account_id, document_id, period_start, period_end, summary, sources, investments, created_at) VALUES ('s', 'plan', ?, '2026-01-01', ?, '{}', ?, '[]', '2026-12-01T00:00:00Z')", [
+        await document("retirement_statement"),
+        end,
+        JSON.stringify([{ name: "Pre-tax", kind: "deferral", treatment: "traditional", balance_cents: dollars * 100, period_cents: dollars * 100 }]),
+      ]);
+      return (await found("contribution_room"))[0]?.math;
+    };
+    // Through November 30: 22,000 is all of it, with 2 x 1,000 to come.
+    expect(await statement("2026-11-30", 22_000)).toMatchObject({ planned_cents: 2_400_000 });
+    // $400 from another job, through the last stub: 21,400 + 3 x 1,000 leaves $100.
+    expect(await statement("2026-11-13", 21_400)).toMatchObject({ planned_cents: 2_440_000 });
   });
 
   it("counts the higher limit from age 50", async () => {

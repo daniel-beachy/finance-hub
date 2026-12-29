@@ -68,6 +68,27 @@ describe("gifts and their charges", () => {
     expect((await view()).proposed).toHaveLength(1);
   });
 
+  it("dates a card gift by the day it's charged, and one from the bank by the day the bank pays", async () => {
+    await db.run("INSERT INTO accounts (id, owner_id, name, type, subtype, tax_treatment, currency, feed, created_at) VALUES ('bank', 'owner-1', 'Harbor checking', 'depository', 'checking', 'none', 'USD', 'plaid', '2020-01-01T00:00:00Z')");
+    clock = "2027-01-05T20:00:00Z";
+    const card = await charge("2027-01-02", -50_000, "RIVER TRUST");
+    const bank = await charge("2027-01-02", -7000, "OPEN HANDS FOOD BANK");
+    await charge("2027-01-03", -1000, "SMALL CAUSE"); // no other date on file
+    await db.run("UPDATE transactions SET authorized_date = '2026-12-31' WHERE id IN (?, ?)", [card, bank]);
+    await db.run("UPDATE transactions SET account_id = 'bank' WHERE id = ?", [bank]);
+    const year = async (y: number) => (await listGifts(db, today(), { year: y })).proposed.map((p) => [p.amount_cents, p.date]);
+    expect(await year(2026)).toEqual([[50_000, "2026-12-31"]]);
+    expect(await year(2027)).toEqual([[1000, "2027-01-03"], [7000, "2027-01-02"]]);
+    expect((await view()).years).toEqual([2027, 2026]);
+
+    await saveGift(deps, { transaction_id: card });
+    await saveGift(deps, { transaction_id: bank });
+    expect((await listGifts(db, today(), { year: 2026 })).gifts.map((g) => [g.charity, g.date])).toEqual([["RIVER TRUST", "2026-12-31"]]);
+    // $500 of the $2,000 a couple can deduct for 2026 without itemizing.
+    expect((await listGifts(db, today(), { year: 2026 })).deduction).toMatchObject({ limit_cents: 200_000, used_cents: 50_000 });
+    expect((await view()).gifts.map((g) => [g.charity, g.date])).toEqual([["OPEN HANDS FOOD BANK", "2027-01-02"]]);
+  });
+
   it("links a gift entered first to its charge when that posts", async () => {
     const r = await saveGift(deps, { charity: "Open Hands Food Bank", date: "2026-11-05", amount_cents: 5000 });
     expect((await view()).gifts[0]!.transaction_id).toBeNull();

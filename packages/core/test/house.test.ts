@@ -51,8 +51,8 @@ describe("buying", () => {
     // 28% of 15,000 = 4,200 a month for housing.
     expect(r.maxHousingCents).toBe(420_000);
     expect(r.limitedBy).toBe("front_end");
-    expect(r.at.monthly.totalCents).toBeLessThanOrEqual(420_000);
-    const over = buyingCost({ ...base, priceCents: r.maxPriceCents + 1_000_000 });
+    expect(r.at!.monthly.totalCents).toBeLessThanOrEqual(420_000);
+    const over = buyingCost({ ...base, priceCents: r.maxPriceCents! + 100_000 });
     expect(over.monthly.totalCents).toBeGreaterThan(420_000);
   });
 
@@ -61,6 +61,32 @@ describe("buying", () => {
     // 36% of 15,000 = 5,400, less 2,000 of debts = 3,400 < 4,200.
     expect(r.maxHousingCents).toBe(340_000);
     expect(r.limitedBy).toBe("back_end");
+  });
+
+  const home = { annualRate: 0.065, propertyTaxRate: 0.0095, insuranceAnnualCents: 180_000, pmiRate: 0.005, monthlyDebtsCents: 0 };
+
+  it("finds the highest price that fits, to $1,000", () => {
+    const r = affordability({ ...home, downPaymentCents: 2_000_000, grossMonthlyIncomeCents: 600_000 });
+    // 28% of 6,000 = 1,680. At 221,000: 1,270.46 on a 201,000 loan, 174.96 tax, 150 insurance, 83.75 PMI = 1,679.17. At 222,000: 1,686.69.
+    expect(r).toMatchObject({ maxPriceCents: 22_100_000, maxHousingCents: 168_000, at: { loanCents: 20_100_000, monthly: { totalCents: 167_917 } } });
+  });
+
+  it("says when no price fits", () => {
+    // 36% of 3,000 is 1,080, less than the 1,200 of other debts; no income leaves nothing either.
+    for (const [income, debts] of [[300_000, 120_000], [0, 0]] as const) {
+      const r = affordability({ ...home, downPaymentCents: 10_000_000, grossMonthlyIncomeCents: income, monthlyDebtsCents: debts });
+      expect(r).toMatchObject({ maxPriceCents: null, at: null, maxHousingCents: 0 });
+    }
+    // 28% of 500 is 140, and insurance alone is 150.
+    expect(affordability({ ...home, downPaymentCents: 10_000_000, grossMonthlyIncomeCents: 50_000 })).toMatchObject({ maxPriceCents: null, at: null, maxHousingCents: 14_000 });
+  });
+
+  it("gives a price below the down payment when that's all that fits, bought outright", () => {
+    const r = affordability({ ...home, downPaymentCents: 50_000_000, grossMonthlyIncomeCents: 150_000 });
+    // 28% of 1,500 = 420, less 150 of insurance = 270 of tax a month: 341,000 x 0.95% / 12 = 269.96, and 342,000 is 270.75.
+    expect(r.maxPriceCents).toBe(34_100_000);
+    expect(r.at).toMatchObject({ loanCents: 0, downPaymentShare: 1, cashToCloseCents: 35_123_000, monthly: { totalCents: 41_996 } }); // 3% to close
+    expect(r.assumptions).toContain("Bought outright: the highest price that fits is below the down payment");
   });
 });
 
