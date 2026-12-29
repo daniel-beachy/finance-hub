@@ -203,6 +203,7 @@ export interface ReviewCounts {
   unchecked: number;
 }
 
+/** How many each of Review's tabs lists. A split original is in none: its parts stand for it. */
 export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
   const rows = await db.all<Omit<ReviewCounts, "claude" | "unchecked">>(
     `SELECT COALESCE(SUM(NOT ${FLAGGED_SQL}), 0) AS "all",
@@ -210,10 +211,10 @@ export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"unfamiliar"%' OR t.review_reasons LIKE '%"duplicate"%')), 0) AS unfamiliar,
        COALESCE(SUM(t.reviewed_at IS NULL AND t.review_reasons LIKE '%"uncategorized"%'), 0) AS uncategorized,
        COALESCE(SUM(${FLAGGED_SQL}), 0) AS flagged
-     FROM transactions t WHERE t.removed_at IS NULL AND ${IN_REVIEW_SQL}`,
+     FROM transactions t WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND ${IN_REVIEW_SQL}`,
   );
   const claude = await db.all<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM transactions t WHERE t.removed_at IS NULL AND t.for_claude_at IS NOT NULL",
+    "SELECT COUNT(*) AS n FROM transactions t WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND t.for_claude_at IS NOT NULL",
   );
   const counts = rows[0] ?? { all: 0, large: 0, unfamiliar: 0, uncategorized: 0, flagged: 0 };
   return { ...counts, claude: claude[0]?.n ?? 0, unchecked: await uncheckedCount(db) };

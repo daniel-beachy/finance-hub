@@ -9,10 +9,12 @@ import {
   listTransactions,
   recordBenefitUse,
   refreshReviewQueue,
+  reviewCounts,
   type SqlDriver,
   saveBenefit,
   setAlwaysReview,
   settle,
+  splitTransaction,
   undo,
   updateTransaction,
 } from "../src/index.ts";
@@ -100,6 +102,32 @@ describe("Dan's notes go to Claude", () => {
     await updateTransaction(deps, id, { claude_note: "Was this a gift?", reviewed: false, for_claude: false }, "claude");
     expect(await reasons(id)).toEqual(["question"]);
     expect(await inReview()).toContain(id);
+  });
+});
+
+describe("what Review's tabs count", () => {
+  const both = async () => {
+    const c = await reviewCounts(db);
+    const listed = async (review: "flagged" | "claude") => (await listTransactions(db, { review })).total;
+    return { counted: [c.flagged, c.claude], listed: [await listed("flagged"), await listed("claude")] };
+  };
+
+  it("counts what the lists show when a flagged charge or one with Claude is split", async () => {
+    const flagged = await tx(-9000, "HARBOR HARDWARE");
+    const asked = await tx(-8000, "SQ *MYSTERY STORE");
+    await updateTransaction(deps, flagged, { flag: "suspicious" }, "user");
+    await updateTransaction(deps, asked, { note: "half was a gift", for_claude: true, reviewed: true }, "user");
+    expect(await both()).toEqual({ counted: [1, 1], listed: [1, 1] });
+    const halves = (cents: number) => [cents / 2, cents / 2].map((amount_cents) => ({ amount_cents, category_id: "shopping.general" }));
+    const split = await splitTransaction(deps, flagged, halves(-9000));
+    await splitTransaction(deps, asked, halves(-8000));
+    expect(await both()).toEqual({ counted: [0, 0], listed: [0, 0] });
+    // A part can be flagged itself, and a charge put back together has its flag still.
+    await updateTransaction(deps, split.children[0]!, { flag: "suspicious" }, "user");
+    expect(await both()).toEqual({ counted: [1, 0], listed: [1, 0] });
+    await splitTransaction(deps, flagged, []);
+    await splitTransaction(deps, asked, []);
+    expect(await both()).toEqual({ counted: [1, 1], listed: [1, 1] });
   });
 });
 
