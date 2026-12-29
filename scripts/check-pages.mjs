@@ -281,12 +281,13 @@ check(19, "All categories clears the category filter", async (page) => {
 });
 
 check(24, "a page that empties goes back to the last one there is", async (page, { db }) => {
-  await db.driver.run("UPDATE transactions SET category_id = 'food.coffee', category_source = 'manual', removed_at = NULL WHERE id IN (SELECT id FROM transactions WHERE is_split_parent = 0 AND removed_at IS NULL ORDER BY posted_date LIMIT 51)");
-  await db.driver.run("UPDATE transactions SET category_id = 'food.groceries' WHERE category_id = 'food.coffee' AND id NOT IN (SELECT id FROM transactions WHERE is_split_parent = 0 AND removed_at IS NULL ORDER BY posted_date LIMIT 51)");
-  await page.goto("/transactions?category_id=food.coffee&page=1");
+  await db.driver.run("UPDATE transactions SET note = 'zebra' WHERE id IN (SELECT id FROM transactions WHERE is_split_parent = 0 AND removed_at IS NULL ORDER BY posted_date LIMIT 51)");
+  await page.goto("/transactions?q=zebra&page=1");
   const rows = page.locator("main li button[aria-expanded]");
   await until(async () => /Page 2 of 2/.test(await text(main(page))) && (await rows.count()) === 1, "no second page with one row");
-  await page.locator("main li select").last().selectOption("food.groceries");
+  await rows.first().click();
+  await page.getByLabel("Note").fill("");
+  await page.getByLabel("Note").press("Enter");
   await until(async () => /^50 transactions/m.test(await text(main(page))) && (await rows.count()) === 50, "the page stays empty");
   await page.goto("/transactions?page=9999");
   await until(async () => (await rows.count()) > 0, "page 9999 stays empty");
