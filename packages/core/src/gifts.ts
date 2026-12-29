@@ -110,16 +110,34 @@ type Unlinked = { id: string; charity: string; date: string; amount_cents: numbe
 const UNLINKED = `SELECT g.id, g.charity, g.date, g.amount_cents FROM gifts g LEFT JOIN transactions t ON t.id = g.transaction_id
   WHERE (g.transaction_id IS NULL OR t.removed_at IS NOT NULL)`;
 
-/** The free charges each gift without one could be: same amount, close in time, and filed under Charity or named like it. */
+/** The charges each gift was taken off by hand, from the change log. An undone change is taken back, and with it the answer. */
+async function turnedDown(db: SqlDriver): Promise<Map<string, Set<string>>> {
+  const changes = await db.all<{ entity_id: string; before: string; after: string }>(
+    `SELECT entity_id, before, after FROM changes
+     WHERE entity = 'row' AND entity_id LIKE '{"table":"gifts"%' AND undone_at IS NULL AND before IS NOT NULL AND after IS NOT NULL`,
+  );
+  const out = new Map<string, Set<string>>();
+  for (const c of changes) {
+    const [was, now] = [JSON.parse(c.before) as Row, JSON.parse(c.after) as Row];
+    if (!was.transaction_id || was.transaction_id === now.transaction_id) continue;
+    const { id } = (JSON.parse(c.entity_id) as { key: { id: string } }).key;
+    out.set(id, (out.get(id) ?? new Set()).add(was.transaction_id as string));
+  }
+  return out;
+}
+
+/** The free charges each gift without one could be: same amount, close in time, and filed under Charity or named like it. Never one it was taken off. */
 async function fits(db: SqlDriver, gifts: Unlinked[]): Promise<Map<string, GiftCharge[]>> {
   const out = new Map<string, GiftCharge[]>();
   if (!gifts.length) return out;
   const dates = gifts.map((g) => g.date).sort();
+  const no = await turnedDown(db);
   const free = await charges(db, addDays(dates[0]!, -GIFT_RULES.linkDays), addDays(dates.at(-1)!, GIFT_RULES.linkDays));
   for (const g of gifts) {
     const near = free.filter(
       (c) =>
         c.amount_cents === g.amount_cents &&
+        !no.get(g.id)?.has(c.transaction_id) &&
         c.date >= addDays(g.date, -GIFT_RULES.linkDays) &&
         c.date <= addDays(g.date, GIFT_RULES.linkDays) &&
         (c.charity || share(c.description, g.charity)),
@@ -134,8 +152,8 @@ async function fits(db: SqlDriver, gifts: Unlinked[]): Promise<Map<string, GiftC
 
 /**
  * Link gifts entered before their charge to it. Only when one charge fits and
- * it fits no other gift; anything else is left to a person. Not in the change
- * log: like pay stubs and their deposits, it follows from the data.
+ * it fits no other gift; anything else is left to a person, whose answer
+ * stays. Not in the change log: like pay stubs and their deposits, it follows from the data.
  */
 export async function linkGiftCharges(deps: Pick<CoreDeps, "db">): Promise<number> {
   const { db } = deps;
