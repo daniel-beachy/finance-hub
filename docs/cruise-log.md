@@ -158,6 +158,8 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 
 2026-12-29 01:06 UTC | lock | Z1
 
+2026-12-29 01:27 UTC | done | Z1 | `docs/bugs-found.md`: 46 bugs, worst first, 17 of them major; nothing fixed yet. Each was reproduced in a browser or by running the code, then gone over by a fresh subagent that tried to disprove it: none fell, 19 were corrected. Worst: a 0 in "Years you'd stay" blanks the whole app, "5%" as a return in the Plan's profile is saved as none, typing over one savings figure sets the others to $0, an ESPP purchase counts as wages, and the search box drops letters. From January 1 the public demo titles 2026's tax "2027" (entry 8). Z2 is for a run that didn't write the list. Not checked: Safari, Firefox, a real phone, the Mac app, real bank files; what was only read is listed at the end of the file. No code changed, no migration. Subagents: 4 Opus (2 hunting, 2 disproving)
+
 ## For the owner
 
 - **2026-12-27, B1:** a file row with hand work that fits no single bank row is kept, not deleted, and waits in Review as "May be counted twice". Why: deleting it would lose the work, and it may be a charge the bank never sent. Until someone answers it may count twice. To reverse: in `dropDoubles` (`packages/core/src/sync/backfill.ts`), delete it instead. The first sync after updating may clear out file rows the bank has since sent; they are soft-deleted, not gone.
@@ -192,3 +194,4 @@ Newest last. One line per event: `YYYY-MM-DD HH:MM UTC | lock, done or blocked |
 - **2026-12-27, F11:** the scorecard counts only findings raised for you, not Claude's own to-dos, and "Came to" adds up only what someone recorded, never the estimate. To count Claude's too: drop `owner = 'dan'` in `adviceScorecard` (`packages/core/src/advisor/scorecard.ts`).
 - **2026-12-27, F11:** opening a dismissed or finished finding again clears its answer, since it no longer holds; undo brings it back. To keep it: drop `NO_ANSWER` from `updateFinding` in `packages/core/src/advisor.ts`. The merged branch `claude/wip-F11` can be deleted by hand.
 - **2026-12-27:** B1 to B23, R1 to R3 and F1 to F12 are all done. Only the extra round (Z1, Z2) is left here, and it waits until every project's other items are finished.
+- **2026-12-28, Z1:** `docs/bugs-found.md` lists 46 bugs. Until they're fixed: don't type a percent sign in the Plan's profile, and fill in all four savings boxes if you change one (2 and 3); don't undo a restore by restoring `finance.db.before-restore` (9), use the copy with the time in its name; and keep apostrophes and commas out of file names in the inbox folder (10). The merged branch `claude/wip-Z1` can be deleted by hand.
