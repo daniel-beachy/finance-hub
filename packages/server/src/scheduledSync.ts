@@ -1,5 +1,8 @@
+import { existsSync } from "node:fs";
 import { lookup } from "node:dns/promises";
-import { type CoreDeps, type SyncResult, syncConnection } from "@finance-hub/core";
+import { join } from "node:path";
+import { type CoreDeps, localDate, type SyncResult, syncConnection } from "@finance-hub/core";
+import type { DataPaths } from "./paths.ts";
 
 /**
  * The scheduled sync, made for a laptop. launchd starts `fh sync --trigger
@@ -7,7 +10,8 @@ import { type CoreDeps, type SyncResult, syncConnection } from "@finance-hub/cor
  * that haven't had a good sync since this morning's 06:00, so most hourly
  * runs do nothing and touch no network. A Mac that wakes at 06:30 with
  * Wi-Fi still coming up gets a couple of minutes to find the network, one
- * retry per connection, and the next hour if that isn't enough.
+ * retry per connection, and the next hour if that isn't enough. With no bank
+ * linked at all, the first run of the day reads the inbox and backs up.
  */
 
 export const DAY_STARTS_AT_HOUR = 6;
@@ -29,6 +33,17 @@ export async function dueConnections(deps: Pick<CoreDeps, "db" | "now">): Promis
      ORDER BY created_at`,
     [cutoff],
   );
+}
+
+/**
+ * Whether the inbox and the backup are waiting though no bank is: with only
+ * files in use nothing is ever due to sync, so today's backup marks the day.
+ */
+export async function filesOnlyRunDue(deps: Pick<CoreDeps, "db" | "now">, paths: Pick<DataPaths, "backups">): Promise<boolean> {
+  const now = deps.now();
+  if (now.getHours() < DAY_STARTS_AT_HOUR || existsSync(join(paths.backups, `finance-${localDate(now)}.db`))) return false;
+  const linked = await deps.db.all("SELECT 1 FROM connections WHERE source = 'plaid' AND status != 'removed' LIMIT 1");
+  return linked.length === 0;
 }
 
 /** A failure that says the network wasn't there, not that Plaid or the bank refused. */

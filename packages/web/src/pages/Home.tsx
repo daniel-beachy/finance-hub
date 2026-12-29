@@ -5,7 +5,7 @@ import { BarList, ColumnChart, Sparkline } from "../components/charts.tsx";
 import { CloseIcon } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { Amount, Marks } from "../components/tx.tsx";
-import { money, monthEnd, monthLabel, percent, shortDate, txLink } from "../lib/format.ts";
+import { countedLink, money, monthEnd, monthLabel, percent, shortDate, txLink } from "../lib/format.ts";
 import { useDismissAlerts, useGet } from "../lib/hooks.ts";
 
 export function Home() {
@@ -57,7 +57,7 @@ export function Home() {
 
         <Card title={monthLabel(month.month)} action={<Link to="/spending" className="hover:text-ink">Details</Link>}>
           <div className="px-4 pt-1.5 pb-4">
-            <Link to={txLink({ kind: "expense", from, to: today })} className="num block font-serif text-[34px] leading-tight tracking-tight">
+            <Link to={countedLink({ kind: "expense", from, to: today })} className="num block font-serif text-[34px] leading-tight tracking-tight">
               {money(month.spending_cents, { whole: true })}
             </Link>
             <p className="text-[13px] text-muted">
@@ -70,7 +70,7 @@ export function Home() {
             </p>
             {/* Progress toward a typical full month; the tick marks a typical month-to-date. */}
             <div className="relative mt-4 h-2 rounded-full bg-line-soft">
-              <div className="h-2 rounded-full bg-series-1" style={{ width: `${(month.spending_cents / scale) * 100}%` }} />
+              <div className="h-2 rounded-full bg-series-1" style={{ width: `${(Math.max(month.spending_cents, 0) / scale) * 100}%` }} />
               {month.typical_to_date_cents > 0 && (
                 <div className="absolute -top-1 h-4 w-0.5 rounded bg-ink" style={{ left: `${(month.typical_to_date_cents / scale) * 100}%` }} />
               )}
@@ -86,7 +86,7 @@ export function Home() {
             <p className="mt-3 flex flex-wrap justify-between gap-x-4 gap-y-1 border-t border-line-soft pt-2.5 text-[13px] text-muted">
               <span>
                 Income this month{" "}
-                <Link to={txLink({ kind: "income", from, to: today })} className="num text-ink">
+                <Link to={countedLink({ kind: "income", from, to: today })} className="num text-ink">
                   {money(month.income_cents, { whole: true })}
                 </Link>
               </span>
@@ -118,8 +118,8 @@ export function Home() {
                 title: monthLabel(m.month),
                 values: [m.income_cents, m.spending_cents],
                 links: [
-                  txLink({ kind: "income", from: `${m.month}-01`, to: monthEnd(m.month) }),
-                  txLink({ kind: "expense", from: `${m.month}-01`, to: monthEnd(m.month) }),
+                  countedLink({ kind: "income", from: `${m.month}-01`, to: monthEnd(m.month) }),
+                  countedLink({ kind: "expense", from: `${m.month}-01`, to: monthEnd(m.month) }),
                 ],
               }))}
               footer={(g) => (
@@ -142,7 +142,7 @@ export function Home() {
                   key: c.category_id,
                   label: c.name,
                   value: -c.total_cents,
-                  to: txLink({ category_id: c.category_id, from, to: today }),
+                  to: countedLink({ category_id: c.category_id, from, to: today }),
                 }))}
               />
             )}
@@ -155,7 +155,7 @@ export function Home() {
           <Card title="Last 7 days" action={<span>{shortDate(digest.from, today)} to {shortDate(digest.to, today)}</span>}>
             <div className="px-4 pt-1.5 pb-3">
               <p className="text-[13px] text-muted">
-                <Link to={txLink({ kind: "expense", from: digest.from, to: digest.to })} className="num font-medium text-ink">
+                <Link to={countedLink({ kind: "expense", from: digest.from, to: digest.to })} className="num font-medium text-ink">
                   {money(digest.spending_cents, { whole: true })}
                 </Link>{" "}
                 spent
@@ -169,7 +169,7 @@ export function Home() {
               <ul className="mt-2">
                 {digest.groups.slice(0, 5).map((g) => (
                   <li key={g.group_id} className="flex items-baseline justify-between gap-3 py-0.5 text-[13px]">
-                    <Link to={txLink({ group_id: g.group_id, kind: "expense", from: digest.from, to: digest.to })} className="min-w-0 truncate hover:underline">
+                    <Link to={countedLink({ group_id: g.group_id, kind: "expense", from: digest.from, to: digest.to })} className="min-w-0 truncate hover:underline">
                       {g.name}
                     </Link>
                     <span className="num shrink-0">

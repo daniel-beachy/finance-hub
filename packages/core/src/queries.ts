@@ -139,6 +139,10 @@ export interface TransactionFilter {
   to?: string;
   /** Limits to what is waiting in Review, optionally one tab of it. */
   review?: ReviewTab;
+  /** Only what the spending and income totals count (see `COUNTED_SQL`), so a list adds up to the total it was opened from. */
+  counted?: boolean;
+  /** Only categories with a budget in this month (`YYYY-MM`). */
+  budgetedIn?: string;
   /** Only what Claude hasn't checked yet. */
   unchecked?: boolean;
   /** Case-insensitive text in the merchant name, its normalized key or the description. */
@@ -241,6 +245,8 @@ export async function listTransactions(
   if (opts.from) add("t.posted_date >= ?", opts.from);
   if (opts.to) add("t.posted_date <= ?", opts.to);
   if (opts.review) where.push(REVIEW_TAB_SQL[opts.review] ?? IN_REVIEW_SQL);
+  if (opts.counted) where.push(COUNTED_SQL);
+  if (opts.budgetedIn) add("t.category_id IN (SELECT category_id FROM budgets WHERE month IS NULL OR month = ?)", opts.budgetedIn);
   if (opts.unchecked) where.push(UNCHECKED_SQL);
   if (opts.minCents !== undefined) add("ABS(t.amount_cents) >= ?", opts.minCents);
   if (opts.maxCents !== undefined) add("ABS(t.amount_cents) <= ?", opts.maxCents);

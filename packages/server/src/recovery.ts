@@ -40,6 +40,12 @@ export async function restoreDatabase(paths: DataPaths, file: string, now: Date)
     probe.close();
   }
 
+  // Copied before anything moves: the file may be the very copy an earlier
+  // restore kept, which is about to give up its name.
+  const incoming = `${paths.db}.restoring`;
+  for (const suffix of ["", ...SIDE_FILES]) await rm(`${incoming}${suffix}`, { force: true });
+  await copyFile(from, incoming);
+
   let keptAs: string | null = null;
   if (existsSync(paths.db)) {
     // Fold the write-ahead log into the main file so the kept copy is complete.
@@ -54,7 +60,7 @@ export async function restoreDatabase(paths: DataPaths, file: string, now: Date)
     await moveDatabase(paths.db, keptAs);
   }
   for (const suffix of SIDE_FILES) await rm(`${paths.db}${suffix}`, { force: true });
-  await copyFile(from, paths.db);
+  await rename(incoming, paths.db);
   chmodSync(paths.db, 0o600);
   // A backup from before a schema change is brought up to date.
   const db = openNodeDatabase(paths.db);

@@ -7,12 +7,15 @@ import {
   listAlwaysReview,
   listBenefits,
   listTransactions,
+  merchantHistory,
   recordBenefitUse,
   refreshReviewQueue,
+  reviewCounts,
   type SqlDriver,
   saveBenefit,
   setAlwaysReview,
   settle,
+  splitTransaction,
   undo,
   updateTransaction,
 } from "../src/index.ts";
@@ -100,6 +103,52 @@ describe("Dan's notes go to Claude", () => {
     await updateTransaction(deps, id, { claude_note: "Was this a gift?", reviewed: false, for_claude: false }, "claude");
     expect(await reasons(id)).toEqual(["question"]);
     expect(await inReview()).toContain(id);
+  });
+});
+
+describe("what Review's tabs count", () => {
+  const both = async () => {
+    const c = await reviewCounts(db);
+    const listed = async (review: "flagged" | "claude") => (await listTransactions(db, { review })).total;
+    return { counted: [c.flagged, c.claude], listed: [await listed("flagged"), await listed("claude")] };
+  };
+
+  it("counts what the lists show when a flagged charge or one with Claude is split", async () => {
+    const flagged = await tx(-9000, "HARBOR HARDWARE");
+    const asked = await tx(-8000, "SQ *MYSTERY STORE");
+    await updateTransaction(deps, flagged, { flag: "suspicious" }, "user");
+    await updateTransaction(deps, asked, { note: "half was a gift", for_claude: true, reviewed: true }, "user");
+    expect(await both()).toEqual({ counted: [1, 1], listed: [1, 1] });
+    const halves = (cents: number) => [cents / 2, cents / 2].map((amount_cents) => ({ amount_cents, category_id: "shopping.general" }));
+    const split = await splitTransaction(deps, flagged, halves(-9000));
+    await splitTransaction(deps, asked, halves(-8000));
+    expect(await both()).toEqual({ counted: [0, 0], listed: [0, 0] });
+    // A part can be flagged itself, and a charge put back together has its flag still.
+    await updateTransaction(deps, split.children[0]!, { flag: "suspicious" }, "user");
+    expect(await both()).toEqual({ counted: [1, 0], listed: [1, 0] });
+    await splitTransaction(deps, flagged, []);
+    await splitTransaction(deps, asked, []);
+    expect(await both()).toEqual({ counted: [1, 1], listed: [1, 1] });
+  });
+});
+
+describe("what a merchant charged before", () => {
+  it("counts only the charges before this one, each seen from its own day", async () => {
+    const first = await tx(-1000, "HARBOR HARDWARE", "2026-08-07");
+    const second = await tx(-3000, "HARBOR HARDWARE", "2026-09-07");
+    // Two on one day: the second row came after the first.
+    const third = await tx(-2000, "HARBOR HARDWARE", "2026-10-07");
+    const sameDay = await tx(-2500, "HARBOR HARDWARE", "2026-10-07");
+    await tx(-700, "CORNER CAFE", "2026-08-01");
+    const before = async (id: string) => {
+      const h = await merchantHistory(db, (await listTransactions(db, { limit: 50 })).rows.find((r) => r.id === id)!);
+      return [h.count, h.first_date, h.median_cents, h.recent.map((r) => r.id)];
+    };
+    expect(await before(first)).toEqual([0, null, null, []]);
+    expect(await before(second)).toEqual([1, "2026-08-07", -1000, [first]]);
+    expect((await before(third)).slice(0, 2)).toEqual([2, "2026-08-07"]);
+    // Of $10, $20 and $30 the middle one is $20, and the newest is listed first.
+    expect(await before(sameDay)).toEqual([3, "2026-08-07", -2000, [third, second, first]]);
   });
 });
 

@@ -68,6 +68,27 @@ describe("gifts and their charges", () => {
     expect((await view()).proposed).toHaveLength(1);
   });
 
+  it("dates a card gift by the day it's charged, and one from the bank by the day the bank pays", async () => {
+    await db.run("INSERT INTO accounts (id, owner_id, name, type, subtype, tax_treatment, currency, feed, created_at) VALUES ('bank', 'owner-1', 'Harbor checking', 'depository', 'checking', 'none', 'USD', 'plaid', '2020-01-01T00:00:00Z')");
+    clock = "2027-01-05T20:00:00Z";
+    const card = await charge("2027-01-02", -50_000, "RIVER TRUST");
+    const bank = await charge("2027-01-02", -7000, "OPEN HANDS FOOD BANK");
+    await charge("2027-01-03", -1000, "SMALL CAUSE"); // no other date on file
+    await db.run("UPDATE transactions SET authorized_date = '2026-12-31' WHERE id IN (?, ?)", [card, bank]);
+    await db.run("UPDATE transactions SET account_id = 'bank' WHERE id = ?", [bank]);
+    const year = async (y: number) => (await listGifts(db, today(), { year: y })).proposed.map((p) => [p.amount_cents, p.date]);
+    expect(await year(2026)).toEqual([[50_000, "2026-12-31"]]);
+    expect(await year(2027)).toEqual([[1000, "2027-01-03"], [7000, "2027-01-02"]]);
+    expect((await view()).years).toEqual([2027, 2026]);
+
+    await saveGift(deps, { transaction_id: card });
+    await saveGift(deps, { transaction_id: bank });
+    expect((await listGifts(db, today(), { year: 2026 })).gifts.map((g) => [g.charity, g.date])).toEqual([["RIVER TRUST", "2026-12-31"]]);
+    // $500 of the $2,000 a couple can deduct for 2026 without itemizing.
+    expect((await listGifts(db, today(), { year: 2026 })).deduction).toMatchObject({ limit_cents: 200_000, used_cents: 50_000 });
+    expect((await view()).gifts.map((g) => [g.charity, g.date])).toEqual([["OPEN HANDS FOOD BANK", "2027-01-02"]]);
+  });
+
   it("links a gift entered first to its charge when that posts", async () => {
     const r = await saveGift(deps, { charity: "Open Hands Food Bank", date: "2026-11-05", amount_cents: 5000 });
     expect((await view()).gifts[0]!.transaction_id).toBeNull();
@@ -83,6 +104,48 @@ describe("gifts and their charges", () => {
     // The link isn't a change by a person, so the gift can still be undone.
     expect((await undo(deps, r.batch_id)).skipped).toEqual([]);
     expect((await view()).gifts).toEqual([]);
+  });
+
+  it("doesn't link a gift back to a charge someone took it off, and still links the right one", async () => {
+    const wrong = await charge("2026-11-04", -5000, "RIVER TRUST");
+    const { gift_id } = await saveGift(deps, { charity: "Open Hands Food Bank", date: "2026-11-05", amount_cents: 5000 });
+    const link = async () => (await view()).gifts.find((g) => g.id === gift_id)!.transaction_id;
+    expect(await link()).toBe(wrong);
+    const off = await saveGift(deps, { id: gift_id, transaction_id: null });
+    expect(await link()).toBeNull();
+    await settle(deps);
+    expect(await link()).toBeNull();
+    // That charge is free again, for a gift of its own.
+    expect((await view()).proposed.map((p) => p.transaction_id)).toEqual([wrong]);
+
+    // Undo is a change of mind: the link is back, and it can be taken off again.
+    expect((await undo(deps, off.batch_id)).skipped).toEqual([]);
+    expect(await link()).toBe(wrong);
+    await saveGift(deps, { id: gift_id, transaction_id: null });
+    const note = await saveGift(deps, { id: gift_id, note: "In memory of Fern" });
+    await undo(deps, note.batch_id);
+    expect(await link()).toBeNull();
+
+    // The right charge posts later, and the gift finds it as any other would.
+    const right = await charge("2026-11-09", -5000, "OPEN HANDS FOOD BANK");
+    await settle(deps);
+    expect(await link()).toBe(right);
+    // The charge taken off this gift can still be another one's.
+    const other = await saveGift(deps, { charity: "River Trust", date: "2026-11-04", amount_cents: 5000 });
+    expect((await view()).gifts.find((g) => g.id === other.gift_id)!.transaction_id).toBe(wrong);
+  });
+
+  it("doesn't go back to the first charge when a gift was moved to another and off that", async () => {
+    const first = await charge("2026-11-04", -5000, "RIVER TRUST");
+    const { gift_id } = await saveGift(deps, { charity: "River Trust", date: "2026-11-05", amount_cents: 5000 });
+    const second = await charge("2026-11-06", -5000, "GIVING SITE");
+    await saveGift(deps, { id: gift_id, transaction_id: second });
+    await saveGift(deps, { id: gift_id, transaction_id: null });
+    expect((await view()).gifts[0]!.transaction_id).toBeNull();
+    // By hand, either can still be chosen.
+    await saveGift(deps, { id: gift_id, transaction_id: first });
+    await settle(deps);
+    expect((await view()).gifts[0]!.transaction_id).toBe(first);
   });
 
   it("finds a charge that isn't filed yet by its name", async () => {

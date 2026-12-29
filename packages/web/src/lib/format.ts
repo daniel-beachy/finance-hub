@@ -86,6 +86,11 @@ export function shiftPeriod(period: string, delta: number): string {
   return period.length === 4 ? String(Number(period) + delta) : shiftMonth(period, delta);
 }
 
+/** The list behind a total: only what totals count, so the two agree (no pending charges, for one). */
+export function countedLink(filters: Record<string, string | undefined>): string {
+  return txLink({ ...filters, counted: "1" });
+}
+
 /** Build a /transactions link from filters, dropping empty ones. */
 export function txLink(filters: Record<string, string | undefined>): string {
   const params = new URLSearchParams();

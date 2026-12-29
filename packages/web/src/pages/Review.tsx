@@ -7,6 +7,7 @@ import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice, SplitProposal } from "../components/tx.tsx";
 import { money, shortDate, txLink } from "../lib/format.ts";
 import { useEdit, type TransactionPatch, useCategories, useGet, useStatus, useUpdateTransaction } from "../lib/hooks.ts";
+import { clearFailed, sayFailed } from "../lib/undo.ts";
 
 type Tab = "all" | "claude" | "flagged" | "recent";
 
@@ -74,6 +75,8 @@ export function Review() {
   const edit = useEdit();
   const always = useMutation({
     mutationFn: (body: { key: string; label: string; on: boolean }) => api<{ always: AlwaysMerchant[] }>("/api/review/always", body),
+    onSuccess: clearFailed,
+    onError: (err) => sayFailed(`Not saved: ${err.message}`),
     onSettled: () => client.invalidateQueries(),
   });
   const [index, setIndex] = useState(0);
@@ -103,10 +106,15 @@ export function Review() {
   const patch = (p: TransactionPatch) => {
     if (!current) return;
     const note = typedNote();
+    const kept = draft.current;
     draft.current = null;
     // Picking a category with a note half typed is still an answer, so Claude gets the note too.
     const send = note && p.category_id !== undefined ? { for_claude: true, reviewed: true } : {};
-    update.mutate({ id: current.transaction.id, patch: note === undefined || p.note !== undefined ? p : { ...p, note, ...send } });
+    update.mutate(
+      { id: current.transaction.id, patch: note === undefined || p.note !== undefined ? p : { ...p, note, ...send } },
+      // Not saved, so what's in the box is still only typed.
+      { onError: () => (draft.current ??= kept) },
+    );
   };
   const uncategorized = (t: { category_id: string | null }) => !t.category_id || t.category_id === "uncategorized.uncategorized";
   const askFor = (id: string) => {
@@ -140,10 +148,11 @@ export function Review() {
       requestAnimationFrame(() => categoryRef.current?.focus());
     },
   };
-  /** Dan's note goes to Claude, who files it; the row leaves this list. An empty Enter only asks, when there's no category either. */
+  /** Dan's note goes to Claude, who files it; the row leaves this list. An empty Enter never sends: it takes away a note that was cleared, and asks when there's no category either. */
   const sendNote = (note: string | null) => {
     if (!note) {
       const t = current?.transaction;
+      if (typedNote() === null) patch({ note: null });
       if (t && uncategorized(t)) askFor(t.id);
       return;
     }
@@ -184,7 +193,8 @@ export function Review() {
       // Enter outside a field only opens the note, so it can never mark anything by accident.
       const alias: Record<string, string> = { ArrowDown: "j", ArrowUp: "k", Enter: "n" };
       const run = handlers[alias[e.key] ?? e.key];
-      if (!run || (e.key === "Enter" && el.tagName === "BUTTON")) return;
+      // On a link or a button, Enter is for that.
+      if (!run || (e.key === "Enter" && el.closest("a, button, summary"))) return;
       e.preventDefault();
       run();
     };
@@ -299,7 +309,7 @@ export function Review() {
                             "First charge from this merchant."
                           ) : (
                             <>
-                              <Link className="underline decoration-line underline-offset-2" to={txLink({ merchant: t.label })}>
+                              <Link className="underline decoration-line underline-offset-2" to={txLink({ merchant: t.label, to: t.posted_date })}>
                                 {history.count} earlier {history.count === 1 ? "charge" : "charges"}
                               </Link>
                               {history.first_date && ` since ${shortDate(history.first_date, today)}`}

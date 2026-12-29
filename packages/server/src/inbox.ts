@@ -11,6 +11,12 @@ export function safeName(name: string): string {
   return base || "upload";
 }
 
+/** The path of a file `list` named, exactly as it's called; never one outside the inbox. */
+function waiting(inboxDir: string, name: string): string {
+  if (basename(name) !== name || name === "" || name === "." || name === "..") throw new Error(`${name} is not an inbox file`);
+  return join(inboxDir, name);
+}
+
 /**
  * `<data>/inbox/` on disk. Processed files move to `<data>/imported/`
  * unchanged, under a dated name so two downloads called the same thing
@@ -46,10 +52,10 @@ export function createDiskInbox(inboxDir: string, importedDir: string, now: () =
     async archive(name) {
       await mkdir(importedDir, { recursive: true, mode: 0o700 });
       const stamp = now().toISOString().replace(/[:.]/g, "-");
-      await rename(join(inboxDir, safeName(name)), join(importedDir, `${stamp}-${safeName(name)}`));
+      await rename(waiting(inboxDir, name), join(importedDir, `${stamp}-${safeName(name)}`));
     },
     async discard(name) {
-      await rm(join(inboxDir, safeName(name)));
+      await rm(waiting(inboxDir, name));
     },
   };
 }

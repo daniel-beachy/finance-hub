@@ -37,6 +37,9 @@ const COLUMNS = [
   "match_requested_on", "match_paid_on", "match_due_on", "note", "created_at", "updated_at",
 ];
 
+/** The day a charge (`t`, on account `a`) counts as given: when a card is charged, or when the bank pays. IRS Publication 526, "Time of making contribution". */
+const GIVEN_ON = "CASE WHEN a.type = 'credit' THEN COALESCE(t.authorized_date, t.posted_date) ELSE t.posted_date END";
+
 export interface GiftCharge {
   transaction_id: string;
   date: string;
@@ -95,12 +98,12 @@ const share = (a: string, b: string) => {
 /** Posted charges that could be a gift: filed under Charity, or anything not a transfer, to compare names with. */
 async function charges(db: SqlDriver, from: string, to: string): Promise<(GiftCharge & { charity: boolean })[]> {
   const rows = await db.all<GiftCharge & { charity: number }>(
-    `SELECT t.id AS transaction_id, t.posted_date AS date, -t.amount_cents AS amount_cents, COALESCE(m.name, ${LABEL_SQL}) AS description,
+    `SELECT t.id AS transaction_id, ${GIVEN_ON} AS date, -t.amount_cents AS amount_cents, COALESCE(m.name, ${LABEL_SQL}) AS description,
        a.name AS account_name, COALESCE(t.category_id = '${CHARITY_CATEGORY}', 0) AS charity
      FROM transactions t JOIN accounts a ON a.id = t.account_id LEFT JOIN merchants m ON m.id = t.merchant_id LEFT JOIN categories c ON c.id = t.category_id
-     WHERE ${COUNTED_SQL} AND t.amount_cents < 0 AND (c.kind IS NULL OR c.kind = 'expense') AND t.posted_date BETWEEN ? AND ?
+     WHERE ${COUNTED_SQL} AND t.amount_cents < 0 AND (c.kind IS NULL OR c.kind = 'expense') AND ${GIVEN_ON} BETWEEN ? AND ?
        AND NOT EXISTS (SELECT 1 FROM gifts g WHERE g.transaction_id = t.id)
-     ORDER BY t.posted_date, t.id`,
+     ORDER BY date, t.id`,
     [from, to],
   );
   return rows.map((r) => ({ ...r, charity: !!r.charity }));
@@ -110,16 +113,34 @@ type Unlinked = { id: string; charity: string; date: string; amount_cents: numbe
 const UNLINKED = `SELECT g.id, g.charity, g.date, g.amount_cents FROM gifts g LEFT JOIN transactions t ON t.id = g.transaction_id
   WHERE (g.transaction_id IS NULL OR t.removed_at IS NOT NULL)`;
 
-/** The free charges each gift without one could be: same amount, close in time, and filed under Charity or named like it. */
+/** The charges each gift was taken off by hand, from the change log. An undone change is taken back, and with it the answer. */
+async function turnedDown(db: SqlDriver): Promise<Map<string, Set<string>>> {
+  const changes = await db.all<{ entity_id: string; before: string; after: string }>(
+    `SELECT entity_id, before, after FROM changes
+     WHERE entity = 'row' AND entity_id LIKE '{"table":"gifts"%' AND undone_at IS NULL AND before IS NOT NULL AND after IS NOT NULL`,
+  );
+  const out = new Map<string, Set<string>>();
+  for (const c of changes) {
+    const [was, now] = [JSON.parse(c.before) as Row, JSON.parse(c.after) as Row];
+    if (!was.transaction_id || was.transaction_id === now.transaction_id) continue;
+    const { id } = (JSON.parse(c.entity_id) as { key: { id: string } }).key;
+    out.set(id, (out.get(id) ?? new Set()).add(was.transaction_id as string));
+  }
+  return out;
+}
+
+/** The free charges each gift without one could be: same amount, close in time, and filed under Charity or named like it. Never one it was taken off. */
 async function fits(db: SqlDriver, gifts: Unlinked[]): Promise<Map<string, GiftCharge[]>> {
   const out = new Map<string, GiftCharge[]>();
   if (!gifts.length) return out;
   const dates = gifts.map((g) => g.date).sort();
+  const no = await turnedDown(db);
   const free = await charges(db, addDays(dates[0]!, -GIFT_RULES.linkDays), addDays(dates.at(-1)!, GIFT_RULES.linkDays));
   for (const g of gifts) {
     const near = free.filter(
       (c) =>
         c.amount_cents === g.amount_cents &&
+        !no.get(g.id)?.has(c.transaction_id) &&
         c.date >= addDays(g.date, -GIFT_RULES.linkDays) &&
         c.date <= addDays(g.date, GIFT_RULES.linkDays) &&
         (c.charity || share(c.description, g.charity)),
@@ -134,8 +155,8 @@ async function fits(db: SqlDriver, gifts: Unlinked[]): Promise<Map<string, GiftC
 
 /**
  * Link gifts entered before their charge to it. Only when one charge fits and
- * it fits no other gift; anything else is left to a person. Not in the change
- * log: like pay stubs and their deposits, it follows from the data.
+ * it fits no other gift; anything else is left to a person, whose answer
+ * stays. Not in the change log: like pay stubs and their deposits, it follows from the data.
  */
 export async function linkGiftCharges(deps: Pick<CoreDeps, "db">): Promise<number> {
   const { db } = deps;
@@ -184,7 +205,8 @@ export async function listGifts(db: SqlDriver, today: string, opts: { year?: num
   const maybe = new Set([...open.values()].flat().map((c) => c.transaction_id));
   const proposed = (await charges(db, from, to)).filter((c) => c.charity && !maybe.has(c.transaction_id)).map(({ charity: _c, ...c }) => c);
   const years = await db.all<{ y: string }>(
-    `SELECT DISTINCT substr(date, 1, 4) AS y FROM gifts UNION SELECT DISTINCT substr(posted_date, 1, 4) FROM transactions WHERE category_id = '${CHARITY_CATEGORY}' AND removed_at IS NULL ORDER BY 1 DESC`,
+    `SELECT DISTINCT substr(date, 1, 4) AS y FROM gifts UNION SELECT DISTINCT substr(${GIVEN_ON}, 1, 4) FROM transactions t JOIN accounts a ON a.id = t.account_id
+     WHERE t.category_id = '${CHARITY_CATEGORY}' AND t.removed_at IS NULL ORDER BY 1 DESC`,
   );
   const given = gifts.reduce((n, g) => n + g.amount_cents, 0);
   const paid = gifts.filter((g) => g.match_status === "paid");
@@ -282,11 +304,11 @@ export async function saveGift(deps: Deps, input: GiftInput, options: { actor?: 
     if (!cur) throw new InvalidInput("id is required to remove a gift");
     return edit(cur.id as string, null);
   }
-  let charge: { posted_date: string; amount_cents: number; name: string; owner_id: string } | undefined;
+  let charge: { date: string; amount_cents: number; name: string; owner_id: string } | undefined;
   if (input.transaction_id) {
     charge = await first(
       db,
-      `SELECT t.posted_date, t.amount_cents, COALESCE(m.name, ${LABEL_SQL}) AS name, a.owner_id FROM transactions t JOIN accounts a ON a.id = t.account_id
+      `SELECT ${GIVEN_ON} AS date, t.amount_cents, COALESCE(m.name, ${LABEL_SQL}) AS name, a.owner_id FROM transactions t JOIN accounts a ON a.id = t.account_id
        LEFT JOIN merchants m ON m.id = t.merchant_id WHERE t.id = ? AND t.removed_at IS NULL`,
       [input.transaction_id],
     );
@@ -299,7 +321,7 @@ export async function saveGift(deps: Deps, input: GiftInput, options: { actor?: 
   if (!charity) throw new InvalidInput("charity is required");
   const amount = input.amount_cents ?? (cur?.amount_cents as number | undefined) ?? (charge ? -charge.amount_cents : undefined);
   if (amount === undefined || !Number.isInteger(amount) || amount <= 0) throw new InvalidInput("amount_cents must be a whole number of cents, more than 0");
-  const date = input.date !== undefined || !(cur || charge) ? past(input.date, "date", today) : ((cur?.date as string | undefined) ?? charge!.posted_date);
+  const date = input.date !== undefined || !(cur || charge) ? past(input.date, "date", today) : ((cur?.date as string | undefined) ?? charge!.date);
   const person = input.person_name !== undefined ? await personNamed(db, input.person_name) : ((cur?.person as string | undefined) ?? charge?.owner_id ?? DEFAULT_OWNER_ID);
   const now = deps.now().toISOString();
   const keep = <T extends SqlValue>(v: T | undefined, column: string): SqlValue => (v !== undefined ? v : (cur?.[column] ?? null));

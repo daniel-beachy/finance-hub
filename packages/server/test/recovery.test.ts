@@ -159,6 +159,35 @@ describe("restore", () => {
   });
 });
 
+describe("undoing a restore", () => {
+  it("brings back the database a restore replaced, from the copy the restore kept", async () => {
+    const { paths, deps, db } = await dataDir("restore-undo");
+    const marker = async (file: string) => {
+      const d = openNodeDatabase(file, { readOnly: true });
+      const rows = await d.driver.all<{ value: string }>("SELECT value FROM settings WHERE key = 'marker'");
+      d.close();
+      return rows[0]?.value;
+    };
+    await deps.db.run("INSERT INTO settings (key, value) VALUES ('marker', '\"old backup\"')");
+    const backup = await runBackup(deps, paths, { backupDir: join(root, "icloud-restore-undo") });
+    await deps.db.run("UPDATE settings SET value = '\"real data\"' WHERE key = 'marker'");
+    db.close();
+
+    const first = await restoreDatabase(paths, backup.local, new Date("2026-11-15T08:00:00Z"));
+    expect(await marker(paths.db)).toBe('"old backup"');
+    const undone = await restoreDatabase(paths, first.keptAs!, new Date("2026-11-15T09:00:00Z"));
+    expect(await marker(paths.db)).toBe('"real data"');
+    // What it replaced is where the message says, and nothing was lost on the way.
+    expect(undone.keptAs).toBe(`${paths.db}.before-restore`);
+    expect(await marker(undone.keptAs!)).toBe('"old backup"');
+    expect(await marker(`${paths.db}.before-restore.2026-11-15T09-00-00-000Z`)).toBe('"real data"');
+    // And back again, any number of times.
+    await restoreDatabase(paths, undone.keptAs!, new Date("2026-11-15T10:00:00Z"));
+    expect(await marker(paths.db)).toBe('"old backup"');
+    expect(readdirSync(paths.root).filter((n) => n.includes("restoring"))).toEqual([]);
+  });
+});
+
 describe("replay from disk", () => {
   it("rebuilds a linked connection from its gzipped archive and matches the live database", async () => {
     const { readFileSync } = await import("node:fs");

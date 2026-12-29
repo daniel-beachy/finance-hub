@@ -73,15 +73,15 @@ export async function esppSales(db: SqlDriver, year: number): Promise<EsppSales>
   });
   const tickers = [...new Set(grants.map((g) => g.ticker))];
   const marks = tickers.map(() => "?").join(", ");
-  // Retirement accounts never hold ESPP shares, and selling there isn't taxed.
+  // Retirement accounts never hold ESPP shares, and selling there isn't taxed. Moves after the year count too, in what the account held before the records.
   const moves = await db.all<Move>(
     `SELECT i.account_id, a.name AS account_name, UPPER(s.ticker) AS ticker, i.date, i.type, i.quantity, i.price, i.amount_cents,
        COALESCE(i.subtype, '') || ' ' || COALESCE(i.description, '') AS text
      FROM investment_transactions i JOIN securities s ON s.id = i.security_id JOIN accounts a ON a.id = i.account_id
      WHERE i.removed_at IS NULL AND i.type IN ('buy', 'sell', 'transfer') AND i.quantity <> 0 AND UPPER(s.ticker) IN (${marks})
-       AND a.tax_treatment NOT IN ('traditional', 'roth', 'hsa') AND i.date <= ?
+       AND a.tax_treatment NOT IN ('traditional', 'roth', 'hsa')
      ORDER BY i.date, i.quantity < 0, i.id`,
-    [...tickers, `${year}-12-31`],
+    tickers,
   );
   const held = await db.all<{ account_id: string; ticker: string; as_of: string; quantity: number }>(
     `SELECT h.account_id, UPPER(s.ticker) AS ticker, h.as_of, SUM(h.quantity) AS quantity FROM holdings h JOIN accounts a ON a.id = h.account_id JOIN securities s ON s.id = h.security_id
@@ -99,6 +99,7 @@ export async function esppSales(db: SqlDriver, year: number): Promise<EsppSales>
     const early = heldBefore(own, held.find((h) => h.account_id === account_id && h.ticker === ticker));
     if (early > EPS) lots.push({ left: early, purchase: null, paid: null });
     for (const m of own) {
+      if (m.date > `${year}-12-31`) break;
       if (m.quantity > 0 && m.type !== "sell") {
         const purchase = REINVESTED.test(m.text) ? undefined : [...free].find((p) => p.grant.ticker === ticker && landed(p.vest, m));
         if (purchase) free.delete(purchase);

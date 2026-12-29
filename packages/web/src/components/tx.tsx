@@ -17,6 +17,7 @@ export function CategorySelect({
   value,
   categories,
   onChange,
+  onClear,
   placeholder = "Uncategorized",
   className = "",
   ref,
@@ -25,6 +26,8 @@ export function CategorySelect({
   value: string | null;
   categories: CategoryView[];
   onChange: (id: string) => void;
+  /** For a filter, where the empty choice means "all". Without it, choosing that does nothing. */
+  onClear?: () => void;
   placeholder?: string;
   className?: string;
   ref?: Ref<HTMLSelectElement>;
@@ -40,7 +43,7 @@ export function CategorySelect({
       ref={ref}
       aria-label={label}
       value={value ?? ""}
-      onChange={(e) => e.target.value && onChange(e.target.value)}
+      onChange={(e) => (e.target.value ? onChange(e.target.value) : onClear?.())}
       className={`field w-full cursor-pointer truncate py-[3px] ${value ? "" : "text-muted"} ${className}`}
     >
       <option value="">{placeholder}</option>
@@ -189,7 +192,7 @@ export function OrderItems({ order, today, className = "" }: { order: Order; tod
 export function SplitProposal({ tx, className = "" }: { tx: TransactionView; className?: string }) {
   const parts = tx.order?.suggested_split;
   const categories = useCategories();
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const [picked, setPicked] = useState<Record<number, string>>({});
   if (!parts) return null;
   const chosen = parts.map((p, n) => picked[n] ?? p.category_id);

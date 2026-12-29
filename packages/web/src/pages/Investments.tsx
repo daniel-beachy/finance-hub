@@ -6,12 +6,14 @@ import { money, shortDate } from "../lib/format.ts";
 import { useEdit, useGet } from "../lib/hooks.ts";
 
 export function Investments() {
-  const thisYear = new Date().getFullYear();
-  const [year, setYear] = useState(thisYear);
-  const { data, error } = useGet<InvestmentsData>(`/api/investments?year=${year}`);
+  // Until another year is picked, the hub's own: its clock can stand on another day than the visitor's.
+  const [picked, setYear] = useState<number | null>(null);
+  const { data, error } = useGet<InvestmentsData>(picked === null ? "/api/investments" : `/api/investments?year=${picked}`);
   if (error) return <ErrorNote error={error} />;
   if (!data) return null;
   const { allocation, today } = data;
+  const thisYear = Number(today.slice(0, 4));
+  const year = picked ?? thisYear;
 
   return (
     <>
@@ -435,7 +437,7 @@ function VestHistory({ grant: g, today }: { grant: GrantView; today: string }) {
 }
 
 function GrantForm({ today, onDone }: { today: string; onDone: () => void }) {
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const [form, setForm] = useState({ kind: "rsu", ticker: "", label: "", grant_date: today, start: "", every: "3", count: "16", unit: "shares", total: "" });
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
   const total = form.unit === "shares" ? Number(form.total) : parseDollars(form.total);

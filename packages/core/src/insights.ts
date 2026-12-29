@@ -3,6 +3,7 @@ import type { SqlDriver } from "./db/driver.ts";
 import { type MoneyFlow, moneyFlow } from "./moneyFlow.ts";
 import { COUNTED_SQL, FLAGGED_SQL, IN_REVIEW_SQL, LABEL_SQL, listTransactions, netWorth, type TransactionView } from "./queries.ts";
 import { addDays } from "./util/money.ts";
+import { liveSince } from "./wealth.ts";
 
 /**
  * Read models for the dashboard. Conventions: "spending" is the net of every
@@ -136,20 +137,19 @@ export interface NetWorthPoint {
 /**
  * Net worth at each month end up to `today`, plus `today` itself. Each
  * account carries its latest known balance forward, so accounts that report
- * on different days still add up.
+ * on different days still add up. A closed account counts until the day it closed.
  */
 export async function netWorthHistory(db: SqlDriver, today: string, months: number): Promise<NetWorthPoint[]> {
-  const rows = await db.all<{ account_id: string; as_of: string; current_cents: number; feed: string }>(
-    `SELECT b.account_id, b.as_of, b.current_cents, a.feed FROM balances b JOIN accounts a ON a.id = b.account_id
-     WHERE a.include_in_net_worth = 1 AND a.closed_at IS NULL AND b.as_of <= ?
+  const rows = await db.all<{ account_id: string; as_of: string; current_cents: number; closed_at: string | null }>(
+    `SELECT b.account_id, b.as_of, b.current_cents, a.closed_at FROM balances b JOIN accounts a ON a.id = b.account_id
+     WHERE a.include_in_net_worth = 1 AND b.as_of <= ?
      ORDER BY b.as_of`,
     [today],
   );
   // Before live balances began, recorded snapshots (a spreadsheet's quarterly
-  // totals) fill in the line. Live means a bank feed: a car's value entered
-  // with an older date doesn't start the live line on its own.
+  // totals) fill in the line.
   const start = monthEnd(shiftMonth(monthOf(today), -months));
-  const before = (rows.find((r) => r.feed !== "manual") ?? rows[0])?.as_of ?? today;
+  const before = (await liveSince(db)) ?? rows[0]?.as_of ?? today;
   const snaps = await db.all<{ date: string; assets: number; liabilities: number }>(
     `SELECT date, SUM(CASE WHEN cents >= 0 THEN cents ELSE 0 END) AS assets, SUM(CASE WHEN cents < 0 THEN cents ELSE 0 END) AS liabilities
      FROM net_worth_snapshots WHERE date >= ? AND date < ? GROUP BY date ORDER BY date`,
@@ -169,17 +169,18 @@ export async function netWorthHistory(db: SqlDriver, today: string, months: numb
   }
   dates.push(today);
 
-  const latest = new Map<string, number>();
+  const latest = new Map<string, (typeof rows)[number]>();
   const out: NetWorthPoint[] = past;
   let i = 0;
   for (const date of dates) {
     while (i < rows.length && rows[i]!.as_of <= date) {
-      latest.set(rows[i]!.account_id, rows[i]!.current_cents);
+      latest.set(rows[i]!.account_id, rows[i]!);
       i++;
     }
     let assets = 0;
     let liabilities = 0;
-    for (const cents of latest.values()) {
+    for (const { current_cents: cents, closed_at } of latest.values()) {
+      if (closed_at && closed_at <= date) continue;
       if (cents >= 0) assets += cents;
       else liabilities += cents;
     }
@@ -200,6 +201,7 @@ export interface ReviewCounts {
   unchecked: number;
 }
 
+/** How many each of Review's tabs lists. A split original is in none: its parts stand for it. */
 export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
   const rows = await db.all<Omit<ReviewCounts, "claude" | "unchecked">>(
     `SELECT COALESCE(SUM(NOT ${FLAGGED_SQL}), 0) AS "all",
@@ -207,10 +209,10 @@ export async function reviewCounts(db: SqlDriver): Promise<ReviewCounts> {
        COALESCE(SUM(t.reviewed_at IS NULL AND (t.review_reasons LIKE '%"unfamiliar"%' OR t.review_reasons LIKE '%"duplicate"%')), 0) AS unfamiliar,
        COALESCE(SUM(t.reviewed_at IS NULL AND t.review_reasons LIKE '%"uncategorized"%'), 0) AS uncategorized,
        COALESCE(SUM(${FLAGGED_SQL}), 0) AS flagged
-     FROM transactions t WHERE t.removed_at IS NULL AND ${IN_REVIEW_SQL}`,
+     FROM transactions t WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND ${IN_REVIEW_SQL}`,
   );
   const claude = await db.all<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM transactions t WHERE t.removed_at IS NULL AND t.for_claude_at IS NOT NULL",
+    "SELECT COUNT(*) AS n FROM transactions t WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND t.for_claude_at IS NOT NULL",
   );
   const counts = rows[0] ?? { all: 0, large: 0, unfamiliar: 0, uncategorized: 0, flagged: 0 };
   return { ...counts, claude: claude[0]?.n ?? 0, unchecked: await uncheckedCount(db) };
@@ -221,18 +223,18 @@ export interface MerchantHistory {
   count: number;
   first_date: string | null;
   median_cents: number | null;
-  /** The most recent other charges from the same merchant. */
+  /** The latest of them, newest first. */
   recent: { id: string; posted_date: string; amount_cents: number; category_name: string | null }[];
 }
 
-/** What else this merchant has charged: context for judging one transaction. */
-export async function merchantHistory(db: SqlDriver, tx: Pick<TransactionView, "id" | "label">): Promise<MerchantHistory> {
+/** What this merchant charged before a transaction: context for judging it. */
+export async function merchantHistory(db: SqlDriver, tx: Pick<TransactionView, "id" | "label" | "posted_date">): Promise<MerchantHistory> {
   const rows = await db.all<{ id: string; posted_date: string; amount_cents: number; category_name: string | null }>(
     `SELECT t.id, t.posted_date, t.amount_cents, c.name AS category_name
      FROM transactions t LEFT JOIN categories c ON c.id = t.category_id
-     WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND ${LABEL_SQL} = ? AND t.id != ?
+     WHERE t.removed_at IS NULL AND t.is_split_parent = 0 AND ${LABEL_SQL} = ? AND (t.posted_date, t.id) < (?, ?)
      ORDER BY t.posted_date DESC, t.id DESC`,
-    [tx.label, tx.id],
+    [tx.label, tx.posted_date, tx.id],
   );
   const amounts = rows.map((r) => r.amount_cents).sort((a, b) => a - b);
   return {

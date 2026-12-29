@@ -58,7 +58,7 @@ import {
   SYNC_MINUTE,
   uninstallSchedule,
 } from "./schedule.ts";
-import { dueConnections, syncWithRetry, waitForNetwork } from "./scheduledSync.ts";
+import { dueConnections, filesOnlyRunDue, syncWithRetry, waitForNetwork } from "./scheduledSync.ts";
 import { DEFAULT_PORT, startServer } from "./serve.ts";
 
 const HELP = `fh: Finance Hub
@@ -304,13 +304,13 @@ async function sync(connectionId: string | undefined, trigger: string | undefine
     if (scheduled && !connectionId) {
       // Hourly catch-up: only what hasn't synced since this morning.
       const due = await dueConnections(ctx.deps);
-      if (due.length === 0) {
+      const filesOnly = due.length === 0 && (await filesOnlyRunDue(ctx.deps, ctx.paths));
+      if (due.length === 0 && !filesOnly) {
         await reportDocuments(await scanDocumentSources(ctx.deps, ctx.paths.documentScan), true);
         return 0;
       }
       console.log(`\n=== Scheduled sync ${new Date().toString()}`);
-      const env = await getPlaidEnv(ctx.deps);
-      if (!(await waitForNetwork(`${env}.plaid.com`))) {
+      if (!filesOnly && !(await waitForNetwork(`${await getPlaidEnv(ctx.deps)}.plaid.com`))) {
         console.log("No network after 2 minutes; trying again next hour.");
         return 0;
       }

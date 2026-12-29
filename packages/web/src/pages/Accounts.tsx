@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import { type AccountView, api, type ConnectionView, DEMO, type SyncRunView } from "../api.ts";
 import { Imports } from "../components/Imports.tsx";
 import { SyncHistory } from "../components/SyncHistory.tsx";
-import { Card, Empty, PageHeader } from "../components/Shell.tsx";
+import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { moment, money, txLink } from "../lib/format.ts";
 import { useEdit, useGet, useStatus } from "../lib/hooks.ts";
 import { openLink } from "../plaidLink.ts";
@@ -13,8 +13,11 @@ import { openLink } from "../plaidLink.ts";
 export function Accounts() {
   const client = useQueryClient();
   const status = useStatus().data;
-  const connections = useGet<{ connections: ConnectionView[] }>("/api/connections").data?.connections;
-  const accounts = useGet<{ accounts: AccountView[] }>("/api/accounts").data?.accounts ?? [];
+  const linked = useGet<{ connections: ConnectionView[] }>("/api/connections");
+  const connections = linked.data?.connections;
+  const all = useGet<{ accounts: AccountView[] }>("/api/accounts");
+  const accounts = all.data?.accounts ?? [];
+  const error = linked.error ?? all.error;
   const runs = useGet<{ runs: SyncRunView[] }>("/api/sync-runs?limit=10").data?.runs ?? [];
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -107,6 +110,12 @@ export function Accounts() {
         )}
       </PageHeader>
 
+      {error && (
+        <div className="mb-4">
+          <ErrorNote error={error} />
+        </div>
+      )}
+
       {message && (
         <p role="status" className={`mb-4 rounded-md border px-3 py-2 text-[13px] ${message.kind === "error" ? "border-alert bg-alert-wash" : "border-line bg-panel"}`}>
           {message.text}
@@ -118,7 +127,7 @@ export function Accounts() {
         </p>
       )}
 
-      {connections && connections.length === 0 && loose.length === 0 && (
+      {connections && all.data && connections.length === 0 && loose.length === 0 && (
         <Card>
           <Empty>Nothing is linked yet. Link a bank to pull in its accounts and transactions, or import a file below.</Empty>
         </Card>

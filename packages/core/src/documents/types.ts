@@ -136,6 +136,9 @@ export interface DocumentParser {
 
 export class DocumentParseError extends Error {}
 
+/** Thrown by a store that has nothing to read a PDF with: the file itself may be fine. */
+export class NoPdfReader extends Error {}
+
 /**
  * Where documents are kept, and how their text is read. The Node server backs
  * it with `<data>/documents/` and `pdftotext`; the demo has none.

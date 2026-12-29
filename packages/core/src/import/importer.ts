@@ -379,11 +379,11 @@ export async function processInbox(deps: CoreDeps): Promise<ImportOutcome[]> {
   const outcomes: ImportOutcome[] = [];
   for (const file of await inbox.list()) {
     if (deps.documents && (isPdf(file.bytes) || isXlsx(file.bytes, file.name) || isTaxSummaryCsv(file.name))) {
-      // The documents store keeps the original, so the inbox copy can go.
+      // The documents store keeps the original, so the inbox copy can go, unless the file couldn't be taken in.
       const document = await importDocument(deps, { name: file.name, bytes: file.bytes, source: "inbox" });
       if (document.status === "error") await raiseImportAlert(deps, file.name, await sha256Hex(file.bytes), document.message);
       else await dismissImportAlerts(deps, file.name);
-      await inbox.discard(file.name);
+      if (document.status !== "error" || document.document_id) await inbox.discard(file.name);
       outcomes.push({ file: file.name, status: "document", document });
       continue;
     }

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   assignImportAccount,
   type CoreDeps,
+  contributions,
   createApp,
   fidelityActivityParser,
   fidelityPositionsParser,
@@ -310,6 +311,33 @@ describe("importing", () => {
     expect(inbox.files.size).toBe(0);
     const account = await deps.db.all<{ tax_treatment: string }>("SELECT tax_treatment FROM accounts WHERE name = 'Workplace 401(k)'");
     expect(account[0]!.tax_treatment).toBe("traditional");
+  });
+
+  it("counts contributions from Fidelity and NetBenefits files toward the year's limits", async () => {
+    const { deps } = await setup();
+    const add = async (key: string, name: string, subtype: string, csv: string[]) => {
+      const f = file(`${subtype}.csv`, new TextEncoder().encode(csv.join("\n")));
+      await assignImportAccount(deps, key, { create: { name, type: "investment", subtype, institution: "Fidelity", mask: null } });
+      imported(await importFile(deps, f));
+    };
+    const history = (number: string, rows: [string, string, string][]) => [
+      "Run Date,Account,Account Number,Action,Symbol,Description,Type,Quantity,Price ($),Commission ($),Fees ($),Accrued Interest ($),Amount ($)",
+      ...rows.map(([date, action, amount]) => `${date},Account,${number},"${action} (Cash)",,No Description,Cash,,,,,,"${amount}"`),
+    ];
+    await add("netbenefits", "Work plan", "401k", text("netbenefits_activity.csv").split("\n"));
+    await add("fidelity:230000003", "Roth IRA", "roth", history("230000003", [
+      ["03/02/2026", "CASH CONTRIBUTION CURRENT YEAR", "7,000.00"],
+      ["02/02/2026", "CASH CONTRIBUTION PRIOR YEAR", "500.00"], // for 2025
+      ["04/06/2026", "ROLLOVER CASH CONTRIBUTION", "900.00"],
+      ["04/07/2026", "TRANSFER OF ASSETS ACAT RECEIVE", "800.00"],
+      ["04/08/2026", "CASH CONTRIBUTION CURRENT YEAR RECHARACTERIZATION", "700.00"],
+      ["04/09/2026", "RETURN OF EXCESS CONTRIBUTION", "-60.00"],
+    ]));
+    await add("fidelity:230000004", "Health savings", "hsa", history("230000004", [["05/15/2026", "CO CONTR CURRENT YR EMPLOYER CUR YR", "1,000.00"], ["05/16/2026", "DIVIDEND RECEIVED", "3.00"]]));
+    const paidIn = async (year: number) => (await contributions(deps.db, year)).map((l) => [l.kind, l.cents]);
+    // The plan file has three contributions, 1,000 + 500 + 1,000, and a dividend.
+    expect(await paidIn(2026)).toEqual([["401k", 250_000], ["ira", 700_000], ["hsa", 100_000]]);
+    expect(await paidIn(2025)).toEqual([["ira", 50_000]]);
   });
 
   it("reports that import isn't available without an inbox (the demo)", async () => {

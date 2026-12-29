@@ -19,7 +19,7 @@ import { setTaxSplit } from "../mutations.ts";
 import { parseTaxSplit } from "../wealth.ts";
 import { saveStockAwards } from "../equity.ts";
 import { isXlsx } from "../util/xlsx.ts";
-import { type DocumentKind, DocumentParseError, type DocumentParser, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
+import { type DocumentKind, DocumentParseError, type DocumentParser, NoPdfReader, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
 
 /** In detection order. Anything no parser reads may still be recognized by `classifyDocument`. */
 export const DOCUMENT_PARSERS: DocumentParser[] = [stockAwardsParser, retirementStatementParser, taxFormParser, yearEndStatementParser, paystubParser, ssStatementParser, benefitsParser];
@@ -60,7 +60,14 @@ export type DocumentOutcome =
       similar_to?: SimilarDocument;
     }
   | { file: string; status: "duplicate"; document_id: string; title: string }
-  | { file: string; status: "skipped"; message: string; text_preview?: string }
+  | {
+      file: string;
+      status: "skipped";
+      message: string;
+      text_preview?: string;
+      /** Nobody read it, so it says nothing about the file: there was no PDF reader, or reading failed. */
+      unread?: "no_reader" | "failed";
+    }
   | { file: string; status: "error"; message: string; document_id?: string }
   | {
       /** A preview: what importing would do, with nothing written. */
@@ -219,7 +226,9 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
   try {
     pages = await store.pages(file.bytes, file.name);
   } catch (err) {
-    if (options.onlyFinancial) return { file: file.name, status: "skipped", message: `Couldn't read text: ${(err as Error).message}` };
+    if (options.onlyFinancial) return { file: file.name, status: "skipped", message: `Couldn't read text: ${(err as Error).message}`, unread: err instanceof NoPdfReader ? "no_reader" : "failed" };
+    // Kept without its text it would be a nameless file, and a copy of itself once there is a reader.
+    if (err instanceof NoPdfReader) return { file: file.name, status: "error", message: err.message };
     pages = [];
   }
   const read = pages.some((p) => p.trim()) ? await readDocument(pages, file.name) : { parsed: null, error: null };
@@ -381,10 +390,12 @@ async function saveSsStatement(deps: CoreDeps, documentId: string, person: strin
     await db.run("UPDATE people SET birth_date = COALESCE(?, birth_date), data = ?, updated_at = ? WHERE id = ?", [s.birth_date, JSON.stringify(data), now, person]);
   }
   for (const e of s.earnings) {
+    // And its earnings: an older statement only fills in or corrects years no newer one has.
     await db.run(
       `INSERT INTO ss_earnings (person, year, ss_cents, medicare_cents, document_id) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(person, year) DO UPDATE SET ss_cents = excluded.ss_cents, medicare_cents = excluded.medicare_cents, document_id = excluded.document_id`,
-      [person, e.year, e.ss_cents, e.medicare_cents, documentId],
+       ON CONFLICT(person, year) DO UPDATE SET ss_cents = excluded.ss_cents, medicare_cents = excluded.medicare_cents, document_id = excluded.document_id
+         WHERE COALESCE((SELECT d.doc_date FROM documents d WHERE d.id = ss_earnings.document_id), '') <= ?`,
+      [person, e.year, e.ss_cents, e.medicare_cents, documentId, s.statement_date ?? ""],
     );
   }
 }

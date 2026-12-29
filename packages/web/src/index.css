@@ -212,6 +212,9 @@ label.field input:focus-visible {
     min-width: 0;
   }
   /* Drawn the same in every engine: a native select ignores padding and line height in Safari, so it came out shorter than the inputs beside it. */
+  .field[aria-invalid="true"] {
+    border-color: var(--alert);
+  }
   select.field {
     appearance: none;
     padding-right: 26px;

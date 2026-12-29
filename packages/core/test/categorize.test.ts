@@ -390,7 +390,7 @@ describe("undo after something else changed", () => {
     await settle(deps);
     const both = await updateTransaction(deps, a, { category_id: "travel.activities", note: "for the trip" }, "user", { remember: false });
     await updateTransaction(deps, a, { category_id: "food.coffee" }, "user", { remember: false });
-    expect((await undo(deps, both.batch_id!)).skipped[0]!.reason).toMatch(/category_id was changed again/);
+    expect((await undo(deps, both.batch_id!)).skipped[0]!.reason).toMatch(/^the category was changed again/);
     expect(await get(a)).toMatchObject({ note: "for the trip", category_id: "food.coffee" });
   });
 });

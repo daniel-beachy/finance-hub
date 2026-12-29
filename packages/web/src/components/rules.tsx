@@ -104,7 +104,7 @@ export function RuleEditor({
   onDone: () => void;
 }) {
   const [draft, setDraft] = useState(() => draftFrom(initialMatch, initialCategory, initialPriority));
-  const edit = useRuleEdit();
+  const edit = useRuleEdit({ inline: true });
   const { body, problems } = ruleFrom(draft, initialMatch);
   const problem = problems.min ?? problems.max ?? problems.priority;
   const problemId = useId();
@@ -240,21 +240,25 @@ export function UndoToast() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: runs on navigation only
   useEffect(() => dismissUndo(), [pathname]);
   if (!offer) return null;
+  const { batchId } = offer;
   return (
     <div
+      key={offer.failed ? "failed" : "saved"}
       role="status"
-      className="fixed inset-x-3 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center gap-3 rounded-lg border border-line bg-raised px-4 py-2.5 text-[13px] shadow-lg md:bottom-6"
+      className={`fixed inset-x-3 bottom-[calc(64px+env(safe-area-inset-bottom))] z-40 mx-auto flex max-w-md items-center gap-3 rounded-lg border ${offer.failed ? "border-alert" : "border-line"} bg-raised px-4 py-2.5 text-[13px] shadow-lg md:bottom-6`}
       onPointerEnter={() => holdUndo(true)}
       onPointerLeave={() => holdUndo(false)}
       onFocus={() => holdUndo(true)}
       onBlur={() => holdUndo(false)}
     >
-      <span className="min-w-0 flex-1 truncate">
-        {undo.error ? `Couldn't undo: ${undo.error.message}` : offer.message}
+      <span role={offer.failed ? "alert" : undefined} className={`min-w-0 flex-1 ${offer.failed ? "break-words" : "truncate"}`}>
+        {offer.message}
       </span>
-      <button type="button" className="btn shrink-0 !py-1" disabled={undo.isPending} onClick={() => undo.mutate(offer.batchId)}>
-        Undo
-      </button>
+      {batchId && (
+        <button type="button" className="btn shrink-0 !py-1" disabled={undo.isPending} onClick={() => undo.mutate(batchId)}>
+          Undo
+        </button>
+      )}
       <button type="button" className="-mr-2 shrink-0 rounded p-1 text-muted hover:text-ink" aria-label="Close" onClick={dismissUndo}>
         <CloseIcon />
       </button>

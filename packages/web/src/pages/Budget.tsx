@@ -1,15 +1,23 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { BudgetLine, BudgetStatus } from "../api.ts";
 import { ChevronLeft, ChevronRight } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { money, monthEnd, monthLabel, percent, shiftMonth, txLink } from "../lib/format.ts";
+import { countedLink, money, monthEnd, monthLabel, percent, shiftMonth } from "../lib/format.ts";
 import { useBudgetEdit, useCategories, useGet, useStatus } from "../lib/hooks.ts";
 
 export function Budget() {
   const [params, setParams] = useSearchParams();
-  const today = useStatus().data?.today;
+  const status = useStatus();
+  const today = status.data?.today;
   const month = params.get("m") ?? today?.slice(0, 7);
+  if (!today && status.error)
+    return (
+      <>
+        <PageHeader title="Budget" />
+        <ErrorNote error={status.error} />
+      </>
+    );
   if (!month || !today) return null;
   return <Month month={month} today={today} setMonth={(m) => setParams({ m }, { replace: true })} />;
 }
@@ -24,6 +32,9 @@ function parseDollars(text: string): number | null {
 function Month({ month, today, setMonth }: { month: string; today: string; setMonth: (m: string) => void }) {
   const { data, error } = useGet<BudgetStatus>(`/api/budgets?month=${month}`);
   const [editing, setEditing] = useState<string | null>(null);
+  // An amount typed for one month isn't meant for the next.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the month changes
+  useEffect(() => setEditing(null), [month]);
   const current = today.slice(0, 7);
   const from = `${month}-01`;
   const to = month === current ? today : monthEnd(month);
@@ -68,7 +79,7 @@ function Month({ month, today, setMonth }: { month: string; today: string; setMo
         <>
           <div className="grid grid-cols-2 gap-px overflow-hidden rounded-[10px] border border-line bg-line md:grid-cols-4">
             <Stat name="Budgeted" value={t.available_cents} sub={t.carried_cents ? `${money(t.carried_cents, { whole: true, plus: true })} carried over` : null} />
-            <Stat name="Spent" value={t.budgeted_spent_cents} to={txLink({ kind: "expense", from, to })} sub="in budgeted categories" />
+            <Stat name="Spent" value={t.budgeted_spent_cents} to={countedLink({ kind: "expense", budgeted: month, from, to })} sub="in budgeted categories" />
             <Stat name={t.remaining_cents < 0 ? "Over" : "Left"} value={Math.abs(t.remaining_cents)} over={t.remaining_cents < 0} />
             <Stat name="Not budgeted" value={t.unbudgeted_spent_cents} sub={`${money(t.spent_cents, { whole: true })} spent in all`} />
           </div>
@@ -126,7 +137,7 @@ function Month({ month, today, setMonth }: { month: string; today: string; setMo
                 </li>
               ) : (
                 <li key={l.category_id} className="flex items-center gap-3 px-4 py-1.5">
-                  <Link to={txLink({ category_id: l.category_id, from, to })} className="min-w-0 flex-1 truncate text-[13px] hover:underline">
+                  <Link to={countedLink({ category_id: l.category_id, from, to })} className="min-w-0 flex-1 truncate text-[13px] hover:underline">
                     {l.name}
                     <span className="ml-2 text-xs text-faint">{l.group_name}</span>
                   </Link>
@@ -141,7 +152,7 @@ function Month({ month, today, setMonth }: { month: string; today: string; setMo
         </Card>
       )}
 
-      {data && <AddBudget month={month} taken={new Set(lines.map((l) => l.category_id))} />}
+      {data && <AddBudget key={month} month={month} taken={new Set(lines.map((l) => l.category_id))} />}
     </>
   );
 }
@@ -185,7 +196,7 @@ function Row({ line: l, from, to, onEdit }: { line: BudgetLine; from: string; to
     <div className="group flex items-center gap-3 px-4 py-2">
       <div className="min-w-0 flex-1">
         <div className="flex items-baseline justify-between gap-3 text-[13px]">
-          <Link to={txLink({ category_id: l.category_id, from, to })} className="min-w-0 truncate hover:underline">
+          <Link to={countedLink({ category_id: l.category_id, from, to })} className="min-w-0 truncate hover:underline">
             {l.name}
             {l.source === "month" && <span className="ml-2 text-xs text-faint">this month only</span>}
           </Link>

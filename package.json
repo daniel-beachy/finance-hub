@@ -14,6 +14,7 @@
     "typecheck": "tsc -p packages/core && tsc -p packages/core/tsconfig.test.json && tsc -p packages/server && tsc -p packages/web",
     "lint": "biome lint packages",
     "check": "npm run lint && npm run typecheck && npm test",
+    "check:pages": "node scripts/check-pages.mjs",
     "dev": "npm run dev -w @finance-hub/web",
     "build": "npm run build -w @finance-hub/web",
     "build:demo": "npm run build:demo -w @finance-hub/web",

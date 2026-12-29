@@ -358,27 +358,30 @@ const KIND_LABEL: Record<LimitKind, string> = { "401k": "401(k)", ira: "IRAs", h
 /**
  * Money put into retirement accounts and HSAs in a year, by owner and kind,
  * against that year's limits. Counts the cash contributions and deposits the
- * institution reports (not rollovers, recharacterizations, or conversions
- * between accounts, which aren't new money), which can't tell employee from employer money, so a
- * 401(k) is measured against the limit on all additions. A plan statement
+ * institution reports, in its feed or its files (not rollovers,
+ * recharacterizations, or conversions between accounts, which aren't new
+ * money), in the year before when they say so. They can't tell employee from
+ * employer money, so a 401(k) is measured against the limit on all additions. A plan statement
  * for the year adds the split: the person's own deferrals against their
  * lower limit.
  */
 
 export async function contributions(db: SqlDriver, year: number): Promise<ContributionLine[]> {
+  const said = "(' ' || upper(COALESCE(i.description, '')) || ' ')";
   const rows = await db.all<{ id: string; name: string; subtype: string | null; owner_id: string; owner_name: string; cents: number }>(
     `SELECT a.id, a.name, a.subtype, a.owner_id, o.name AS owner_name, SUM(i.amount_cents) AS cents
      FROM investment_transactions i
      JOIN accounts a ON a.id = i.account_id
      JOIN owners o ON o.id = a.owner_id
-     WHERE i.removed_at IS NULL AND i.type = 'cash' AND i.subtype IN ('contribution', 'deposit') AND i.amount_cents > 0
-       AND i.date BETWEEN ? AND ?
-       AND upper(COALESCE(i.description, '')) NOT LIKE '%ROLLOVER%'
-       AND upper(COALESCE(i.description, '')) NOT LIKE '%RECHARACTER%'
-       AND upper(COALESCE(i.description, '')) NOT LIKE '%CONVERSION%'
+     WHERE i.removed_at IS NULL AND i.type IN ('cash', 'transfer') AND i.amount_cents > 0
+       AND (i.subtype = 'contribution' OR (i.type = 'cash' AND i.subtype = 'deposit')
+         -- A brokerage history file only says it in words.
+         OR (i.subtype IS NULL AND (${said} LIKE '%CONTRIBUTION%' OR ${said} LIKE '% CONTR %')))
+       AND CAST(substr(i.date, 1, 4) AS INTEGER) - (${said} LIKE '% PRIOR Y%') = ?
+       AND ${said} NOT LIKE '%ROLLOVER%' AND ${said} NOT LIKE '%RECHARACTER%' AND ${said} NOT LIKE '%CONVERSION%'
      GROUP BY a.id
      ORDER BY a.name`,
-    [`${year}-01-01`, `${year}-12-31`],
+    [year],
   );
   const params = TAX_YEARS.includes(year) ? taxParams(year) : null;
   const coverage = await getSetting<string>(db, "hsa_coverage", "family");
@@ -812,6 +815,22 @@ export async function listSnapshots(db: SqlDriver): Promise<Snapshot[]> {
   return [...byDate.values()];
 }
 
+/**
+ * The day live balances begin, or null: the first from a bank or a file. Values
+ * entered by hand don't count, whatever their date. Nor does an old file where
+ * recorded snapshots, which hold everything, already cover the time before a
+ * bank was linked: then it's the first balance from the bank.
+ */
+export async function liveSince(db: SqlDriver): Promise<string | null> {
+  const [row] = await db.all<{ bank: string | null; first: string | null; recorded: string | null }>(
+    `SELECT MIN(CASE WHEN b.source = 'plaid' THEN b.as_of END) AS bank, MIN(b.as_of) AS first,
+       (SELECT MIN(date) FROM net_worth_snapshots WHERE source = 'import') AS recorded
+     FROM balances b JOIN accounts a ON a.id = b.account_id WHERE a.feed != 'manual' AND a.include_in_net_worth = 1`,
+  );
+  if (!row) return null;
+  return row.bank && row.recorded && row.recorded < row.bank ? row.bank : row.first;
+}
+
 /** The last quarter end strictly before `today`. */
 export function lastQuarterEnd(today: string): string {
   const y = Number(today.slice(0, 4));
@@ -832,12 +851,10 @@ export async function closeQuarter(deps: Pick<CoreDeps, "db" | "now">, today: st
   const date = lastQuarterEnd(today);
   const exists = await db.all<{ n: number }>("SELECT COUNT(*) AS n FROM net_worth_snapshots WHERE date = ?", [date]);
   if ((exists[0]?.n ?? 0) > 0) return null;
-  // Live data must reach back to the quarter's end: a backdated manual
-  // balance alone doesn't make a snapshot.
-  const live = await db.all<{ first: string | null }>(
-    "SELECT MIN(b.as_of) AS first FROM balances b JOIN accounts a ON a.id = b.account_id WHERE a.feed != 'manual'",
-  );
-  if (!live[0]?.first || live[0].first > date) return null;
+  // Live data must reach back to the quarter's end: a backdated balance, by
+  // hand or from an old file, doesn't make a snapshot.
+  const first = await liveSince(db);
+  if (!first || first > date) return null;
   const rows = await db.all<{ type: string; subtype: string | null; tax_treatment: string; tax_split: string | null; current_cents: number }>(
     `SELECT a.type, a.subtype, a.tax_treatment, a.tax_split, b.current_cents
      FROM accounts a

@@ -70,7 +70,7 @@ export function Rules() {
           </Empty>
         ) : (
           <ul>
-            <li className="hidden grid-cols-[44px_minmax(0,1fr)_170px_64px_70px_150px] items-center gap-x-3 px-4 py-2 md:grid">
+            <li className="hidden grid-cols-[44px_minmax(0,1fr)_150px_44px_60px_172px] items-center gap-x-3 px-4 py-2 lg:grid">
               <span className="eyebrow">Order</span>
               <span className="eyebrow">When</span>
               <span className="eyebrow">Category</span>
@@ -80,27 +80,27 @@ export function Rules() {
             </li>
             {shown.map((r) => (
               <li key={r.id} className={`border-t border-line-soft px-4 py-2.5 ${r.enabled ? "" : "text-muted"}`}>
-                <div className="grid grid-cols-1 items-center gap-x-3 gap-y-1 md:grid-cols-[44px_minmax(0,1fr)_170px_64px_70px_150px]">
-                  <span className="num hidden text-[13px] text-muted md:block">{r.priority}</span>
+                <div className="grid grid-cols-1 items-center gap-x-3 gap-y-1 lg:grid-cols-[44px_minmax(0,1fr)_150px_44px_60px_172px]">
+                  <span className="num hidden text-[13px] text-muted lg:block">{r.priority}</span>
                   <span className="min-w-0">
                     <span className="block break-words">{describeMatch(r.match, accountName)}</span>
                     {!r.enabled && <span className="chip mt-0.5">Off</span>}
                   </span>
-                  <span className="truncate text-[13px] text-muted md:text-ink">
+                  <span className="truncate text-[13px] text-muted lg:text-ink">
                     → {r.category_name ?? r.actions.category_id}
-                    <span className="md:hidden">
+                    <span className="lg:hidden">
                       {" "}
                       · <span className="num">{r.hit_count}</span> {r.hit_count === 1 ? "hit" : "hits"} · {ORIGIN[r.origin]}
                     </span>
                   </span>
                   <Link
-                    className="num hidden text-right text-[13px] underline-offset-2 hover:underline md:block"
+                    className="num hidden text-right text-[13px] underline-offset-2 hover:underline lg:block"
                     to={r.match.merchant_key ? `/transactions?q=${encodeURIComponent(r.match.merchant_key)}` : "/transactions"}
                   >
                     {r.hit_count.toLocaleString()}
                   </Link>
-                  <span className="hidden text-[13px] text-muted md:block">{ORIGIN[r.origin] ?? r.origin}</span>
-                  <div className="mt-1 flex gap-1.5 md:mt-0 md:justify-end">
+                  <span className="hidden text-[13px] text-muted lg:block">{ORIGIN[r.origin] ?? r.origin}</span>
+                  <div className="mt-1 flex gap-1.5 lg:mt-0 lg:justify-end">
                     <button type="button" className="btn !px-2 !py-1 text-xs" onClick={() => setEditing(editing === r.id ? null : r.id)} aria-expanded={editing === r.id}>
                       Edit
                     </button>

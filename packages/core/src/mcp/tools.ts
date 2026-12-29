@@ -1,4 +1,4 @@
-import { currentBills, withBills } from "../bills.ts";
+import { comingCharges, currentBills } from "../bills.ts";
 import { listAlerts, refreshAlerts } from "../alerts.ts";
 import { listBenefits } from "../benefits.ts";
 import { budgetStatus } from "../budgets.ts";
@@ -50,7 +50,7 @@ import {
 import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
 import { listScenarios, PROJECTION_KINDS, type ProjectionKind, planInputs, runProjection, socialSecurityView } from "../plan.ts";
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
-import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
+import { listRecurring, seriesCharges } from "../recurring.ts";
 import { listAlwaysReview, setAlwaysReview } from "../review.ts";
 import { manualTasks } from "../tasks.ts";
 import { taxFormsOverview } from "../taxForms.ts";
@@ -225,7 +225,7 @@ const READ: ToolDef[] = [
       const connections = await listConnections(ctx.read);
       const alerts = (await listAlerts(ctx.read, { limit: 20 })).map((x) => ({ id: x.id, kind: x.kind, date: x.date, message: x.message }));
       const budget = await budgetStatus(ctx.read, o.month.month, o.today);
-      const upcoming = withBills(upcomingCharges(await listRecurring(ctx.read, o.today), o.today, 7), await currentBills(ctx.read, o.today), o.today);
+      const upcoming = comingCharges(await listRecurring(ctx.read, o.today), await currentBills(ctx.read, o.today), o.today, 7);
       return {
         today: o.today,
         net_worth: o.net_worth,
@@ -358,7 +358,7 @@ const READ: ToolDef[] = [
   },
   {
     name: "holdings",
-    description: "Latest investment positions per account, with allocation by asset class and by tax treatment. Values in cents.",
+    description: "Latest investment positions per account, with allocation by asset class and by tax treatment, the same as the Investments page. by_tax_treatment divides an account by its tax split (Roth and pre-tax) where one is set; a position names only its account's main treatment. An account with a balance but no positions counts as other. Accounts left out of net worth aren't here. Values in cents.",
     inputSchema: object({}),
     readOnly: true,
     run: async (ctx) => holdingsReport(ctx.read),
@@ -521,7 +521,7 @@ const READ: ToolDef[] = [
           since: x.first_date,
           yearly_cents: x.yearly_cents,
         })),
-        upcoming: withBills(upcomingCharges(all, today(ctx), days), await currentBills(ctx.read, today(ctx)), today(ctx)),
+        upcoming: comingCharges(all, await currentBills(ctx.read, today(ctx)), today(ctx), days),
       };
     },
   },
@@ -1103,7 +1103,7 @@ const WRITE: ToolDef[] = [
   {
     name: "set_plan_profile",
     description:
-      "Change the Plan profile. Fields: birth_year, filing_status (single, mfj, mfs, hoh), state (two letters), retirement_age, end_age, retirement_spending_cents (null = use recent spending), social_security {annual_benefit_cents, start_age} (null = estimate from the earnings record), social_security_claim_age (62-70, for the estimate), social_security_trust_fund_cut (true/false), annual_savings {taxableCents, traditionalCents, rothCents, hsaCents} (yearly, today's dollars; null = from pay stubs), savings_growth, returns {stocks|bonds|cash: {realReturn, volatility}, inflation}, tax {earners: [{label, age?, regularPay: {toDateCents, restOfYearCents}, bonus?, rsuVests?, traditional401k?, roth401k?, afterTax401k?, employer401k?, hsaPayroll?, hsaEmployer?, otherPretax?, federalWithholdingToDateCents, restOfYearRegularWithholdingCents?}], interestCents?, ordinaryDividendsCents?, qualifiedDividendsCents?, shortTermGainsCents?, longTermGainsCents?, hsaCoverage?, itemized?, charitableCashCents? (left out, the gifts recorded for the year), estimatedPaymentsCents?}, student_loan_interest {year, paid_cents, qualified, from_relative?, claimed_as_dependent?} (interest paid in that year on all student loans together; qualified = taken out only for the education costs of the taxpayer, spouse or a dependent, and the taxpayer or spouse has to pay it back; ask the owner rather than assume; null = none). Only the fields given change (returns merges; tax replaces whole; tax null = from pay stubs). Anything null is filled from the data (pay stubs, Social Security Statement, accounts), so set a field only to override what the data says. Returns batch_id for undo.",
+      "Change the Plan profile. Fields: birth_year, filing_status (single, mfj, mfs, hoh), state (two letters), retirement_age, end_age, retirement_spending_cents (null = use recent spending), social_security {annual_benefit_cents, start_age} (null = estimate from the earnings record), social_security_claim_age (62-70, for the estimate), social_security_trust_fund_cut (true/false), annual_savings {taxableCents, traditionalCents, rothCents, hsaCents} (yearly, today's dollars; a kind left out or null comes from the pay stubs, 0 means none, and annual_savings null leaves all four to them), savings_growth, returns {stocks|bonds|cash: {realReturn, volatility}, inflation}, tax {earners: [{label, age?, regularPay: {toDateCents, restOfYearCents}, bonus?, rsuVests?, traditional401k?, roth401k?, afterTax401k?, employer401k?, hsaPayroll?, hsaEmployer?, otherPretax?, federalWithholdingToDateCents, restOfYearRegularWithholdingCents?}], interestCents?, ordinaryDividendsCents?, qualifiedDividendsCents?, shortTermGainsCents?, longTermGainsCents?, hsaCoverage?, itemized?, charitableCashCents? (left out, the gifts recorded for the year), estimatedPaymentsCents?}, student_loan_interest {year, paid_cents, qualified, from_relative?, claimed_as_dependent?} (interest paid in that year on all student loans together; qualified = taken out only for the education costs of the taxpayer, spouse or a dependent, and the taxpayer or spouse has to pay it back; ask the owner rather than assume; null = none). Only the fields given change (returns merges; tax replaces whole; tax null = from pay stubs). Anything null is filled from the data (pay stubs, Social Security Statement, accounts), so set a field only to override what the data says. Returns batch_id for undo.",
     inputSchema: object(
       {
         birth_year: S.orNull(S.int("Birth year")),
@@ -1133,7 +1133,7 @@ const WRITE: ToolDef[] = [
   {
     name: "run_projection",
     description:
-      "Run a projection and return the engine's whole result, with the inputs used, the assumptions, and what's missing. kind: tax (this year's federal estimate: total, balance due, RSU withholding gap, 401(k) and HSA room), tax_whatif (overrides.whatif = {type: sell_lot, proceedsCents, basisCents, longTerm} | {type: change_401k, earner?, traditionalRestOfYearCents?, rothRestOfYearCents?} | {type: bonus, earner?, amountCents}), retirement (year-by-year projection plus a 1,000-run Monte Carlo with success probability and p10-p90 bands), retirement_earliest (earliest age reaching overrides.target success, default 0.9; slow, about a second), house_cost, house_affordability, rent_vs_buy, payoff_vs_invest, refinance. Tax and retirement start from plan_inputs; overrides replace any input (e.g. {retirementAge: 55} or {annualSavings: {rothCents: 3000000}}). House kinds take their inputs in overrides, in cents and yearly rate fractions: house_cost {priceCents, downPaymentCents, annualRate, propertyTaxRate, insuranceAnnualCents, hoaMonthlyCents?, pmiRate?, closingCostRate?, years?}; house_affordability adds {grossMonthlyIncomeCents? (default from the tax profile), monthlyDebtsCents?} without priceCents; rent_vs_buy adds {rentMonthlyCents, horizonYears, rentGrowth?, homeGrowth?, investReturn?, maintenanceRate?, sellingCostRate?}; payoff_vs_invest {balanceCents, annualRate, remainingMonths, extraMonthlyCents, investReturn?}; refinance {balanceCents, currentRate, remainingMonths, newRate, newYears?, closingCostsCents}. Results are estimates, not advice: say so, and name what's missing.",
+      "Run a projection and return the engine's whole result, with the inputs used, the assumptions, and what's missing. kind: tax (this year's federal estimate: total, balance due, RSU withholding gap, 401(k) and HSA room), tax_whatif (overrides.whatif = {type: sell_lot, proceedsCents, basisCents, longTerm} | {type: change_401k, earner?, traditionalRestOfYearCents?, rothRestOfYearCents?} | {type: bonus, earner?, amountCents}), retirement (year-by-year projection plus a 1,000-run Monte Carlo with success probability and p10-p90 bands), retirement_earliest (earliest age reaching overrides.target success, default 0.9; slow, about a second), house_cost, house_affordability, rent_vs_buy, payoff_vs_invest, refinance. Tax and retirement start from plan_inputs; overrides replace any input (e.g. {retirementAge: 55} or {annualSavings: {rothCents: 3000000}}). House kinds take their inputs in overrides, in cents and yearly rate fractions: house_cost {priceCents, downPaymentCents, annualRate, propertyTaxRate, insuranceAnnualCents, hoaMonthlyCents?, pmiRate?, closingCostRate?, years?}; house_affordability adds {grossMonthlyIncomeCents? (default from the tax profile), monthlyDebtsCents?} without priceCents, and gives maxPriceCents, the highest price that fits, or null (at too) when none does; rent_vs_buy adds {rentMonthlyCents, horizonYears, rentGrowth?, homeGrowth?, investReturn?, maintenanceRate?, sellingCostRate?}; payoff_vs_invest {balanceCents, annualRate, remainingMonths, extraMonthlyCents, investReturn?}; refinance {balanceCents, currentRate, remainingMonths, newRate, newYears?, closingCostsCents}. Results are estimates, not advice: say so, and name what's missing.",
     inputSchema: object(
       {
         kind: { type: "string", enum: [...PROJECTION_KINDS] },
