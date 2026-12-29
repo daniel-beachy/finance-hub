@@ -4,7 +4,7 @@
  * install: run it where `require("playwright")` works.
  *
  *   npm run build && node packages/server/bin/fh.js demo-db
- *   node scripts/check-pages.mjs [--dist DIR] [--only 5,7]
+ *   npm run check:pages [-- --dist DIR --only 5,7]
  *
  * Every check gets its own copy of the demo database, with the clock on its
  * last day, and its own server. `fail` makes chosen API calls fail.
