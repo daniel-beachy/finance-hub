@@ -87,6 +87,31 @@ describe("ESPP sales from grants and sales", () => {
     expect((await esppSales(db, 2026)).sales.map((s) => s.sale.shares)).toEqual([10]);
   });
 
+  it("keeps last year's sale when January brings another purchase", async () => {
+    await willow({
+      grant_date: "2026-01-01",
+      vests: [
+        { date: "2026-06-30", shares: 100, fmv_cents: $(23), paid_cents: $(20) },
+        { date: "2026-12-31", shares: 100, fmv_cents: $(26), paid_cents: $(21) },
+      ],
+    });
+    await move("2026-06-30", "buy", 100, 20);
+    await move("2026-09-15", "sell", -100, 30);
+    // $300 as wages (100 x (23 - 20)) and $700 of gain, before and after the new year.
+    const sale = async () => (await esppSales(db, 2026)).sales.map((s) => [s.sale.shares, s.result.ordinaryIncomeCents, s.result.capitalGainCents]);
+    expect(await sale()).toEqual([[100, $(300), $(700)]]);
+    await move("2027-01-04", "buy", 100, 21);
+    const position = async (day: string, quantity: number) => db.run("INSERT INTO holdings (account_id, security_id, as_of, quantity, price, value_cents) VALUES ('Stock plan', 'w', ?, ?, 30, ?)", [day, quantity, $(quantity * 30)]);
+    await position("2027-01-04", 100);
+    expect(await sale()).toEqual([[100, $(300), $(700)]]);
+    await move("2027-01-06", "sell", -40, 30);
+    await position("2027-01-06", 60);
+    expect(await sale()).toEqual([[100, $(300), $(700)]]);
+    // Ten more than the records explain were there before them, so they were sold first: 90 of the purchase.
+    await position("2027-01-07", 70);
+    expect(await sale()).toEqual([[90, $(270), $(630)]]);
+  });
+
   it("doesn't take a reinvested dividend, an IRA's trades or an RSU's shares for an ESPP purchase", async () => {
     await willow({ vests: [{ date: "2026-02-01", shares: 5, fmv_cents: $(23), paid_cents: $(20) }] });
     await move("2026-02-01", "buy", 5, 23, { subtype: "dividend reinvestment" });
