@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { type CoreDeps, createIdFactory, type Finding, listFindings, refreshFindings, type SqlDriver, updateFinding } from "../src/index.ts";
+import { type CoreDeps, createIdFactory, type Finding, investmentIncome, listFindings, refreshFindings, type SqlDriver, updateFinding } from "../src/index.ts";
 import { openWasmDb } from "./helpers.ts";
 
 /**
@@ -147,6 +147,30 @@ describe("withholding", () => {
     expect(f!.action).toBe("Pay $2,637 as an estimated payment by Jan 15, 2027, which keeps a penalty small rather than ruling it out.".replace("Jan 15, 2027", "Jan 15"));
     today = "2027-01-16";
     expect(await found("withholding")).toEqual([]);
+  });
+
+  it("leaves January's interest and dividends out of last year", async () => {
+    await account("bank", "checking");
+    await account("taxable", "brokerage");
+    await db.run("UPDATE accounts SET tax_treatment = 'taxable' WHERE id = 'taxable'");
+    const month = async (date: string) => {
+      await pay(date, -300, "INTEREST PAID");
+      for (const [subtype, dollars] of [["interest", 100], ["dividend", 50]] as const)
+        await db.run("INSERT INTO investment_transactions (id, account_id, external_id, date, type, subtype, amount_cents, description) VALUES (?, 'taxable', ?, ?, 'cash', ?, ?, '')", [`i${n}`, `x${n++}`, date, subtype, dollars * 100]);
+      await db.run("UPDATE transactions SET category_id = 'income.interest' WHERE description_raw = 'INTEREST PAID'");
+    };
+    for (let m = 1; m <= 12; m++) await month(`2026-${String(m).padStart(2, "0")}-02`);
+    await steady(450);
+    await stub("2026-12-31", [["regular", 5000, 120_000], ["401k_pretax", -500, -12_000], ["federal_tax", -450, -10_800]]);
+    // 12 x 400 of interest at 22% is $1,056, and 12 x 50 of qualified dividends at 15% is $90, on top of the $14,930.
+    const tax = 1_493_000 + 105_600 + 9_000;
+    today = "2026-12-31";
+    expect((await found("withholding"))[0]!.math).toMatchObject({ tax_cents: tax });
+    await month("2027-01-02");
+    today = "2027-01-04";
+    expect((await found("withholding"))[0]!.math).toMatchObject({ tax_cents: tax });
+    // The last 12 months on January 4 do have it: the February to January payments.
+    expect(await investmentIncome(db, today)).toMatchObject({ interestCents: 480_000, ordinaryDividendsCents: 60_000, qualifiedDividendsCents: 60_000 });
   });
 
   it("doesn't guess from old stubs or the first weeks of a year", async () => {
