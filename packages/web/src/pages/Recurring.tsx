@@ -40,7 +40,7 @@ export function Recurring() {
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-[1fr_1.4fr]">
+      <div className="grid gap-4 lg:grid-cols-[1fr_1.4fr]">
         <div className="grid content-start gap-4">
           <Card title="Next 30 days" action={<span className="num">{money(next30, { whole: true })}</span>}>
             {upcoming.length === 0 ? (

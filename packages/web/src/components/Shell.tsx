@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { Component, type ReactNode, useEffect, useState } from "react";
 import { NavLink, useLocation } from "react-router";
 import { DEMO, type ReviewCounts } from "../api.ts";
 import { useGet } from "../lib/hooks.ts";
@@ -171,7 +171,9 @@ export function Shell({ children }: { children: ReactNode }) {
         </div>
       )}
 
-      <main className={`fh-main ${PRIVATE_PATHS.some((p) => pathname.startsWith(p)) ? "fh-private" : ""} mx-auto max-w-[1080px] px-4 pt-5 pb-24 md:px-8 md:pt-8 md:pb-12`}>{children}</main>
+      <main className={`fh-main ${PRIVATE_PATHS.some((p) => pathname.startsWith(p)) ? "fh-private" : ""} mx-auto max-w-[1080px] px-4 pt-5 pb-24 md:px-8 md:pt-8 md:pb-12`}>
+        <PageGuard key={pathname}>{children}</PageGuard>
+      </main>
 
       <UndoToast />
 
@@ -237,6 +239,25 @@ export function Shell({ children }: { children: ReactNode }) {
       )}
     </div>
   );
+}
+
+/** A page that breaks says so in its place, and the menu still works. */
+class PageGuard extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null };
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div role="alert">
+        <PageHeader title="This page broke" sub="Something on it went wrong. Nothing you saved is lost, and the other pages still work." />
+        <button type="button" className="btn" onClick={() => this.setState({ error: null })}>
+          Try again
+        </button>
+      </div>
+    );
+  }
 }
 
 export function PageHeader({ title, sub, children }: { title: string; sub?: ReactNode; children?: ReactNode }) {

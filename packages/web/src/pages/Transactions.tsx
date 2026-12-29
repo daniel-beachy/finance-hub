@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import type { AccountView, TransactionPage, TransactionView } from "../api.ts";
 import { FlagIcon, SearchIcon } from "../components/icons.tsx";
 import { RuleEditor } from "../components/rules.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { Amount, accountLabel, CategorySelect, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice, SplitProposal } from "../components/tx.tsx";
-import { localDay, money, shortDate } from "../lib/format.ts";
+import { localDay, money, monthLabel, shortDate } from "../lib/format.ts";
 import { useCategories, useCategorizeMany, useDebounced, useEdit, useGet, useStatus, useTransferEdit, useUpdateTransaction } from "../lib/hooks.ts";
 
 const PAGE = 50;
@@ -22,7 +22,7 @@ const SOURCE_LABEL: Record<string, string> = {
   plaid: "Plaid",
   transfer: "transfer matching",
 };
-const FILTERS = ["q", "account_id", "category_id", "group_id", "kind", "merchant", "from", "to", "review"] as const;
+const FILTERS = ["q", "account_id", "category_id", "group_id", "kind", "merchant", "from", "to", "review", "counted", "budgeted"] as const;
 const REVIEW_LABELS: Record<string, string> = {
   all: "Waiting for review",
   large: "Large or unusual",
@@ -52,10 +52,19 @@ export function Transactions() {
   const urlQ = params.get("q") ?? "";
   const [search, setSearch] = useState(urlQ);
   const debounced = useDebounced(search, 250);
-  useEffect(() => setSearch(urlQ), [urlQ]);
+  // What this box last put in the address. Any other text there came from a link, Back or Clear, and goes in the box;
+  // its own coming back is older than what's been typed since.
+  const applied = useRef(urlQ);
+  useEffect(() => {
+    if (urlQ === applied.current) return;
+    applied.current = urlQ;
+    setSearch(urlQ);
+  }, [urlQ]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: applies the settled text only
   useEffect(() => {
-    if (debounced !== urlQ && debounced === search) set({ q: debounced || null });
+    if (debounced === urlQ || debounced !== search) return;
+    applied.current = debounced;
+    set({ q: debounced || null });
   }, [debounced]);
 
   const page = Math.max(Number(params.get("page")) || 0, 0);
@@ -69,20 +78,28 @@ export function Transactions() {
   if (sort !== "date") query.set("sort", sort);
   query.set("limit", String(PAGE));
   query.set("offset", String(page * PAGE));
-  const { data, error } = useGet<TransactionPage>(`/api/transactions?${query}`);
+  const { data, error, isPlaceholderData } = useGet<TransactionPage>(`/api/transactions?${query}`);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: a new filter or page starts a new selection
   useEffect(() => setSelected(new Set()), [filterKey, page]);
 
   const rows = data?.rows ?? [];
   const pages = data ? Math.ceil(data.total / PAGE) : 0;
+  // The page asked for may be gone: its last charge moved out of the filter, or an old address.
+  const beyond = !!data && !isPlaceholderData && page > 0 && page >= pages;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs when the page turns out not to be there
+  useEffect(() => {
+    if (beyond) go(Math.max(pages - 1, 0), true);
+  }, [beyond, pages]);
   const groupId = params.get("group_id");
   const chips = [
     groupId && { key: "group_id", text: categories.find((c) => c.group_id === groupId)?.group_name ?? "Group" },
     params.get("kind") && { key: "kind", text: params.get("kind") === "income" ? "Income" : "Spending" },
     params.get("merchant") && { key: "merchant", text: params.get("merchant") as string },
     params.get("review") && { key: "review", text: REVIEW_LABELS[params.get("review") as string] ?? "Review" },
-  ].filter((c): c is { key: string; text: string } => Boolean(c));
+    params.get("budgeted") && { key: "budgeted", text: `In the ${monthLabel(params.get("budgeted") as string)} budget` },
+    params.get("counted") && { key: "counted", text: "Only what totals count", title: "Leaves out pending charges, ones you excluded, and money in with no category yet" },
+  ].filter((c): c is { key: string; text: string; title?: string } => Boolean(c));
   const filtered = filterKey !== "";
   const toggle = (id: string) => {
     const next = new Set(selected);
@@ -143,6 +160,7 @@ export function Transactions() {
             label="Filter by category"
             className="!py-[5px] !text-ink"
             onChange={(id) => set({ category_id: id })}
+            onClear={() => set({ category_id: null })}
           />
         </div>
         <select className="field md:w-40" aria-label="Sort" value={sort} onChange={(e) => set({ sort: e.target.value === "date" ? null : e.target.value })}>
@@ -157,7 +175,14 @@ export function Transactions() {
         <input type="date" className="field min-w-0 flex-1" aria-label="To date" title="To" value={params.get("to") ?? ""} min={params.get("from") ?? undefined} onChange={(e) => set({ to: e.target.value || null })} />
         </div>
         {filtered && (
-          <button type="button" className="btn col-span-2 justify-center" onClick={() => setParams({}, { replace: true })}>
+          <button
+            type="button"
+            className="btn col-span-2 justify-center"
+            onClick={() => {
+              setSearch("");
+              setParams({}, { replace: true });
+            }}
+          >
             Clear filters
           </button>
         )}
@@ -166,7 +191,7 @@ export function Transactions() {
       {chips.length > 0 && (
         <div className="mb-3 flex flex-wrap gap-1.5">
           {chips.map((c) => (
-            <button key={c.key} type="button" className="chip cursor-pointer !text-ink" onClick={() => set({ [c.key]: null })} aria-label={`Remove filter: ${c.text}`}>
+            <button key={c.key} type="button" className="chip cursor-pointer !text-ink" title={c.title} onClick={() => set({ [c.key]: null })} aria-label={`Remove filter: ${c.text}`}>
               {c.text} <span className="text-faint">×</span>
             </button>
           ))}
@@ -248,10 +273,10 @@ export function Transactions() {
     </>
   );
 
-  function go(to: number) {
+  function go(to: number, replace = false) {
     const next = new URLSearchParams(params);
     to > 0 ? next.set("page", String(to)) : next.delete("page");
-    setParams(next);
+    setParams(next, { replace });
     window.scrollTo({ top: 0 });
   }
 }

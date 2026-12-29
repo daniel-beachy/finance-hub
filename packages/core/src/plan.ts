@@ -64,8 +64,8 @@ export interface PlanProfile {
   social_security_claim_age: number;
   /** Scale estimated benefits to what the trust fund can pay once it runs short (about 83% from 2034). */
   social_security_trust_fund_cut: boolean;
-  /** Saved each year until retirement, by where it goes; null until entered. */
-  annual_savings: Balances | null;
+  /** Saved each year until retirement, by where it goes. A kind left out comes from the pay stubs, and null leaves them all to those. */
+  annual_savings: Partial<Balances> | null;
   savings_growth: number;
   returns: {
     stocks: { realReturn: number; volatility: number };
@@ -141,7 +141,11 @@ export function stateTaxFor(code: string | null): StateTax {
 
 export async function getPlanProfile(db: SqlDriver): Promise<PlanProfile> {
   const saved = await getSetting<Partial<PlanProfile>>(db, PLAN_PROFILE_SETTING, {});
-  return mergeProfile(DEFAULT_PLAN_PROFILE, saved);
+  const p = mergeProfile(DEFAULT_PLAN_PROFILE, saved);
+  // "5%" once saved as null, which every sum reads as a return of 0.
+  const d = DEFAULT_PLAN_PROFILE.returns;
+  const rate = (k: "stocks" | "bonds" | "cash") => ({ realReturn: p.returns[k]?.realReturn ?? d[k].realReturn, volatility: p.returns[k]?.volatility ?? d[k].volatility });
+  return { ...p, returns: { stocks: rate("stocks"), bonds: rate("bonds"), cash: rate("cash"), inflation: p.returns.inflation ?? d.inflation } };
 }
 
 /** A profile with a patch applied: nested `returns` merge, everything else replaces. */
@@ -149,6 +153,12 @@ export function mergeProfile(base: PlanProfile, patch: Partial<PlanProfile>): Pl
   const returns = patch.returns ? { ...base.returns, ...patch.returns } : base.returns;
   return { ...base, ...patch, returns };
 }
+
+const SAVINGS_KINDS = ["taxableCents", "traditionalCents", "rothCents", "hsaCents"] as const;
+const SAVINGS_LABEL: Record<(typeof SAVINGS_KINDS)[number], string> = { taxableCents: "brokerage", traditionalCents: "pre-tax", rothCents: "Roth", hsaCents: "HSA" };
+
+/** A real number between two others. A comparison alone lets null through as 0. */
+const within = (v: unknown, low: number, high: number) => typeof v === "number" && v > low && v < high;
 
 /** Checks a profile patch before it's saved. */
 export function validateProfile(p: PlanProfile, thisYear: number): void {
@@ -167,11 +177,12 @@ export function validateProfile(p: PlanProfile, thisYear: number): void {
   }
   if (!Number.isInteger(p.social_security_claim_age) || p.social_security_claim_age < 62 || p.social_security_claim_age > 70) throw new InvalidInput("social_security_claim_age must be 62 to 70");
   if (typeof p.social_security_trust_fund_cut !== "boolean") throw new InvalidInput("social_security_trust_fund_cut must be true or false");
-  if (p.annual_savings) for (const k of ["taxableCents", "traditionalCents", "rothCents", "hsaCents"] as const) cents(p.annual_savings[k], `annual_savings.${k}`);
+  if (p.annual_savings) for (const k of SAVINGS_KINDS) cents(p.annual_savings[k], `annual_savings.${k}`);
   for (const k of ["stocks", "bonds", "cash"] as const) {
     const r = p.returns[k];
-    if (!(r.realReturn > -0.5 && r.realReturn < 0.5) || !(r.volatility >= 0 && r.volatility < 1)) throw new InvalidInput(`returns.${k} looks wrong: realReturn and volatility are fractions, like 0.05 and 0.17`);
+    if (!within(r?.realReturn, -0.5, 0.5) || !(r.volatility === 0 || within(r.volatility, 0, 1))) throw new InvalidInput(`returns.${k} looks wrong: realReturn and volatility are fractions, like 0.05 and 0.17`);
   }
+  if (!(p.returns.inflation === 0 || within(p.returns.inflation, -0.1, 0.5))) throw new InvalidInput("returns.inflation looks wrong: it's a fraction, like 0.025");
   const loan = p.student_loan_interest;
   if (loan) {
     if (!Number.isInteger(loan.year) || loan.year < 2000 || loan.year > thisYear) throw new InvalidInput("student_loan_interest.year must be the year the interest was paid");
@@ -336,6 +347,8 @@ export interface RetirementDefaults {
   missing: string[];
   /** Where each default came from. */
   sources: Record<string, string>;
+  /** What the data alone says for figures the profile can replace; null where it says nothing. */
+  from_data: { annualSavings: Balances | null; retirementSpendingCents: number | null };
 }
 
 /** Yearly spending from the complete months on file, up to the last 12, and which months it used. */
@@ -391,8 +404,8 @@ export async function retirementDefaults(db: SqlDriver, today: string, profile?:
   sources.taxableBasisCents = "Cost basis of taxable positions (value where the basis is unknown), scaled to the taxable balance.";
 
   let spending = p.retirement_spending_cents;
+  const recent = await recentSpending(db, today);
   if (spending === null) {
-    const recent = await recentSpending(db, today);
     if (recent) {
       spending = recent.annual_cents;
       sources.retirementSpendingCents = `Average spending over ${recent.months.length} complete month${recent.months.length === 1 ? "" : "s"} on file (${recent.months[0]} to ${recent.months.at(-1)}), times 12.`;
@@ -408,13 +421,14 @@ export async function retirementDefaults(db: SqlDriver, today: string, profile?:
   if (birthYear) currentAge = year - birthYear;
   else missing.push("birth_year");
   sources.birthYear = p.birth_year ? "Entered in the profile." : (facts.sources.birth_year ?? "Not known yet.");
-  let annualSavings = p.annual_savings;
-  if (annualSavings) sources.annualSavings = "Entered in the profile.";
-  else if (facts.payroll.length) {
-    const s = savingsFromPayroll(facts.payroll);
-    annualSavings = s.savings;
-    sources.annualSavings = s.source;
-  } else missing.push("annual_savings");
+  const stubs = facts.payroll.length ? savingsFromPayroll(facts.payroll) : null;
+  const entered = SAVINGS_KINDS.filter((k) => p.annual_savings?.[k] != null);
+  const annualSavings: Balances = { ...(stubs?.savings ?? { taxableCents: 0, traditionalCents: 0, rothCents: 0, hsaCents: 0 }) };
+  for (const k of entered) annualSavings[k] = p.annual_savings![k]!;
+  if (entered.length === SAVINGS_KINDS.length) sources.annualSavings = "Entered in the profile.";
+  else if (entered.length) sources.annualSavings = `Entered in the profile: ${entered.map((k) => SAVINGS_LABEL[k]).join(", ")}. ${stubs ? `The rest: ${stubs.source}` : "The rest counts as nothing until there's a pay stub."}`;
+  else if (stubs) sources.annualSavings = stubs.source;
+  else missing.push("annual_savings");
   let socialSecurity = p.social_security ? { annualBenefitCents: p.social_security.annual_benefit_cents, startAge: p.social_security.start_age } : undefined;
   if (socialSecurity) sources.socialSecurity = "Entered in the profile.";
   else {
@@ -435,7 +449,7 @@ export async function retirementDefaults(db: SqlDriver, today: string, profile?:
       taxYear,
       balances,
       taxableBasisCents,
-      annualSavings: annualSavings ?? { taxableCents: 0, traditionalCents: 0, rothCents: 0, hsaCents: 0 },
+      annualSavings,
       savingsGrowth: p.savings_growth,
       retirementSpendingCents: spending,
       socialSecurity,
@@ -444,6 +458,7 @@ export async function retirementDefaults(db: SqlDriver, today: string, profile?:
     },
     missing,
     sources,
+    from_data: { annualSavings: stubs?.savings ?? null, retirementSpendingCents: recent?.annual_cents ?? null },
   };
 }
 
@@ -639,6 +654,13 @@ function need<T>(o: Obj | undefined, keys: string[], kind: string): T {
   return o as T;
 }
 
+/** A count of years or months: with none there's nothing to work out. */
+function whole<T>(o: T, key: keyof T & string, max: number): T {
+  const v = o[key];
+  if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > max) throw new InvalidInput(`${key} must be a whole number from 1 to ${max}`);
+  return o;
+}
+
 /**
  * Run one engine. Tax and retirement start from what the database and the
  * profile supply, with `overrides` on top; house kinds take their inputs in
@@ -711,13 +733,13 @@ export async function runProjection(db: SqlDriver, today: string, kind: Projecti
     }
     case "rent_vs_buy":
       housing(overrides);
-      result = rentVsBuy(need<RentVsBuyInput>(overrides, ["rentMonthlyCents", "horizonYears"], kind));
+      result = rentVsBuy(whole(need<RentVsBuyInput>(overrides, ["rentMonthlyCents", "horizonYears"], kind), "horizonYears", 100));
       break;
     case "payoff_vs_invest":
-      result = payoffVsInvest(need<PayoffVsInvestInput>(overrides, ["balanceCents", "annualRate", "remainingMonths", "extraMonthlyCents"], kind));
+      result = payoffVsInvest(whole(need<PayoffVsInvestInput>(overrides, ["balanceCents", "annualRate", "remainingMonths", "extraMonthlyCents"], kind), "remainingMonths", 600));
       break;
     case "refinance":
-      result = refinance(need<RefinanceInput>(overrides, ["balanceCents", "currentRate", "remainingMonths", "newRate", "closingCostsCents"], kind));
+      result = refinance(whole(need<RefinanceInput>(overrides, ["balanceCents", "currentRate", "remainingMonths", "newRate", "closingCostsCents"], kind), "remainingMonths", 600));
       break;
   }
   return { kind, inputs, result, missing: [], sources, notice: ESTIMATE_NOTICE };
@@ -747,6 +769,7 @@ export async function planInputs(db: SqlDriver, today: string) {
   const retirement = await retirementDefaults(db, today, profile, derived);
   const tax = await taxDefaults(db, today, profile, derived);
   return {
+    today,
     profile,
     retirement,
     tax: { ...tax, input: tax.input ? { ...tax.input, state: tax.input.state?.code ?? null } : null },

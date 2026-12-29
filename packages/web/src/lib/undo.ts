@@ -3,12 +3,14 @@ import { useSyncExternalStore } from "react";
 /**
  * The last edit that can be undone. Every edit route returns a `batch_id`;
  * the toast in the shell offers to reverse it until the next edit replaces it
- * or it times out.
+ * or it times out. Edits that failed say so in the same place.
  */
 export interface UndoOffer {
   id: number;
   message: string;
-  batchId: string;
+  /** Null when there's nothing to undo: the message only says what didn't happen. */
+  batchId: string | null;
+  failed?: boolean;
 }
 
 let current: UndoOffer | null = null;
@@ -28,6 +30,13 @@ export function offerUndo(message: string, batchId: string | null | undefined): 
   emit();
 }
 
+/** Say that something didn't happen. It stays until it's closed, a later edit replaces it, or the page changes. */
+export function sayFailed(message: string, batchId: string | null = null): void {
+  current = { id: ++seq, message, batchId, failed: true };
+  clearTimeout(timer);
+  emit();
+}
+
 export function dismissUndo(): void {
   clearTimeout(timer);
   if (current === null) return;
@@ -38,7 +47,7 @@ export function dismissUndo(): void {
 /** Keep the toast up while the pointer or focus is on it. */
 export function holdUndo(hold: boolean): void {
   clearTimeout(timer);
-  if (!hold && current) timer = setTimeout(dismissUndo, 6_000);
+  if (!hold && current && !current.failed) timer = setTimeout(dismissUndo, 6_000);
 }
 
 export function useUndoOffer(): UndoOffer | null {

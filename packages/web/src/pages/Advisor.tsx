@@ -4,7 +4,7 @@ import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 import { api, DEMO } from "../api.ts";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { money, shortDate } from "../lib/format.ts";
+import { localDay, money, shortDate } from "../lib/format.ts";
 import { useEdit, useGet } from "../lib/hooks.ts";
 
 interface AdvisorData {
@@ -339,7 +339,7 @@ export function Advisor() {
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="font-medium">
                       {RUN_LABEL[r.kind] ?? r.kind}
-                      <span className="font-normal text-muted"> · {shortDate(r.started_at.slice(0, 10), today)}</span>
+                      <span className="font-normal text-muted"> · {shortDate(localDay(r.started_at), today)}</span>
                     </span>
                     <span className="num shrink-0 text-muted">
                       {r.status === "running" ? "running" : r.status === "failed" ? "failed" : r.usage_pct !== null ? `${r.usage_pct}%` : r.status === "quiet" ? "quiet" : ""}

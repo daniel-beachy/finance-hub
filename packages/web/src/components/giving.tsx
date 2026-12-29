@@ -23,7 +23,7 @@ export function GivingCard() {
   const { data, error } = useGet<GiftsView & { today: string }>(`/api/gifts${year ? `?year=${year}` : ""}`);
   const [open, setOpen] = useState<string | null>(null);
   const [all, setAll] = useState(false);
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   if (error) return <ErrorNote error={error} />;
   if (!data) return null;
   const { gifts, proposed, totals, deduction, today } = data;
@@ -137,7 +137,7 @@ function Total({ label, cents, sub }: { label: string; cents: number; sub?: stri
 }
 
 function GiftRow({ g, today, open, onToggle }: { g: Gift; today: string; open: boolean; onToggle: () => void }) {
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const step = MATCH_STEP[g.match_status];
   return (
     <li className="border-b border-line-soft py-1.5 last:border-0">
@@ -190,7 +190,7 @@ function Charges({ list, today, onPick }: { list: GiftCharge[]; today: string; o
 }
 
 function GiftDetail({ g }: { g: Gift }) {
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const [amount, setAmount] = useState(g.match_cents === null ? "" : (g.match_cents / 100).toFixed(2));
   const [due, setDue] = useState(g.match_due_on ?? "");
   const cents = amount.trim() ? parseDollars(amount) : null;
@@ -256,7 +256,7 @@ function GiftDetail({ g }: { g: Gift }) {
 }
 
 function AddGift({ today, date: start }: { today: string; date: string }) {
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const [open, setOpen] = useState(false);
   const [charity, setCharity] = useState("");
   const [amount, setAmount] = useState("");

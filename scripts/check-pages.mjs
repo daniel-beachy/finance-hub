@@ -175,7 +175,7 @@ check(41, "refinancing to a higher rate reads the right way round", async (page)
   await until(async () => /more a month/.test(await text(main(page))), "no result");
   ok(!/−\$[\d,]+\s+more a month/.test(await text(main(page))), "a double negative");
   await page.waitForTimeout(400);
-  await page.locator("section", { hasText: "A house" }).getByRole("button", { name: "Save as scenario" }).click();
+  await page.locator("section", { has: page.locator("h2", { hasText: "A house" }) }).getByRole("button", { name: "Save as scenario" }).click();
   await until(async () => /\$[\d,]+\/mo more/.test(await text(main(page))), "the saved scenario doesn't say more");
 });
 

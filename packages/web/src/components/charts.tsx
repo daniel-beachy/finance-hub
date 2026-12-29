@@ -47,7 +47,9 @@ export interface LinePoint {
 /** One series over time, with a crosshair and a readout. */
 export function LineChart({ points, height = 200 }: { points: LinePoint[]; height?: number }) {
   const [ref, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
+  const [pointed, setHover] = useState<number | null>(null);
+  // The line can get shorter while the pointer rests on it.
+  const hover = pointed !== null && pointed < points.length ? pointed : null;
   const pad = { top: 10, right: 12, bottom: 22, left: 46 };
   const values = points.map((p) => p.value);
   const lo = Math.min(...values);

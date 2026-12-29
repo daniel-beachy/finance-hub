@@ -227,7 +227,7 @@ function Accounts({ rows: all, today }: { rows: Row[]; today: string }) {
 }
 
 function AccountSettings({ account: a, today }: { account: Row; today: string }) {
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const [balance, setBalance] = useState(false);
   const [owner, setOwner] = useState(a.owner_name);
   const patch = (body: Record<string, unknown>, message: string) => edit.mutate({ path: `/api/accounts/${a.id}`, method: "PATCH", body, message });
@@ -330,7 +330,7 @@ function AccountSettings({ account: a, today }: { account: Row; today: string })
 
 /** Roth and pre-tax money in one account (a 401(k)): amounts from the plan's balance-by-source page. */
 function TaxSplitEditor({ account: a, today }: { account: Row; today: string }) {
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const [editing, setEditing] = useState(false);
   const [roth, setRoth] = useState(a.tax_split?.parts.roth ? (a.tax_split.parts.roth / 100).toFixed(2) : "");
   const [pre, setPre] = useState(a.tax_split?.parts.traditional ? (a.tax_split.parts.traditional / 100).toFixed(2) : "");
@@ -421,7 +421,7 @@ const MANUAL_KINDS: { key: string; label: string; type: string; subtype: string 
 ];
 
 function ManualAccountForm({ today, onDone }: { today: string; onDone: () => void }) {
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const [kind, setKind] = useState("home");
   const [name, setName] = useState("");
   const [amount, setAmount] = useState("");

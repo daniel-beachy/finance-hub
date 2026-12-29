@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { api, type CategoryView, type RuleEditResult, type RuleMatch, type Status, type TransactionView, type UndoResult } from "../api.ts";
-import { dismissUndo, offerUndo } from "./undo.ts";
+import { dismissUndo, offerUndo, sayFailed } from "./undo.ts";
 
 /** GET a path. The previous result stays on screen while the next one loads. */
 export function useGet<T>(path: string | null) {
@@ -44,6 +44,9 @@ function describePatch(patch: TransactionPatch, categories: CategoryView[]): str
   return "Saved";
 }
 
+/** For an edit with no place of its own on the page to show an error. */
+const notSaved = (err: Error) => sayFailed(`Not saved: ${err.message}`);
+
 /** Edit one transaction, then refresh everything that might show it. */
 export function useUpdateTransaction() {
   const client = useQueryClient();
@@ -52,6 +55,7 @@ export function useUpdateTransaction() {
     mutationFn: ({ id, patch }: { id: string; patch: TransactionPatch }) =>
       api<{ transaction: TransactionView; batch_id: string | null }>(`/api/transactions/${id}`, patch, "PATCH"),
     onSuccess: (res, { patch }) => offerUndo(describePatch(patch, categories), res.batch_id),
+    onError: notSaved,
     onSettled: () => client.invalidateQueries(),
   });
 }
@@ -67,6 +71,7 @@ export function useCategorizeMany() {
         `${res.updated} moved to ${categories.find((c) => c.id === input.category_id)?.name ?? "category"}`,
         res.batch_id,
       ),
+    onError: notSaved,
     onSettled: () => client.invalidateQueries(),
   });
 }
@@ -79,8 +84,8 @@ export interface RuleBody {
   created_from_transaction_id?: string | null;
 }
 
-/** Create, change or delete a rule for real. Dry runs go through `api` directly. */
-export function useRuleEdit() {
+/** Create, change or delete a rule for real. Dry runs go through `api` directly. `inline`: the caller shows `error` itself. */
+export function useRuleEdit({ inline = false } = {}) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { id?: string; body?: RuleBody; remove?: boolean; message: string }) =>
@@ -93,6 +98,7 @@ export function useRuleEdit() {
       const n = res.changed;
       offerUndo(`${input.message}${n ? `: ${n} transaction${n === 1 ? "" : "s"} changed` : ""}`, res.batch_id);
     },
+    onError: inline ? undefined : notSaved,
     onSettled: () => client.invalidateQueries(),
   });
 }
@@ -113,7 +119,14 @@ export function useUndo() {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (batchId: string) => api<UndoResult>("/api/undo", { batch_id: batchId }),
-    onSuccess: () => dismissUndo(),
+    onSuccess: ({ undone, skipped }) => {
+      const why = skipped[0]?.reason;
+      if (undone.length === 0) sayFailed(`Nothing was undone${why ? `: ${why}` : ""}`);
+      else if (skipped.length) sayFailed(`Undone, except for ${skipped.length} ${skipped.length === 1 ? "change" : "changes"}: ${why}`);
+      else dismissUndo();
+    },
+    // Still there to try again.
+    onError: (err, batchId) => sayFailed(`Couldn't undo: ${err.message}`, batchId),
     onSettled: () => client.invalidateQueries(),
   });
 }
@@ -166,6 +179,7 @@ export function useRecurringEdit() {
     mutationFn: (input: { id: string; status?: "active" | "ended" | "ignored"; is_subscription?: boolean; message: string }) =>
       api<{ batch_id: string; change_ids: string[] }>(`/api/recurring/${input.id}`, { status: input.status, is_subscription: input.is_subscription }, "PATCH"),
     onSuccess: (res, input) => offerUndo(input.message, res.change_ids.length ? res.batch_id : null),
+    onError: notSaved,
     onSettled: () => client.invalidateQueries(),
   });
 }
@@ -175,17 +189,19 @@ export function useDismissAlerts() {
   return useMutation({
     mutationFn: (ids: string[]) => api<{ batch_id: string; change_ids: string[]; dismissed: number }>("/api/alerts/dismiss", { ids }),
     onSuccess: (res) => offerUndo(res.dismissed === 1 ? "Alert dismissed" : `${res.dismissed} alerts dismissed`, res.change_ids.length ? res.batch_id : null),
+    onError: notSaved,
     onSettled: () => client.invalidateQueries(),
   });
 }
 
-/** Any edit that returns a batch: send it, offer undo, refresh. */
-export function useEdit() {
+/** Any edit that returns a batch: send it, offer undo, refresh. `inline`: the caller shows `error` itself. */
+export function useEdit({ inline = false } = {}) {
   const client = useQueryClient();
   return useMutation({
     mutationFn: (input: { path: string; body?: unknown; method?: "POST" | "PATCH" | "DELETE"; message: string }) =>
       api<{ batch_id: string; change_ids: string[] }>(input.path, input.body ?? {}, input.method ?? "POST"),
     onSuccess: (res, input) => offerUndo(input.message, res.change_ids.length ? res.batch_id : null),
+    onError: inline ? undefined : notSaved,
     onSettled: () => client.invalidateQueries(),
   });
 }

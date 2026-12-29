@@ -3,13 +3,21 @@ import type { CashFlowMonth, FlowItem, SpendingBreakdown } from "../api.ts";
 import { BarList, ColumnChart, FlowChart, type FlowNode } from "../components/charts.tsx";
 import { ChevronLeft, ChevronRight } from "../components/icons.tsx";
 import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
-import { money, monthEnd, monthLabel, percent, periodRange, share, shiftPeriod, txLink } from "../lib/format.ts";
+import { countedLink, money, monthEnd, monthLabel, percent, periodRange, share, shiftPeriod } from "../lib/format.ts";
 import { useGet, useStatus } from "../lib/hooks.ts";
 
 export function Spending() {
   const [params, setParams] = useSearchParams();
-  const today = useStatus().data?.today;
+  const status = useStatus();
+  const today = status.data?.today;
   const period = params.get("p") ?? today?.slice(0, 7);
+  if (!today && status.error)
+    return (
+      <>
+        <PageHeader title="Spending" />
+        <ErrorNote error={status.error} />
+      </>
+    );
   if (!period || !today) return null;
   return (
     <Period
@@ -67,7 +75,7 @@ function Period({ period, today, takeHome, setPeriod, setTakeHome }: PeriodProps
   const full = takeHome ? null : (flow?.full ?? null);
   const view = full ?? flow?.take_home;
   const linkOf = (i: FlowItem) =>
-    i.category_id ? txLink({ category_id: i.category_id, from, to }) : i.group_id ? txLink({ group_id: i.group_id, kind: "expense", from, to }) : i.from_stubs ? "/documents" : undefined;
+    i.category_id ? countedLink({ category_id: i.category_id, from, to }) : i.group_id ? countedLink({ group_id: i.group_id, kind: "expense", from, to }) : i.from_stubs ? "/documents" : undefined;
   const nodes = (items: FlowItem[]): FlowNode[] => items.map((i) => ({ key: i.key, label: i.label, value: i.cents, to: linkOf(i) }));
 
   return (
@@ -108,8 +116,8 @@ function Period({ period, today, takeHome, setPeriod, setTakeHome }: PeriodProps
 
       <div className="grid grid-cols-3 gap-px overflow-hidden rounded-[10px] border border-line bg-line">
         {[
-          { name: "Spent", value: spent, to: txLink({ kind: "expense", from, to }), sub: period !== current && previous > 0 && delta !== 0 ? `${percent(delta / previous)} ${delta > 0 ? "more" : "less"} than the ${yearly ? "year" : "month"} before` : null },
-          { name: "Income", value: earned, to: txLink({ kind: "income", from, to }), sub: flow?.full ? <>Reached your bank, of <span className="fh-private"><span className="num">{money(flow.full.total_cents, { whole: true })}</span></span> in all</> : null },
+          { name: "Spent", value: spent, to: countedLink({ kind: "expense", from, to }), sub: period !== current && previous > 0 && delta !== 0 ? `${percent(delta / previous)} ${delta > 0 ? "more" : "less"} than the ${yearly ? "year" : "month"} before` : null },
+          { name: "Income", value: earned, to: countedLink({ kind: "income", from, to }), sub: flow?.full ? <>Reached your bank, of <span className="fh-private"><span className="num">{money(flow.full.total_cents, { whole: true })}</span></span> in all</> : null },
           { name: "Net", value: saved, to: null, sub: earned > 0 && saved > 0 ? `${percent(saved / earned)} of income saved` : null },
         ].map((s) => (
           <div key={s.name} className="bg-panel px-4 py-3">
@@ -134,7 +142,7 @@ function Period({ period, today, takeHome, setPeriod, setTakeHome }: PeriodProps
             <div className="pt-1 pb-2.5">
               {ordered.map((g) => (
                 <div key={g.id} className="mt-2.5">
-                  <Link to={txLink({ group_id: g.id, kind: "expense", from, to })} className="flex items-baseline justify-between px-4 text-[13px] font-medium hover:text-accent">
+                  <Link to={countedLink({ group_id: g.id, kind: "expense", from, to })} className="flex items-baseline justify-between px-4 text-[13px] font-medium hover:text-accent">
                     <span>{g.name}</span>
                     <span className="num">
                       {money(g.total, { whole: true })}
@@ -144,14 +152,14 @@ function Period({ period, today, takeHome, setPeriod, setTakeHome }: PeriodProps
                   <BarList
                     total={charged}
                     scale={Math.max(1, ...spending.map((c) => -c.total_cents))}
-                    rows={g.items.map((c) => ({ key: c.category_id, label: c.name, sub: `${c.count}`, value: -c.total_cents, to: txLink({ category_id: c.category_id, from, to }) }))}
+                    rows={g.items.map((c) => ({ key: c.category_id, label: c.name, sub: `${c.count}`, value: -c.total_cents, to: countedLink({ category_id: c.category_id, from, to }) }))}
                   />
                 </div>
               ))}
               {refunds.length > 0 && (
                 <div className="mt-2.5 border-t border-line-soft pt-2">
                   {refunds.map((c) => (
-                    <Link key={c.category_id} to={txLink({ category_id: c.category_id, from, to })} className="flex items-baseline justify-between px-4 py-0.5 text-[13px] hover:text-accent">
+                    <Link key={c.category_id} to={countedLink({ category_id: c.category_id, from, to })} className="flex items-baseline justify-between px-4 py-0.5 text-[13px] hover:text-accent">
                       <span>
                         {c.name} <span className="text-xs text-faint">more refunded than charged</span>
                       </span>
@@ -178,7 +186,7 @@ function Period({ period, today, takeHome, setPeriod, setTakeHome }: PeriodProps
                   label: monthLabel(m.month, "narrow").slice(0, 1),
                   title: monthLabel(m.month),
                   values: [m.spending_cents],
-                  links: [txLink({ kind: "expense", from: `${m.month}-01`, to: monthEnd(m.month) })],
+                  links: [countedLink({ kind: "expense", from: `${m.month}-01`, to: monthEnd(m.month) })],
                 }))}
                 height={160}
               />
@@ -189,7 +197,7 @@ function Period({ period, today, takeHome, setPeriod, setTakeHome }: PeriodProps
               {data && data.merchants.length === 0 ? (
                 <Empty>Nothing yet.</Empty>
               ) : (
-                <BarList rows={(data?.merchants ?? []).map((m) => ({ key: m.merchant, label: m.merchant, sub: `${m.count}`, value: -m.total_cents, to: txLink({ merchant: m.merchant, from, to }) }))} />
+                <BarList rows={(data?.merchants ?? []).map((m) => ({ key: m.merchant, label: m.merchant, sub: `${m.count}`, value: -m.total_cents, to: countedLink({ merchant: m.merchant, from, to }) }))} />
               )}
             </div>
           </Card>

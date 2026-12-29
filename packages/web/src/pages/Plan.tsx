@@ -6,6 +6,8 @@ import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { parseDollars } from "../components/wealth.tsx";
 import { money, moneyCompact, percent } from "../lib/format.ts";
 import { useDebounced, useEdit, useGet, useWidth } from "../lib/hooks.ts";
+import { type Calc, CALCS, savedOrMore, toOverrides } from "../lib/house.ts";
+import { type FormProfile, profileFrom, profileText, type ProfileText, type Savings as Balances } from "../lib/profile.ts";
 
 /*
  * Taxes this year, retirement and a house. Every number comes from an engine
@@ -14,7 +16,6 @@ import { useDebounced, useEdit, useGet, useWidth } from "../lib/hooks.ts";
  * what-if until it's saved as a scenario or into the profile.
  */
 
-type Balances = { taxableCents: number; traditionalCents: number; rothCents: number; hsaCents: number };
 type Split = { toDateCents: number; restOfYearCents: number };
 type Earner = {
   label: string;
@@ -26,24 +27,12 @@ type Earner = {
   restOfYearRegularWithholdingCents?: number;
   [k: string]: unknown;
 };
-type Rate = { realReturn: number; volatility: number };
-interface Profile {
-  birth_year: number | null;
-  filing_status: "single" | "mfj" | "mfs" | "hoh";
-  state: string | null;
-  retirement_age: number;
-  end_age: number;
-  retirement_spending_cents: number | null;
-  social_security: { annual_benefit_cents: number; start_age: number } | null;
-  social_security_claim_age: number;
-  social_security_trust_fund_cut: boolean;
-  annual_savings: Balances | null;
+interface Profile extends FormProfile {
   savings_growth: number;
-  returns: { stocks: Rate; bonds: Rate; cash: Rate; inflation: number };
   tax: { earners: Earner[]; [k: string]: unknown } | null;
-  student_loan_interest: { year: number; paid_cents: number; qualified: boolean; from_relative?: boolean } | null;
 }
 interface PlanData {
+  today: string;
   profile: Profile;
   retirement: {
     input: {
@@ -58,6 +47,8 @@ interface PlanData {
     };
     missing: string[];
     sources: Record<string, string>;
+    /** What the data alone says, for the figures the profile can replace. */
+    from_data: { annualSavings: Balances | null; retirementSpendingCents: number | null };
   };
   tax: { input: { state?: string | null; [k: string]: unknown } | null; missing: string[]; sources: Record<string, string> };
   states_without_wage_tax: Record<string, { name: string; note?: string }>;
@@ -369,7 +360,7 @@ function Tax({ data }: { data: PlanData }) {
   const [bonus, setBonus] = useState("");
   const bonusCents = useDebounced(parseDollars(bonus), 300);
   const whatif = useRun<{ change: { federalTaxCents: number; balanceDueCents: number } }>("tax_whatif", ready && bonusCents ? { whatif: { type: "bonus", amountCents: bonusCents } } : null);
-  const year = new Date().getFullYear();
+  const year = data.today.slice(0, 4);
   const t = run.data?.result;
 
   return (
@@ -466,7 +457,7 @@ function EarnerForm({ profile, onDone }: { profile: Profile; onDone: () => void 
       withheldRest: dollars(e.restOfYearRegularWithholdingCents),
     })),
   );
-  const edit = useEdit();
+  const edit = useEdit({ inline: true });
   const parsed = rows.map((r) => Object.fromEntries(Object.entries(r).map(([k, v]) => [k, k === "label" ? v : v.trim() === "" ? 0 : parseDollars(v)])));
   const invalid = parsed.some((r) => Object.values(r).some((v) => v === null)) || rows.some((r) => !r.label?.trim());
 
@@ -539,81 +530,13 @@ function FieldPair({ label, a, b, set }: { label: string; a: string; b: string; 
 
 // ─── House ──────────────────────────────────────────────────────────────────
 
-type FieldKind = "money" | "pct" | "int";
-interface Calc {
-  kind: string;
-  label: string;
-  fields: [key: string, label: string, kind: FieldKind, initial: string][];
-}
-
-const HOME: Calc["fields"] = [
-  ["priceCents", "Price", "money", "450,000"],
-  ["downPaymentCents", "Down payment", "money", "90,000"],
-  ["annualRate", "Mortgage rate %", "pct", "6.5"],
-  ["propertyTaxRate", "Property tax % a year", "pct", "1.0"],
-  ["insuranceAnnualCents", "Insurance a year", "money", "1,800"],
-  ["hoaMonthlyCents", "HOA a month", "money", "0"],
-];
-
-const CALCS: Calc[] = [
-  { kind: "house_cost", label: "Monthly cost", fields: HOME },
-  {
-    kind: "house_affordability",
-    label: "Afford",
-    fields: [...HOME.filter(([k]) => k !== "priceCents"), ["grossMonthlyIncomeCents", "Gross income a month (blank: from pay)", "money", ""], ["monthlyDebtsCents", "Other debt payments a month", "money", "0"]],
-  },
-  { kind: "rent_vs_buy", label: "Rent or buy", fields: [...HOME, ["rentMonthlyCents", "Rent a month", "money", "2,500"], ["horizonYears", "Years you'd stay", "int", "10"]] },
-  {
-    kind: "payoff_vs_invest",
-    label: "Pay off or invest",
-    fields: [
-      ["balanceCents", "Mortgage balance", "money", "300,000"],
-      ["annualRate", "Rate %", "pct", "6.5"],
-      ["remainingMonths", "Months left", "int", "300"],
-      ["extraMonthlyCents", "Extra a month", "money", "500"],
-    ],
-  },
-  {
-    kind: "refinance",
-    label: "Refinance",
-    fields: [
-      ["balanceCents", "Balance", "money", "300,000"],
-      ["currentRate", "Current rate %", "pct", "7"],
-      ["remainingMonths", "Months left", "int", "330"],
-      ["newRate", "New rate %", "pct", "6"],
-      ["closingCostsCents", "Closing costs", "money", "6,000"],
-    ],
-  },
-];
-
-function toOverrides(calc: Calc, values: Record<string, string>): Record<string, unknown> | null {
-  const out: Record<string, unknown> = {};
-  for (const [key, , kind] of calc.fields) {
-    const raw = (values[key] ?? "").trim();
-    if (raw === "") {
-      if (key === "grossMonthlyIncomeCents") continue;
-      return null;
-    }
-    if (kind === "money") {
-      const c = parseDollars(raw);
-      if (c === null || c < 0) return null;
-      out[key] = c;
-    } else {
-      const n = Number(raw.replace(/[%,]/g, ""));
-      if (!Number.isFinite(n) || n < 0) return null;
-      out[key] = kind === "pct" ? n / 100 : Math.round(n);
-    }
-  }
-  return out;
-}
-
 function House() {
   const [tab, setTab] = useState(0);
   const calc = CALCS[tab]!;
   const [values, setValues] = useState<Record<string, Record<string, string>>>({});
   const current = { ...Object.fromEntries(calc.fields.map(([k, , , v]) => [k, v])), ...values[calc.kind] };
   // The tab and its inputs settle together, so a tab switch never sends one calculator's inputs to another.
-  const settled = JSON.parse(useDebounced(JSON.stringify({ kind: calc.kind, overrides: toOverrides(calc, current) }), 250)) as {
+  const settled = JSON.parse(useDebounced(JSON.stringify({ kind: calc.kind, overrides: toOverrides(calc, current).overrides }), 250)) as {
     kind: string;
     overrides: Record<string, unknown> | null;
   };
@@ -654,7 +577,7 @@ function House() {
       </div>
       <div className="grid gap-4 px-4 pt-3 pb-2 md:grid-cols-[minmax(0,15rem)_1fr]">
         <div className="grid content-start gap-1.5 text-[13px]">
-          {calc.fields.map(([key, label, kind]) => (
+          {calc.fields.map(([key, label]) => (
             <label key={key} className="flex items-center justify-between gap-2">
               <span className="text-muted">{label}</span>
               <input
@@ -662,15 +585,15 @@ function House() {
                 inputMode="decimal"
                 value={current[key] ?? ""}
                 placeholder={key === "grossMonthlyIncomeCents" ? "from pay" : undefined}
-                aria-invalid={kind === "money" && (current[key] ?? "").trim() !== "" && parseDollars(current[key] ?? "") === null}
+                aria-invalid={typed.overrides === null && typed.field === key}
                 onChange={(e) => setValues({ ...values, [calc.kind]: { ...current, [key]: e.target.value } })}
               />
             </label>
           ))}
         </div>
         <div className="min-w-0">
-          {typed === null ? (
-            <p className="text-[13px] text-muted">Fill in every box with a number.</p>
+          {typed.overrides === null ? (
+            <p role="status" className="text-[13px] text-muted">{typed.problem}</p>
           ) : run.error ? (
             <ErrorNote error={run.error} />
           ) : fresh ? (
@@ -697,6 +620,18 @@ function HouseResult({ kind, run }: { kind: string; run: Run<Record<string, unkn
   const m = (c: number) => money(c, { whole: true });
   if (kind === "house_cost" || kind === "house_affordability") {
     const cost = kind === "house_cost" ? r : r.at;
+    if (!cost)
+      return (
+        <>
+          <div className="font-serif text-[30px] leading-none">Nothing fits</div>
+          <div className="mt-1 text-xs text-muted">
+            {r.maxHousingCents > 0
+              ? `Taxes and insurance alone cost more than the ${m(r.maxHousingCents)} a month left for housing`
+              : "Other debts leave no room for housing"}
+            {r.limitedBy === "front_end" ? ", at 28% of income." : ", with all debts at 36% of income."}
+          </div>
+        </>
+      );
     return (
       <>
         <div className="flex flex-wrap items-end gap-x-8 gap-y-2">
@@ -754,13 +689,13 @@ function HouseResult({ kind, run }: { kind: string; run: Run<Record<string, unkn
   }
   return (
     <>
-      <div className="num font-serif text-[30px] leading-none">{m(r.monthlySavingsCents)}</div>
+      <div className="num font-serif text-[30px] leading-none">{m(Math.abs(r.monthlySavingsCents))}</div>
       <div className="mt-1 text-xs text-muted">{r.monthlySavingsCents >= 0 ? "less a month" : "more a month"}</div>
       <ul className="mt-3 text-[13px]">
         <Row label="Payment now" value={m(r.currentPaymentCents)} />
         <Row label="New payment" value={m(r.newPaymentCents)} />
         <Row label="Closing costs paid back in" value={r.breakEvenMonths === null ? "never" : `${r.breakEvenMonths} months`} />
-        <Row label="Saved over the new loan" value={m(r.lifetimeSavingsCents)} note="payments plus closing costs, not adjusted for inflation" />
+        <Row label={r.lifetimeSavingsCents >= 0 ? "Saved over the new loan" : "Costs more over the new loan"} value={m(Math.abs(r.lifetimeSavingsCents))} note="payments plus closing costs, not adjusted for inflation" />
       </ul>
     </>
   );
@@ -784,13 +719,13 @@ function headline(s: Scenario): string {
     case "house_cost":
       return `${m(r.monthly.totalCents)}/mo`;
     case "house_affordability":
-      return `up to ${m(r.maxPriceCents)}`;
+      return r.maxPriceCents === null ? "nothing fits" : `up to ${m(r.maxPriceCents)}`;
     case "rent_vs_buy":
       return r.breakEvenYear === null ? "renting wins" : `buying wins in year ${r.breakEvenYear}`;
     case "payoff_vs_invest":
       return `${r.differenceCents >= 0 ? "investing" : "paying off"} +${m(Math.abs(r.differenceCents))}`;
     case "refinance":
-      return `${m(r.monthlySavingsCents)}/mo saved`;
+      return savedOrMore(r.monthlySavingsCents);
     default:
       return "";
   }
@@ -832,84 +767,60 @@ function Scenarios() {
 
 // ─── Profile ────────────────────────────────────────────────────────────────
 
-const pctText = (r: number) => String(Math.round(r * 1000) / 10);
-
 function ProfileCard({ data }: { data: PlanData }) {
   const p = data.profile;
   const incomplete = data.retirement.missing.length > 0;
-  const taxYear = new Date().getFullYear();
-  const loan = p.student_loan_interest?.year === taxYear ? p.student_loan_interest : null;
-  const initial = () => ({
-    birth_year: p.birth_year ? String(p.birth_year) : "",
-    filing_status: p.filing_status,
-    state: p.state ?? "",
-    retirement_age: String(p.retirement_age),
-    end_age: String(p.end_age),
-    spending: dollars(p.retirement_spending_cents),
-    ss_benefit: dollars(p.social_security?.annual_benefit_cents),
-    ss_age: String(p.social_security ? p.social_security.start_age : p.social_security_claim_age),
-    ss_cut: p.social_security_trust_fund_cut,
-    traditional: dollars(p.annual_savings?.traditionalCents),
-    roth: dollars(p.annual_savings?.rothCents),
-    hsa: dollars(p.annual_savings?.hsaCents),
-    taxable: dollars(p.annual_savings?.taxableCents),
-    stocks: pctText(p.returns.stocks.realReturn),
-    bonds: pctText(p.returns.bonds.realReturn),
-    inflation: pctText(p.returns.inflation),
-    student_loan: loan ? String(loan.paid_cents / 100) : "",
-  });
-  const [f, setF] = useState(initial);
-  const edit = useEdit();
-  const set = (k: keyof ReturnType<typeof initial>) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const taxYear = Number(data.today.slice(0, 4));
+  // Only what was typed is kept here; the rest follows the profile, so an undo or a change from elsewhere shows.
+  const [typed, setTyped] = useState<Partial<ProfileText>>({});
+  const f: ProfileText = { ...profileText(p, taxYear), ...typed };
+  const edit = useEdit({ inline: true });
+  const set = (k: keyof ProfileText) => (e: { target: { value: string } }) => setTyped({ ...typed, [k]: e.target.value });
   // What the data fills in when a field is left blank.
   const derived = data.retirement.input;
-  const thisYear = Number((data.retirement.input as { taxYear?: number }).taxYear ?? new Date().getFullYear());
-  const fromData = {
-    birth_year: p.birth_year ? undefined : String(thisYear - derived.currentAge),
+  const stubs = data.retirement.from_data.annualSavings;
+  const recent = data.retirement.from_data.retirementSpendingCents;
+  const fromData: Partial<Record<keyof ProfileText, string>> = {
+    birth_year: p.birth_year || data.retirement.missing.includes("birth_year") ? undefined : String(taxYear - derived.currentAge),
     state: p.state ? undefined : (data.tax.input?.state ?? undefined),
     ss_benefit: p.social_security || !derived.socialSecurity ? undefined : hint(derived.socialSecurity.annualBenefitCents),
-    traditional: p.annual_savings ? undefined : hint(derived.annualSavings.traditionalCents),
-    roth: p.annual_savings ? undefined : hint(derived.annualSavings.rothCents),
-    hsa: p.annual_savings ? undefined : hint(derived.annualSavings.hsaCents),
-    taxable: p.annual_savings ? undefined : hint(derived.annualSavings.taxableCents),
-  } as Partial<Record<keyof ReturnType<typeof initial>, string>>;
-  const cents = (s: string) => (s.trim() === "" ? 0 : parseDollars(s));
-  const num = (s: string) => (s.trim() === "" ? null : Number(s));
-
-  const build = () => {
-    const savings = { traditionalCents: cents(f.traditional), rothCents: cents(f.roth), hsaCents: cents(f.hsa), taxableCents: cents(f.taxable) };
-    const spending = f.spending.trim() === "" ? null : parseDollars(f.spending);
-    const ss = f.ss_benefit.trim() === "" ? null : { annual_benefit_cents: parseDollars(f.ss_benefit), start_age: num(f.ss_age) };
-    const claimAge = num(f.ss_age) ?? p.social_security_claim_age;
-    const pct = (s: string) => (num(s) ?? 0) / 100;
-    const interest = cents(f.student_loan);
-    const values = [...Object.values(savings), spending === null ? 0 : spending, ss ? ss.annual_benefit_cents : 0, interest];
-    if (values.some((v) => v === null)) return null;
-    const anySavings = Object.values(savings).some((v) => (v as number) > 0) || p.annual_savings !== null;
-    return {
-      birth_year: num(f.birth_year),
-      filing_status: f.filing_status,
-      state: f.state.trim() === "" ? null : f.state.trim(),
-      retirement_age: num(f.retirement_age),
-      end_age: num(f.end_age),
-      retirement_spending_cents: spending,
-      social_security: ss,
-      social_security_claim_age: claimAge,
-      social_security_trust_fund_cut: f.ss_cut,
-      annual_savings: anySavings ? savings : null,
-      returns: { stocks: { ...p.returns.stocks, realReturn: pct(f.stocks) }, bonds: { ...p.returns.bonds, realReturn: pct(f.bonds) }, inflation: pct(f.inflation) },
-      // Left alone unless the amount changed: Claude may have saved more about the loan than this field shows.
-      ...(f.student_loan === initial().student_loan ? {} : { student_loan_interest: interest ? { qualified: true, from_relative: false, ...loan, year: taxYear, paid_cents: interest } : null }),
-    };
+    traditional: hint(stubs?.traditionalCents),
+    roth: hint(stubs?.rothCents),
+    hsa: hint(stubs?.hsaCents),
+    taxable: hint(stubs?.taxableCents),
   };
-  const body = build();
+
+  const { problems, body } = profileFrom(f, p, taxYear);
+  const ready = Object.keys(problems).length === 0;
+  const save = () => {
+    const sent = typed;
+    edit.mutate(
+      { path: "/api/plan/profile", method: "PATCH", body, message: "Profile saved" },
+      // The profile has them by now. What was typed while it saved stays.
+      { onSuccess: () => setTyped((now) => Object.fromEntries(Object.entries(now).filter(([k, v]) => sent[k as keyof ProfileText] !== v))) },
+    );
+  };
   const stateNote = f.state.trim().length === 2 ? data.states_without_wage_tax[f.state.trim().toUpperCase()] : undefined;
 
-  const field = (k: keyof ReturnType<typeof initial>, label: string, w = "w-24", hint?: string) => (
-    <label className="flex items-center justify-between gap-2">
-      <span className="text-muted">{label}</span>
-      <input className={`field num ${w}`} value={String(f[k])} onChange={set(k)} placeholder={fromData[k] ?? hint} />
-    </label>
+  const field = (k: keyof ProfileText, label: string, w = "w-24", hint?: string) => (
+    <div>
+      <label className="flex items-center justify-between gap-2">
+        <span className="text-muted">{label}</span>
+        <input
+          className={`field num ${w}`}
+          value={String(f[k])}
+          onChange={set(k)}
+          placeholder={fromData[k] ?? hint}
+          aria-invalid={problems[k] !== undefined}
+          aria-describedby={problems[k] ? `profile-${k}` : undefined}
+        />
+      </label>
+      {problems[k] && (
+        <p id={`profile-${k}`} role="status" className="mt-0.5 text-right text-xs text-alert">
+          {problems[k]}
+        </p>
+      )}
+    </div>
   );
 
   return (
@@ -936,12 +847,12 @@ function ProfileCard({ data }: { data: PlanData }) {
           {field("retirement_age", "Retire at", "w-14")}
           {field("end_age", "Plan to age", "w-14")}
           {field("spending", "Spending a year in retirement", "w-24", "recent")}
-          <p className="text-xs text-faint">Blank uses your recent spending, {money(data.retirement.input.retirementSpendingCents, { whole: true })} a year.</p>
+          <p className="text-xs text-faint">{recent === null ? "Blank uses your recent spending, once there's a complete month of it on file." : `Blank uses your recent spending, ${money(recent, { whole: true })} a year.`}</p>
           {field("ss_benefit", "Social Security a year", "w-24", "none")}
           {field("ss_age", "Starting at", "w-14")}
           <label className="flex items-center justify-between gap-2">
             <span className="text-muted">Only what the trust fund can pay after 2034 (about 83%)</span>
-            <input type="checkbox" checked={f.ss_cut} onChange={(e) => setF({ ...f, ss_cut: e.target.checked })} />
+            <input type="checkbox" checked={f.ss_cut} onChange={(e) => setTyped({ ...typed, ss_cut: e.target.checked })} />
           </label>
           {field("student_loan", `Student loan interest paid in ${taxYear}`, "w-24", "none")}
           <p className="text-xs text-faint">Only for a loan taken out for your own, your spouse's or a dependent's education, and not one from a relative or an employer's plan.</p>
@@ -957,10 +868,10 @@ function ProfileCard({ data }: { data: PlanData }) {
           {field("inflation", "Inflation", "w-14")}
           {edit.error && <ErrorNote error={edit.error} />}
           <div className="mt-2 flex gap-2">
-            <button type="button" className="btn btn-primary" disabled={!body || edit.isPending} onClick={() => body && edit.mutate({ path: "/api/plan/profile", method: "PATCH", body, message: "Profile saved" })}>
+            <button type="button" className="btn btn-primary" disabled={!ready || edit.isPending} onClick={save}>
               Save profile
             </button>
-            <button type="button" className="btn" onClick={() => setF(initial())}>
+            <button type="button" className="btn" onClick={() => setTyped({})}>
               Reset
             </button>
           </div>

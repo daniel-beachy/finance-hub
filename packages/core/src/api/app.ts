@@ -228,6 +228,8 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
         from: q("from"),
         to: q("to"),
         review: q("review") as ReviewTab | undefined,
+        counted: q("counted") === "1",
+        budgetedIn: q("budgeted"),
         sort: q("sort") as TransactionSort | undefined,
       }),
     );
