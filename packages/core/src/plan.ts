@@ -519,8 +519,8 @@ export async function taxDefaults(db: SqlDriver, today: string, profile?: PlanPr
   const earners: EarnerInput[] = tax.earners.map((e) => ({ ...e }));
   // RSU vests still to come this year, at the latest price, for the first earner if none were entered (pay stubs bring their own).
   if (earners[0] && !earners[0].rsuVests && entered) {
-    const equity = await equityView(db, today);
-    const rest = equity.upcoming.filter((v) => v.date.startsWith(String(year)) && v.date > today).reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
+    const { grants } = await equityView(db, today);
+    const rest = grants.flatMap((g) => (g.kind === "rsu" ? g.vests : [])).filter((v) => v.date.startsWith(String(year)) && v.date > today).reduce((n, v) => n + (v.est_value_cents ?? 0), 0);
     if (rest > 0) {
       earners[0].rsuVests = { toDateCents: 0, restOfYearCents: rest };
       sources.rsuVests = `Vests left in ${year} from the RSU grants at the latest price, for ${earners[0].label}. Vests so far this year aren't counted unless entered.`;

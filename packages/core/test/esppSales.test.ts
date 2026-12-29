@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { type CoreDeps, computeFederalTax, esppDisposition, esppSales, type GrantInput, saveEquityGrant, setPlanProfile, type SqlDriver, taxDefaults, undo } from "../src/index.ts";
+import { type CoreDeps, computeFederalTax, esppDisposition, esppSales, type GrantInput, payrollYears, saveEquityGrant, savingsFromPayroll, setPlanProfile, type SqlDriver, taxDefaults, undo } from "../src/index.ts";
 import { makeDeps } from "./helpers.ts";
 
 // Everything here is made up, or an example from IRS Publication 525.
@@ -203,5 +203,50 @@ describe("ESPP sales in the tax estimate", () => {
   it("gives the same tax as the sale worked out alone", () => {
     const sale = { shares: 100, offeringDate: "2024-07-01", purchaseDate: "2026-01-02", saleDate: "2026-07-02", fmvAtOfferingCents: $(22), fmvAtPurchaseCents: $(23), purchasePriceCents: $(20), salePriceCents: $(30), discountRate: 2 / 22 };
     expect(esppDisposition(sale)).toMatchObject({ basisCents: $(2_300), proceedsCents: $(3_000) });
+  });
+});
+
+// A purchase in a qualified plan brings no income: that comes with the sale (Publication 525, Employee stock purchase plan).
+describe("ESPP purchases still held", () => {
+  /** $240,000 of pay and $10,000 of stock income through November 30, with a share at $30 now. */
+  beforeEach(async () => {
+    await setPlanProfile(deps, { filing_status: "single" });
+    await db.run("INSERT INTO documents (id, sha256, kind, title, original_name, stored_path, bytes, status, imported_at) VALUES ('d', 'd', 'paystub', 'A file', 'f.pdf', 'f.pdf', 1, 'parsed', '2026-12-01T00:00:00Z')");
+    await db.run("INSERT INTO paychecks (id, stub_key, document_id, person, employer, pay_date, period_start, period_end, gross_cents, net_cents, created_at) VALUES ('p', 'p', 'd', 'owner-1', 'Willow', '2026-11-30', '2026-11-01', '2026-11-30', 1, 1, '2026-12-01T00:00:00Z')");
+    for (const [i, [kind, ytd]] of ([["regular", 240_000], ["stock", 10_000], ["federal_tax", -50_000]] as const).entries())
+      await db.run("INSERT INTO paycheck_lines (paycheck_id, n, section, kind, label, current_cents, ytd_cents) VALUES ('p', ?, 'x', ?, ?, 0, ?)", [i, kind, kind, $(ytd)]);
+    await db.run("INSERT INTO holdings (account_id, security_id, as_of, quantity, price, value_cents) VALUES ('Stock plan', 'w', '2026-12-01', 1000, 30, 3000000)");
+  });
+  const purchase = (date: string) => willow({ grant_date: "2026-01-01", vests: [{ date, shares: 1000, fmv_cents: $(28), paid_cents: $(20) }] });
+  const rsu = (vests: { date: string; shares: number }[]) => saveEquityGrant(deps, { kind: "rsu", ticker: "WLLW", grant_date: "2025-01-01", label: "RSU", vests });
+  const stillToCome = async () => (await payrollYears(db, today))[0]!.rsu_rest_of_year_cents;
+
+  it("adds no stock income after the last recorded vest, or to the savings", async () => {
+    const { grant_id } = await rsu([{ date: "2026-05-15", shares: 400 }]);
+    await db.run("INSERT INTO equity_vests (id, grant_id, date, shares, fmv_cents, income_cents, net_shares, created_at) VALUES ('v', ?, '2026-05-15', 400, 2500, 1000000, 400, '2026-05-16T00:00:00Z')", [grant_id]);
+    await purchase("2026-06-30");
+    expect(await stillToCome()).toBe(0);
+    // 78% of the $10,000 of vested stock is kept.
+    expect(savingsFromPayroll(await payrollYears(db, today)).savings.taxableCents).toBe($(7_800));
+    expect(computeFederalTax((await taxDefaults(db, today)).input!).income.wagesCents).toBe($(250_000));
+    // A vest after the last recorded one still counts: 50 at $30.
+    await rsu([{ date: "2026-12-04", shares: 50 }]);
+    expect(await stillToCome()).toBe($(1_500));
+  });
+
+  it("adds none when no vest is recorded and the purchase is after the latest stub", async () => {
+    await purchase("2026-12-04");
+    expect(await stillToCome()).toBe(0);
+    await rsu([{ date: "2026-12-04", shares: 50 }]);
+    expect(await stillToCome()).toBe($(1_500));
+  });
+
+  it("adds none to pay entered by hand, where RSU vests still count", async () => {
+    await setPlanProfile(deps, { tax: { earners: [{ label: "Me", regularPay: { toDateCents: $(240_000), restOfYearCents: 0 }, federalWithholdingToDateCents: 0 }] } } as never);
+    await purchase("2026-12-31");
+    const vests = async () => (await taxDefaults(db, today)).input!.earners[0]!.rsuVests;
+    expect(await vests()).toBeUndefined();
+    await rsu([{ date: "2026-12-15", shares: 50 }]);
+    expect(await vests()).toEqual({ toDateCents: 0, restOfYearCents: $(1_500) });
   });
 });
