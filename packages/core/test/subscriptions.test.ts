@@ -245,6 +245,22 @@ describe("trials that turned paid", () => {
     expect((await listAlerts(deps.db)).filter((a) => ["price_increase", "new_subscription"].includes(a.kind))).toEqual([]);
   });
 
+  it("doesn't come back as a price increase once it's old news, but a later rise is one", async () => {
+    await monthly("Pageturner", "05", "2026-03", "2026-05", -100, { category: "software.subscriptions" });
+    await charge("2026-06-05", -1199, "Pageturner", { category: "software.subscriptions" });
+    setDay("2026-06-10");
+    const [trial] = await raised();
+    expect(trial!.title).toBe("Pageturner went from a $1 first price to $11.99");
+    await updateFinding(deps, trial!.id, { status: "dismissed" });
+    await monthly("Pageturner", "05", "2026-07", "2026-09", -1199, { category: "software.subscriptions" });
+    setDay("2026-09-10");
+    expect(await titles()).toEqual([]);
+    expect((await listAlerts(deps.db)).filter((a) => a.kind === "price_increase")).toEqual([]);
+    await monthly("Pageturner", "05", "2026-10", "2026-11", -1399, { category: "software.subscriptions" });
+    setDay("2026-11-10");
+    expect(await titles()).toEqual(["Pageturner went up from $11.99 to $13.99 a month"]);
+  });
+
   it("is quiet about a bigger plan, a shop, a day pass years ago and purchases", async () => {
     // One person's plan became a family's.
     await charge("2026-10-08", -1199, "Tunebox");
@@ -302,6 +318,38 @@ describe("a price change that isn't an increase", () => {
     await monthly("Streamly", "05", "2026-01", "2026-09", -1599);
     await monthly("Streamly", "05", "2026-10", "2026-11", -1799);
     expect(await titles()).toEqual(["Streamly went up from $15.99 to $17.99 a month"]);
+  });
+
+  it("is quiet about a bill that varies, wherever two months happen to be the same", async () => {
+    const water = [3100, 3100, 4512, 3890, 5233, 4105, 3675, 4420];
+    for (const [i, cents] of water.entries()) await charge(`2026-${String(i + 3).padStart(2, "0")}-14`, -cents, "Harbor Water", { category: "utilities.water" });
+    // The two the same come right before the latest one.
+    const power = [6100, 9800, 7300, 8800, 8800, 9900];
+    for (const [i, cents] of power.entries()) await charge(`2026-${String(i + 6).padStart(2, "0")}-02`, -cents, "Harbor Power", { category: "utilities.energy" });
+    expect(await titles()).toEqual([]);
+    expect((await listRecurring(deps.db, today())).map((s) => [s.label, s.charge_count, s.previous_amount_cents])).toEqual([
+      ["Harbor Water", 8, null],
+      ["Harbor Power", 6, null],
+    ]);
+  });
+
+  it("raises a rise from a steady price as it charges, while it lasts, and again at the next one", async () => {
+    const seen = async (day: string, cents: number) => {
+      await charge(day, -cents, "Clearwave", { category: "utilities.internet" });
+      setDay(day);
+      return (await raised()).map((f) => [f.title, f.detail]);
+    };
+    await monthly("Clearwave", "05", "2026-01", "2026-03", -5000, { category: "utilities.internet" });
+    const first = [["Clearwave went up from $50 to $60 a month", "The new price first charged on Apr 5. It comes to $120 more a year."]];
+    expect(await seen("2026-04-05", 6000)).toEqual(first);
+    // A few cents of tax on top is still the same price.
+    expect(await seen("2026-05-05", 6012)).toEqual([["Clearwave went up from $50 to $60.12 a month", "The new price first charged on Apr 5. It comes to $121.44 more a year."]]);
+    expect(await seen("2026-06-05", 6000)).toEqual(first);
+    expect(await seen("2026-07-05", 6000)).toEqual(first);
+    expect(await seen("2026-08-05", 6000)).toEqual(first);
+    const second = [["Clearwave went up from $60 to $72 a month", "The new price first charged on Sep 5. It comes to $144 more a year."]];
+    expect(await seen("2026-09-05", 7200)).toEqual(second);
+    expect(await seen("2026-10-05", 7200)).toEqual(second);
   });
 });
 

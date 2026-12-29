@@ -183,12 +183,51 @@ describe("a price above last time", () => {
     expect((await listRecurring(deps.db, today()))[0]).toMatchObject({ amount_cents: -7900, previous_amount_cents: -7000 });
   });
 
+  it("still knows a year and more later that a rise was announced, and raises the next one", async () => {
+    setDay("2025-11-10");
+    await monthly("Fernway Internet", "05", [["2025-09", -1500], ["2025-10", -1500], ["2025-11", -1500]]);
+    await saveBill(deps, { kind: "renewal", payee: "Fernway Internet", due_on: "2025-12-05", amount_cents: 1800 });
+    const [announced] = await raised();
+    expect(announced!.title).toBe("Fernway Internet goes up from $15 to $18 on Dec 5");
+    await updateFinding(deps, announced!.id, { status: "dismissed" });
+    await monthly("Fernway Internet", "05", ["2025-12", ...Array.from({ length: 12 }, (_, i) => `2026-${String(i + 1).padStart(2, "0")}`), "2027-01"].map((m) => [m, -1800]));
+    // 401 days after the notice's day.
+    setDay("2027-01-10");
+    expect(await titles()).toEqual([]);
+    await charge("2027-02-05", -2100, "Fernway Internet");
+    setDay("2027-02-06");
+    expect(await titles()).toEqual(["Fernway Internet went up from $18 to $21 a month"]);
+  });
+
   it("puts the notice's day and price in the coming charges, once", async () => {
     await monthly("Fernway Internet", "18", [["2026-08", -7000], ["2026-09", -7000], ["2026-10", -7000]]);
     await saveBill(deps, { kind: "renewal", payee: "Fernway Internet", due_on: "2026-11-19", amount_cents: 7900 });
     await settle(deps);
     const coming = async () => withBills(upcomingCharges(await listRecurring(deps.db, today()), today(), 40), await listBills(deps.db), today()).map((u) => [u.date, u.amount_cents]);
     expect(await coming()).toEqual([["2026-11-19", -7900], ["2026-12-18", -7000]]);
+  });
+
+  it("puts a bill in place of one coming charge, the nearest", async () => {
+    const coming = async (days = 30) => withBills(upcomingCharges(await listRecurring(deps.db, today()), today(), days), await listBills(deps.db), today()).map((u) => [u.date, u.amount_cents / 100]);
+    for (const day of ["2026-10-01", "2026-10-15", "2026-10-29"]) await charge(day, -8000, "Fernway Internet");
+    await settle(deps);
+    expect(await coming()).toEqual([["2026-11-12", -80], ["2026-11-26", -80], ["2026-12-10", -80]]);
+    // As far from one as from the other: it's the first one that comes late.
+    const { bill_id } = await saveBill(deps, { kind: "bill", payee: "Fernway Internet", due_on: "2026-11-19", amount_cents: 9000 });
+    expect(await coming()).toEqual([["2026-11-19", -90], ["2026-11-26", -80], ["2026-12-10", -80]]);
+    await saveBill(deps, { id: bill_id, due_on: "2026-11-25" });
+    expect(await coming()).toEqual([["2026-11-12", -80], ["2026-11-25", -90], ["2026-12-10", -80]]);
+    // A second bill takes the charge nearest to it, not one that is taken.
+    await saveBill(deps, { kind: "bill", payee: "Fernway Internet", due_on: "2026-12-09", amount_cents: 8500 });
+    expect(await coming()).toEqual([["2026-11-12", -80], ["2026-11-25", -90], ["2026-12-09", -85]]);
+  });
+
+  it("puts a bill in place of a weekly charge due the same day, and leaves the weeks around it", async () => {
+    for (const day of ["2026-10-20", "2026-10-27", "2026-11-03", "2026-11-10"]) await charge(day, -2500, "Trailhead Lessons", { category: "personal.education" });
+    await saveBill(deps, { kind: "bill", payee: "Trailhead Lessons", due_on: "2026-11-24", amount_cents: 3000 });
+    await settle(deps);
+    const coming = withBills(upcomingCharges(await listRecurring(deps.db, today()), today(), 28), await listBills(deps.db), today());
+    expect(coming.map((u) => [u.date, u.amount_cents])).toEqual([["2026-11-17", -2500], ["2026-11-24", -3000], ["2026-12-01", -2500], ["2026-12-08", -2500]]);
   });
 
   it("raises a step up nobody announced, once, with its yearly cost", async () => {

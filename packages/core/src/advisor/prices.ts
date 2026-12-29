@@ -26,13 +26,17 @@ export const EVERY: Record<Cadence, string> = { weekly: "a week", biweekly: "eve
 export const pricesDetector: Detector = {
   name: "prices",
   async detect(db, today) {
-    const bills = await listBills(db, { from: addDays(today, -400) });
+    // Every notice there ever was: the rise it announced stays known for as long as the step shows.
+    const bills = await listBills(db);
     const steps = await priceSteps(db, today);
-    const trials = new Set((await paidTrials(db, today)).map((t) => t.paid[0]!.id));
+    // However long ago: a trial that is no longer news isn't an increase either.
+    const trials = new Set((await paidTrials(db, today, "")).map((t) => t.paid[0]!.id));
     const findings: Watched[] = [];
     const gaps: string[] = [];
+    const quiet: string[] = [];
     for (const b of bills) if (announced(b, today)) findings.push(fromNotice(b, today));
     for (const s of steps) {
+      const alert = `price_increase:${s.id}:${s.changed_on}`;
       const notice = bills.find((b) => b.rise_cents !== null && b.paid && b.paid.transaction_id === s.transaction_id);
       const extra = (s.to_cents - s.from_cents) * PER_YEAR[s.cadence];
       const [from, to] = [dollarsShort(s.from_cents), dollarsShort(s.to_cents)];
@@ -41,7 +45,11 @@ export const pricesDetector: Detector = {
         if (what === "plan" && s.changed_on >= addDays(today, -PLAN_NOTE_DAYS)) {
           gaps.push(`${s.label} went from ${from} to ${to} ${EVERY[s.cadence]} on ${shortDay(s.changed_on, today)}, which looks like a bigger plan, so it isn't raised as a price increase. If nobody changed the plan, ask for the old price.`);
         }
-        if (what !== "rise" || (s.transaction_id && trials.has(s.transaction_id))) continue;
+        if (what !== "rise") continue;
+        if (s.transaction_id && trials.has(s.transaction_id)) {
+          quiet.push(alert);
+          continue;
+        }
       }
       findings.push({
         key: notice ? priceKey(notice) : `price:${s.id}:${s.changed_on}`,
@@ -55,10 +63,10 @@ export const pricesDetector: Detector = {
         priority: extra >= NOTABLE_YEARLY_CENTS ? "normal" : "low",
         due_on: null,
         value_cents: extra,
-        replaces: [`price_increase:${s.id}:${s.changed_on}`],
+        replaces: [alert],
       });
     }
-    return { findings, gaps };
+    return { findings, gaps, quiet };
   },
 };
 

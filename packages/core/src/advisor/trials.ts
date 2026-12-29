@@ -36,10 +36,10 @@ const ONE_OFF_TOO: ReadonlySet<string> = new Set(["entertainment.games", "entert
 /**
  * Subscriptions that began with a low price and now charge the full one. A
  * free trial leaves no charge behind, so it can't be seen here: it shows as a
- * new subscription.
+ * new subscription. Only the ones still news, unless `from` asks for the ones
+ * that turned paid earlier too.
  */
-export async function paidTrials(db: SqlDriver, today: string): Promise<PaidTrial[]> {
-  const from = addDays(today, -TRIAL_RULES.newsDays);
+export async function paidTrials(db: SqlDriver, today: string, from = addDays(today, -TRIAL_RULES.newsDays)): Promise<PaidTrial[]> {
   const charges = await loadCharges(db);
   const byMerchant = new Map<string, Charge[]>();
   for (const c of charges) byMerchant.set(c.merchant, [...(byMerchant.get(c.merchant) ?? []), c]);

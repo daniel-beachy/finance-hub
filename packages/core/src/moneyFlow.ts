@@ -112,8 +112,8 @@ async function stubTotals(db: SqlDriver, from: string, to: string) {
 }
 
 export async function moneyFlow(db: SqlDriver, from: string, to: string, categories: CategoryTotal[]): Promise<MoneyFlow> {
-  const { sources, spending } = bankSides(categories);
-  const takeHome = balance(sources, [], spending, "Saved");
+  const seen = bankSides(categories);
+  const takeHome = balance(seen.sources, [], seen.spending, "Saved");
   const { stubs, earned, company, taken, stockKept } = await stubTotals(db, from, to);
   const hasStubs = stubs.length > 0 || (await db.all("SELECT 1 FROM paychecks LIMIT 1")).length > 0;
   if (!stubs.length) return { take_home: takeHome, full: null, has_stubs: hasStubs, notes: [] };
@@ -121,6 +121,17 @@ export async function moneyFlow(db: SqlDriver, from: string, to: string, categor
   const notes: string[] = [];
   const wholeYear = from.endsWith("-01-01") && to === `${from.slice(0, 4)}-12-31`;
   const year = Number(from.slice(0, 4));
+  const returns = wholeYear ? await filedReturns(db) : [];
+  // A refund or balance for an earlier year is already counted in that year.
+  const settled: string[] = [];
+  let ownYear = categories;
+  for (const r of returns.filter((x) => x.tax_year < year)) {
+    for (const m of await settledLater(db, r, from, to)) {
+      ownYear = ownYear.map((c) => (c.category_id === m.category_id ? { ...c, total_cents: c.total_cents - m.cents } : c));
+      settled.push(`The ${dollars(m.cents)} ${m.cents > 0 ? "refund" : "tax payment"} on ${shortDay(m.posted_date)} belongs to ${r.tax_year}, so it's left out here.`);
+    }
+  }
+  const { sources, spending } = bankSides(ownYear);
 
   // Money in: pay from the stubs, then what else reached the bank. The stubs' own deposits aren't counted twice.
   const match = company("401k_match");
@@ -179,23 +190,14 @@ export async function moneyFlow(db: SqlDriver, from: string, to: string, categor
 
   let out = spending;
   if (wholeYear) {
-    const returns = await filedReturns(db);
     const filed = returns.find((r) => r.tax_year === year);
     if (filed) {
-      ({ other, out, unexplained } = settleTaxes(filed, federal, direct, other, out, categories, unexplained));
+      ({ other, out, unexplained } = settleTaxes(filed, federal, direct, other, out, ownYear, unexplained));
       notes.push(`Federal tax is the actual figure from your ${year} return.`);
     } else {
       notes.push(`Taxes are what was withheld from pay. Once your ${year} return is in, its actual tax replaces the federal part.`);
     }
-    // A refund or balance for an earlier year is already counted in that year.
-    for (const r of returns.filter((x) => x.tax_year < year)) {
-      const moved = await settledLater(db, r, from, to);
-      for (const m of moved) {
-        if (m.cents > 0) other = positive(other.map((s) => (s.key === m.category_id ? { ...s, cents: s.cents - m.cents } : s)));
-        else out = positive(out.map((s) => (s.key === m.group_id ? { ...s, cents: s.cents + m.cents } : s)));
-        notes.push(`The ${dollars(m.cents)} ${m.cents > 0 ? "refund" : "tax payment"} on ${shortDay(m.posted_date)} belongs to ${r.tax_year}, so it's left out here.`);
-      }
-    }
+    notes.push(...settled);
   }
   const extra: FlowItem[] = unexplained < 0 ? [stub("other_pay", "Other pay", -unexplained)] : [];
   const rest: FlowItem[] = [stub("other_deductions", "Other deductions", Math.max(0, unexplained)), ...untracked];
@@ -234,8 +236,8 @@ function settleTaxes(filed: FiledReturn, withheld: number, direct: FlowItem[], o
 async function settledLater(db: SqlDriver, r: FiledReturn, from: string, to: string) {
   const cents = r.refund_cents || -r.owed_cents;
   if (!cents) return [];
-  return db.all<{ posted_date: string; cents: number; category_id: string; group_id: string }>(
-    `SELECT t.posted_date, t.amount_cents AS cents, t.category_id, c.group_id FROM transactions t JOIN categories c ON c.id = t.category_id
+  return db.all<{ posted_date: string; cents: number; category_id: string }>(
+    `SELECT t.posted_date, t.amount_cents AS cents, t.category_id FROM transactions t JOIN categories c ON c.id = t.category_id
      WHERE ${COUNTED_SQL} AND t.amount_cents = ? AND t.posted_date BETWEEN ? AND ? AND (c.kind = 'income' OR c.id = ?) ORDER BY 1 LIMIT 1`,
     [cents, from, to, TAXES_PAID],
   );

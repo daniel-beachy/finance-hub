@@ -201,6 +201,28 @@ describe("a filed return", () => {
     expect(next.notes.join(" ")).toContain("belongs to 2025");
   });
 
+  it("leaves out an earlier year's refund or payment wherever it is filed, and says so only then", async () => {
+    await stub("2025-06-13", STUB, await tx("2025-06-13", 320_000, "income.paycheck"));
+    await stub("2026-06-12", STUB, await tx("2026-06-12", 320_000, "income.paycheck"));
+    await add(form1040({ tax: "550.", payments: "800.", over: "250." }));
+    // No refund seen yet: nothing to leave out, and nothing said.
+    expect((await year(2026)).notes.join(" ")).not.toContain("belongs to 2025");
+    // Filed under Taxes next to an estimated payment for 2026, more or less than it.
+    await tx("2026-03-10", 25_000, "financial.taxes");
+    const estimate = await tx("2026-04-15", -80_000, "financial.taxes");
+    for (const paid of [80_000, 10_000]) {
+      await deps.db.run("UPDATE transactions SET amount_cents = ? WHERE id = ?", [-paid, estimate]);
+      const flow = await year(2026);
+      balanced(flow.full);
+      expect(flow.notes.join(" ")).toContain("The $250 refund on Mar 10 belongs to 2025, so it's left out here.");
+      expect(get(flow.full, "sources", "refund:financial.taxes")).toBeUndefined();
+      expect(get(flow.full, "bank", "financial")).toBe(paid);
+      expect(get(flow.full, "bank", "saved")).toBe(320_000 - paid);
+      // The take-home view is what the bank saw, refund and all.
+      expect(get(flow.take_home, "bank", "saved")).toBe(320_000 + 25_000 - paid);
+    }
+  });
+
   it("counts tax still owed and estimated payments once", async () => {
     await stub("2025-06-13", STUB, await tx("2025-06-13", 320_000, "income.paycheck"));
     await tx("2025-09-15", -10_000, "financial.taxes");

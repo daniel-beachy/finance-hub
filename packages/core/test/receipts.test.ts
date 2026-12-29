@@ -254,6 +254,27 @@ describe("saving receipts", () => {
     for (const t of ["orders", "order_items", "order_matches", "receipt_rivals"]) expect(await db.all(`SELECT * FROM ${t}`), t).toEqual([]);
   });
 
+  it("undoes a save whole or not at all, newest first", async () => {
+    const saved = async () => (await db.all<{ total: number; items: string }>("SELECT o.total_cents AS total, (SELECT group_concat(name, ', ') FROM (SELECT name FROM order_items WHERE order_id = o.id ORDER BY line)) AS items FROM orders o")).map((o) => [o.total, o.items]);
+    const [candle, throw_, lamp] = [{ name: "Cedar candle", total_cents: 3600 }, { name: "Wool throw", total_cents: 2400 }, { name: "Brass lamp" }];
+    const first = await saveReceipt(deps, order({ total_cents: 13_000, items: [candle, throw_] }));
+    // The same items at another total, then one more item at the same total.
+    const second = await saveReceipt(deps, order({ total_cents: 14_040, items: [candle, throw_] }));
+    expect(await undo(deps, first.batch_id)).toMatchObject({ undone: [], skipped: Array(3).fill({ reason: "the receipt was changed again afterwards" }) });
+    expect(await saved()).toEqual([[14_040, "Cedar candle, Wool throw"]]);
+    const third = await saveReceipt(deps, order({ total_cents: 14_040, items: [candle, throw_, lamp] }));
+    expect((await undo(deps, first.batch_id)).undone).toEqual([]);
+    expect((await undo(deps, second.batch_id)).undone).toEqual([]);
+    expect(await saved()).toEqual([[14_040, "Cedar candle, Wool throw, Brass lamp"]]);
+    // From the newest back, each one can be undone, with another receipt saved since.
+    await saveReceipt(deps, order({ order_ref: "HP-2", total_cents: 900, items: [{ name: "Mug" }] }));
+    expect(await undo(deps, third.batch_id)).toMatchObject({ skipped: [] });
+    expect(await undo(deps, second.batch_id)).toMatchObject({ skipped: [] });
+    expect(await saved()).toEqual([[13_000, "Cedar candle, Wool throw"], [900, "Mug"]]);
+    expect(await undo(deps, first.batch_id)).toMatchObject({ skipped: [] });
+    expect(await saved()).toEqual([[900, "Mug"]]);
+  });
+
   it("notes each charge of an order paid in several, and a refund", async () => {
     await tx("a", "2026-10-06", -4000);
     await tx("b", "2026-10-12", -2480);

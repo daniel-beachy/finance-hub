@@ -388,10 +388,12 @@ async function saveSsStatement(deps: CoreDeps, documentId: string, person: strin
     await db.run("UPDATE people SET birth_date = COALESCE(?, birth_date), data = ?, updated_at = ? WHERE id = ?", [s.birth_date, JSON.stringify(data), now, person]);
   }
   for (const e of s.earnings) {
+    // And its earnings: an older statement only fills in or corrects years no newer one has.
     await db.run(
       `INSERT INTO ss_earnings (person, year, ss_cents, medicare_cents, document_id) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(person, year) DO UPDATE SET ss_cents = excluded.ss_cents, medicare_cents = excluded.medicare_cents, document_id = excluded.document_id`,
-      [person, e.year, e.ss_cents, e.medicare_cents, documentId],
+       ON CONFLICT(person, year) DO UPDATE SET ss_cents = excluded.ss_cents, medicare_cents = excluded.medicare_cents, document_id = excluded.document_id
+         WHERE COALESCE((SELECT d.doc_date FROM documents d WHERE d.id = ss_earnings.document_id), '') <= ?`,
+      [person, e.year, e.ss_cents, e.medicare_cents, documentId, s.statement_date ?? ""],
     );
   }
 }

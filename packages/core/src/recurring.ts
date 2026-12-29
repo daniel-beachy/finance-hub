@@ -257,6 +257,21 @@ const mode = (values: (string | null)[]): string | null => {
   return best;
 };
 
+/**
+ * The latest step in price from a steady amount (two equal charges before it)
+ * to one that has held since. A bill that varies has no price to step from,
+ * though two of its months can be the same: it moves more often than it repeats.
+ */
+function priceStep(run: Charge[]): { from: number; to: Charge } | null {
+  const i = run.findLastIndex((c, k) => k >= 2 && run[k - 1]!.cents === run[k - 2]!.cents && c.cents !== run[k - 1]!.cents);
+  if (i < 0) return null;
+  const moved = (a: Charge, b: Charge) => isRise(-a.cents, -b.cents) || isRise(-b.cents, -a.cents);
+  const before = run.slice(0, i);
+  const moves = before.filter((c, k) => k > 0 && moved(before[k - 1]!, c)).length;
+  if (moves > before.length - 1 - moves || run.slice(i).some((c) => moved(run[i]!, c))) return null;
+  return { from: run[i - 1]!.cents, to: run[i]! };
+}
+
 /** Every recurring series in a set of charges. Pure: the tests call it directly. */
 export function detectSeries(charges: Charge[]): DetectedSeries[] {
   const byKey = new Map<string, Charge[]>();
@@ -271,12 +286,7 @@ export function detectSeries(charges: Charge[]): DetectedSeries[] {
   for (const list of byKey.values()) {
     for (const { cadence, kept } of seriesIn(list)) {
       const last = kept[kept.length - 1]!;
-      // The latest step in price from a steady amount (two equal charges before it).
-      let step: { from: number; on: string; id: string } | null = null;
-      for (let i = 2; i < kept.length; i++) {
-        const [a, b, c] = [kept[i - 2]!.cents, kept[i - 1]!.cents, kept[i]!.cents];
-        if (a === b && c !== b) step = { from: b, on: kept[i]!.date, id: kept[i]!.id };
-      }
+      const step = priceStep(kept);
       out.push({
         merchant_id: last.merchant_id,
         account_id: last.account_id,
@@ -287,8 +297,8 @@ export function detectSeries(charges: Charge[]): DetectedSeries[] {
         last_date: last.date,
         amount_cents: last.cents,
         previous_amount_cents: step?.from ?? null,
-        price_changed_on: step?.on ?? null,
-        price_change_transaction_id: step?.id ?? null,
+        price_changed_on: step?.to.date ?? null,
+        price_change_transaction_id: step?.to.id ?? null,
         category_id: mode(kept.map((c) => c.category_id)),
         next_expected_date: nextDate(last.date, cadence),
       });

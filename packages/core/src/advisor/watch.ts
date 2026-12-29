@@ -60,7 +60,7 @@ const contentOf = (w: Watched): SqlValue[] => [w.kind, w.title, w.detail, w.acti
  * someone dismissed or finished keeps that answer. One that has become more
  * pressing goes in a brief once more. Returns the keys of the alerts these
  * findings stand in for, whatever their answer, so an alert doesn't bring back
- * what was dismissed.
+ * what was dismissed, and of those a detector wants kept quiet.
  *
  * These writes aren't in the change log: like alerts, they follow from the data.
  */
@@ -80,6 +80,7 @@ export async function refreshFindings(deps: Pick<CoreDeps, "db" | "now" | "newId
       const result = await d.detect(db, today);
       seen = result.findings;
       gaps[d.name] = [...new Set(result.gaps ?? [])];
+      for (const key of result.quiet ?? []) covered.add(key);
     } catch (err) {
       // One broken detector must not stop a sync, or take away what it raised before.
       console.error(`The ${d.name} watcher failed:`, err);
