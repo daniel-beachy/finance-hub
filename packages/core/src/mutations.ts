@@ -1305,6 +1305,7 @@ async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
   if (!ROW_TABLES.has(table)) return `changes to ${table} can't be undone`;
   const current = await readRow(deps.db, table, key, cols);
   if (table in MOVING) return reverseMoving(deps, table, key, current, row);
+  if (table in RECEIPT_ID && (await receiptChangedSince(deps.db, row, RECEIPT_ID[table]!))) return "the receipt was changed again afterwards";
   if (JSON.stringify(current) !== (row.after ?? "null")) return `the ${table.replace(/_/g, " ").replace(/s$/, "")} was changed again afterwards`;
   try {
     await writeRow(deps.db, table, key, cols, row.before ? (JSON.parse(row.before) as Row) : null);
@@ -1314,6 +1315,27 @@ async function reverseRow(deps: Deps, row: ChangeRow): Promise<string | null> {
     throw err;
   }
   return null;
+}
+
+/** A receipt is a row with rows of its own. Which column of each names it. */
+const RECEIPT_ID: Record<string, string> = { orders: "id", order_items: "order_id", order_refunds: "order_id" };
+
+/**
+ * Whether a later save changed any part of the receipt this row belongs to. An
+ * item that save left as it was looks untouched, but it's part of the newer receipt.
+ */
+async function receiptChangedSince(db: SqlDriver, row: ChangeRow, idColumn: string): Promise<boolean> {
+  const { key } = JSON.parse(row.entity_id) as { key: Row };
+  const values = JSON.parse((row.after ?? row.before)!) as Row;
+  // The ids of its items and refunds begin with its own.
+  const receipt = `"key":{"id":"${key[idColumn] ?? values[idColumn]}`;
+  const later = await first(
+    db,
+    `SELECT 1 FROM changes c JOIN changes x ON x.id = ? WHERE c.rowid > x.rowid AND c.batch_id IS NOT x.batch_id AND c.undone_at IS NULL
+       AND c.entity = 'row' AND instr(c.entity_id, ?) > 0 LIMIT 1`,
+    [row.id, receipt],
+  );
+  return later !== undefined;
 }
 
 /**
