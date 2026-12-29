@@ -29,8 +29,8 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 ### 4. An ESPP purchase counts as wages in the tax estimate
 
 - **What happens:** single, $240,000 of pay, $10,000 of RSU income on the stubs from a recorded May 15 vest. Saving a June 30 ESPP purchase of 1,000 shares (price now $30), all still held, adds $30,000 of "stock income still to come". An $816 refund becomes the finding "Expect to owe about $2,184 in federal tax for 2026".
-- **Should:** change nothing. ESPP shares bring no income until they're sold, and `esppSales.ts` counts the sale ("reach the tax estimate once each", plan M11).
-- **Where:** `payroll.ts:257` (`rsuNotOnStubs`) takes the vests of every grant, and each ESPP purchase is a "vest" on a grant of kind `espp`. It shows when the purchase is after the last recorded RSU vest, or when no vest is recorded and it's on or after the latest stub's pay day. Read, not run: `plan.ts:523` (`equity.upcoming`) has the same gap for pay entered by hand.
+- **Should:** change nothing. ESPP shares bring no income until they're sold (in a qualified plan, the only kind the hub models), and `esppSales.ts` counts the sale ("reach the tax estimate once each", plan M11).
+- **Where:** `payroll.ts:257` (`rsuNotOnStubs`) takes the vests of every grant, and each ESPP purchase is a "vest" on a grant of kind `espp`. It shows when the purchase is after the last recorded RSU vest, or when no vest is recorded and it's on or after the latest stub's pay day. `plan.ts:523` (`equity.upcoming`) has the same gap for pay entered by hand: a purchase still to come adds $30,000 as "vests left in 2026 from the RSU grants". The same money raises the yearly taxable savings behind the retirement projection (`savingsFromPayroll`).
 
 ### 5. The search box on Transactions drops letters
 
@@ -57,17 +57,17 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 9. Undoing a restore restores nothing and says it worked
 
-- **What happens:** `fh restore` keeps the replaced database as `finance.db.before-restore`, so the restore can be undone. Running `fh restore <data>/finance.db.before-restore` reports success, but the live database is still the old backup. The real data survives only under a third name, `finance.db.before-restore.<time>`.
+- **What happens:** `fh restore` keeps the replaced database as `finance.db.before-restore`, so the restore can be undone. Running `fh restore <data>/finance.db.before-restore` reports success, but the live database is still the old backup. The message even says the replaced database is at `finance.db.before-restore`, which by then holds the old backup. The real data survives only under a third name, `finance.db.before-restore.<time>`.
 - **Where:** `packages/server/src/recovery.ts:53`: the file being restored from is moved out of the way first, then the live database takes its name and is copied back over itself.
 
 ### 10. One file name in the inbox stops every sync's backup
 
-- **What happens:** put a file called `Alex's 1098, 2026.pdf` in the inbox folder. An apostrophe, comma, `&`, `[` or accent is enough. `fh sync` imports it, then stops with "ENOENT: no such file or directory", before the backup. Every later sync does the same: two runs, no backup. Files after it are never read, and Discard on the page fails too. Uploads through the page are safe.
+- **What happens:** put a file called `Alex's 1098, 2026.pdf` in the inbox folder. An apostrophe, comma, `&`, `[` or accent is enough. `fh sync` imports it, then stops with "ENOENT: no such file or directory", before the backup. Every later `fh sync` by hand does the same: two runs, no backup. Read, not run: the scheduled job stops there on its first run of each day, after the banks have synced, with a "daily sync failed" notification. Files after it are never read, and Discard on the page fails too. Uploads through the page are safe.
 - **Where:** `packages/server/src/inbox.ts:49` and `:52`: `archive` and `discard` look for the cleaned-up name, while `list` gives the real one.
 
 ### 11. Importing one old bank file replaces the net worth history
 
-- **What happens:** five snapshots from June 2025 ($200,000) to June 2026 ($280,000) and $300,000 today from the bank feed. Import a June 2025 QFX of the checking account with a $5,000 balance. Every month from June 2025 to October 2026 now shows $5,000, the snapshots are gone from the line, and a lasting quarter-end snapshot of $5,000 is recorded for September 30, 2026.
+- **What happens:** five snapshots from June 2025 ($200,000) to June 2026 ($280,000) and $300,000 today from the bank feed. Import a QFX of the checking account that was saved back then, so its $5,000 balance is dated June 2025. (A file with today's balance is refused, and does no harm.) Every month from June 2025 to October 2026 now shows $5,000, the snapshots are gone from the line, and a lasting quarter-end snapshot of $5,000 is recorded for September 30, 2026.
 - **Should:** leave the snapshots alone. The code's own comments say "Live means a bank feed".
 - **Where:** `insights.ts:152` and `wealth.ts:837` test the account's feed, not where the balance came from, so a balance with `source = 'file'` on a linked account counts as live.
 
@@ -77,15 +77,15 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - **Should:** "it leaves net worth, its history stays" (`AccountPatch.closed`). `closeQuarter` does this right.
 - **Where:** `insights.ts:144` (`a.closed_at IS NULL`).
 
-### 13. The 401(k) finding can send someone over the IRS limit
+### 13. The 401(k) finding can tell someone to go over the IRS limit
 
-- **What happens:** stubs with $1,000 a paycheck up to November 13 ($21,000 so far), and today is December 1, with the November 30 stub not in yet. The finding says "You can still put $1,500 more", about $750 a paycheck. Followed, that comes to $25,500, over the $24,500 limit. With the missing stub in, it says $500 and $250.
+- **What happens:** stubs with $1,000 a paycheck up to November 13 ($21,000 so far), and today is December 1, with the November 30 stub not in yet. The finding says "You can still put $1,500 more", about $750 a paycheck. Followed, that comes to $25,500, over the $24,500 limit. With the missing stub in, it says $500 and $250. The tax saving is too high as well: $330 instead of $110.
 - **Should:** count the payday whose stub is missing, as the HSA part of the same file and the tax estimate do.
 - **Where:** `advisor/contributionRoom.ts:84` and `:94`: `paydays` leaves out paydays up to today that no stub shows.
 
 ### 14. In January, last year's ESPP sale disappears from last year's estimate
 
-- **What happens:** 100 shares bought in June and sold in September, and 100 bought on December 31. On December 30 the 2026 estimate has the sale ($430 of income, $700 of gain). Once the purchase lands (January 4), it has none and lists nothing as missing. In a larger case the finding "Expect to owe about $1,293" goes away on January 5.
+- **What happens:** 100 shares bought in June and sold in September, and 100 bought on December 31, which the account records on January 4. On December 30 the 2026 estimate has the sale ($430 of income, $700 of gain). Once the purchase lands, it has none and lists nothing as missing. In a larger case the finding "Expect to owe about $1,293" goes away on January 5.
 - **Where:** `esppSales.ts:82` and `:147`: the shares held "before" come from January's position, but only moves up to December 31 are taken off it. That invents 100 older shares, which are counted as sold first.
 
 ### 15. A gift charged to a card on December 31 lands in the next tax year
@@ -96,8 +96,8 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 16. An after-tax life insurance deduction is added to taxable pay
 
-- **What happens:** "Voluntary Life Insurance 50.00-" under after-tax deductions, single, $4,000 a paycheck: W-2 wages come to $92,400 instead of $91,200, and federal tax to $11,498 instead of $11,234.
-- **Where:** `documents/paystub.ts:60` calls every line with "life ins" imputed income, whatever its section or sign; `payroll.ts` then adds its size to pay.
+- **What happens:** "Voluntary Life Insurance 50.00-" under after-tax deductions, single, $4,000 a paycheck twice a month with $200 of pre-tax 401(k): W-2 wages come to $92,400 instead of $91,200, and federal tax to $11,498 instead of $11,234.
+- **Where:** `documents/paystub.ts:60` calls every line with "life ins" in it imputed income, whatever its section or sign; `payroll.ts` then adds its size to pay.
 
 ### 17. A bill that varies is reported as a price increase
 
@@ -121,7 +121,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 ### 20. The affordability calculator gives a price when nothing is affordable
 
 - $3,000 a month of income, $1,200 of other debts and $100,000 down: the budget for housing is $0, yet it says "most you could pay $100,000", which costs $229 a month. With no income it says the same. $500,000 down on $1,500 a month gives $500,000, at $546 a month against $420.
-- **Should:** say nothing fits. "The highest price whose monthly cost stays within both" isn't there. It can also stop $1,000 below the highest price that fits ($220,000 where $221,000 costs $1,679 of $1,680).
+- **Should:** say nothing fits. "The highest price whose monthly cost stays within both" isn't there. It can also stop $1,000 below the highest price that fits ($220,000 where $221,000 costs $1,679 of $1,680); that happened in 58 of 140 inputs tried.
 - **Where:** `projections/house.ts:174` and `:180`: the starting price is returned even when it doesn't fit.
 
 ### 21. Contributions in Fidelity and NetBenefits files don't count toward the limits
@@ -156,7 +156,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 27. A dismissed trial comes back as a price increase
 
-- Three charges of $1, then $11.99 from September 5. Dismiss the trial finding on September 10. On November 6 a new one says "Streamly went up from $1 to $11.99 a month … $131.88 more a year".
+- Three charges of $1 (two are enough; one, the usual trial, never comes back), then $11.99 from September 5. Dismiss the trial finding on September 10. On November 6 a new one says "Streamly went up from $1 to $11.99 a month … $131.88 more a year".
 - **Where:** `advisor/prices.ts:44` relies on `paidTrials`, which forgets a trial after 60 days (`advisor/trials.ts:42`).
 
 ### 28. A dismissed price rise comes back after 400 days
@@ -167,7 +167,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 ### 29. The full-pay chart says a refund was left out when it wasn't
 
 - An $800 tax payment and a $250 IRS refund for 2025, both filed under Taxes. The note says the refund "belongs to 2025, so it's left out here", but Financial shows $550 (not $800) and Saved $2,650 (not $2,400).
-- **Where:** `moneyFlow.ts:194` only finds a refund that shows as its own source; the note is added either way.
+- **Where:** `moneyFlow.ts:194` only finds a refund that shows as its own source; the note is added two lines later either way.
 
 ### 30. Undoing an older save of a receipt takes away its items
 
@@ -176,7 +176,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 ### 31. One bill replaces two expected charges
 
-- An $80 charge every two weeks, due November 12, November 26 and December 10, and a $90 bill due November 19. "Next 30 days" shows two $90 charges, both on November 19.
+- An $80 charge every two weeks, due November 12, November 26 and December 10, and a $90 bill due November 19. "Next 30 days" shows two $90 charges, both on November 19. For a weekly charge it happens even when the bill falls on the charge's own day.
 - **Where:** `bills.ts:270`: the window is 10 days either way, and a bill can be used more than once.
 
 ### 32. A wrong link between a gift and a charge can't be removed
@@ -184,9 +184,9 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - `save_gift` with `transaction_id: null` logs a change, and the gift is linked straight back to the same charge.
 - **Where:** `gifts.ts:278`: `linkGiftCharges` runs right after the edit.
 
-### 33. Splitting a flagged charge leaves a count nobody can clear
+### 33. Splitting a flagged charge leaves a count Review can't clear
 
-- Flag one charge, hand another to Claude, and split both. Review's tabs count one flagged and one with Claude; both lists are empty.
+- Flag one charge, hand another to Claude, and split both. Review's tabs count one flagged and one with Claude; both lists are empty. Only a tool call on the original's id takes the flag off.
 - **Where:** `insights.ts:210` and `:213` lack the `is_split_parent = 0` that the lists have.
 
 ### 34. A PDF that couldn't be read once is never tried again
@@ -199,9 +199,9 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - The 2026 statement has $100,000 for 2024. Importing the 2025 one afterwards, with $62,000 for 2024, leaves $62,000. "Keep the newest statement's facts" covers only the summary.
 - **Where:** `documents/importer.ts:386`.
 
-### 36. Without a linked bank, the scheduled job does nothing
+### 36. Without a linked bank, the scheduled job skips the inbox and the backup
 
-- With no connection due, `fh sync --trigger schedule` ends before it reads the inbox or makes a backup; `fh sync` by hand does both. Only matters for a setup with files alone.
+- With no connection due, `fh sync --trigger schedule` ends before it reads the inbox, makes a backup or sends notifications (it does look in Downloads); `fh sync` by hand does both. Only matters for a setup with files alone.
 - **Where:** `packages/server/src/cli.ts:307`.
 
 ### 37. Clearing a note on Review with Enter doesn't save
