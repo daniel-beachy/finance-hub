@@ -137,12 +137,12 @@ export interface NetWorthPoint {
 /**
  * Net worth at each month end up to `today`, plus `today` itself. Each
  * account carries its latest known balance forward, so accounts that report
- * on different days still add up.
+ * on different days still add up. A closed account counts until the day it closed.
  */
 export async function netWorthHistory(db: SqlDriver, today: string, months: number): Promise<NetWorthPoint[]> {
-  const rows = await db.all<{ account_id: string; as_of: string; current_cents: number; live: number }>(
-    `SELECT b.account_id, b.as_of, b.current_cents, ${LIVE_BALANCE_SQL} AS live FROM balances b JOIN accounts a ON a.id = b.account_id
-     WHERE a.include_in_net_worth = 1 AND a.closed_at IS NULL AND b.as_of <= ?
+  const rows = await db.all<{ account_id: string; as_of: string; current_cents: number; closed_at: string | null; live: number }>(
+    `SELECT b.account_id, b.as_of, b.current_cents, a.closed_at, ${LIVE_BALANCE_SQL} AS live FROM balances b JOIN accounts a ON a.id = b.account_id
+     WHERE a.include_in_net_worth = 1 AND b.as_of <= ?
      ORDER BY b.as_of`,
     [today],
   );
@@ -171,17 +171,18 @@ export async function netWorthHistory(db: SqlDriver, today: string, months: numb
   }
   dates.push(today);
 
-  const latest = new Map<string, number>();
+  const latest = new Map<string, (typeof rows)[number]>();
   const out: NetWorthPoint[] = past;
   let i = 0;
   for (const date of dates) {
     while (i < rows.length && rows[i]!.as_of <= date) {
-      latest.set(rows[i]!.account_id, rows[i]!.current_cents);
+      latest.set(rows[i]!.account_id, rows[i]!);
       i++;
     }
     let assets = 0;
     let liabilities = 0;
-    for (const cents of latest.values()) {
+    for (const { current_cents: cents, closed_at } of latest.values()) {
+      if (closed_at && closed_at <= date) continue;
       if (cents >= 0) assets += cents;
       else liabilities += cents;
     }

@@ -10,9 +10,11 @@ import {
   generateDemoData,
   createManualAccount,
   listAccounts,
+  netWorth,
   netWorthBreakdown,
   netWorthHistory,
   recordNetWorthSnapshot,
+  setManualBalance,
   setTaxSplit,
   syncHistory,
   undo,
@@ -227,5 +229,33 @@ describe("net worth history and the quarter close with old bank files", () => {
         [TODAY, linked ? 15_000 : 12_000, "live"],
       ]);
     }
+  });
+});
+
+describe("net worth history after an account is closed", () => {
+  it("keeps the closed account in the months before, and out from the day it closed", async () => {
+    const { deps } = await makeDeps(undefined);
+    const car = (await createManualAccount(deps, { name: "Car", type: "property", subtype: "vehicle", balance_cents: 2_000_000, as_of: "2026-07-15" })).account_id;
+    const cash = (await createManualAccount(deps, { name: "Cash", type: "depository", balance_cents: 500_000, as_of: "2026-07-15" })).account_id;
+    // Sold today: the cash goes up by what the car was worth.
+    await setManualBalance(deps, cash, 2_500_000);
+    await updateAccount(deps, car, { closed: true });
+    const line = async () => (await netWorthHistory(deps.db, TODAY, 4)).map((p) => [p.date, p.net_cents / 100]);
+    const months = (sep: number, oct: number) => [["2026-07-31", 25_000], ["2026-08-31", 25_000], ["2026-09-30", sep], ["2026-10-31", oct], [TODAY, 25_000]];
+    expect(await line()).toEqual(months(25_000, 25_000));
+    expect((await netWorth(deps.db)).net_cents).toBe(2_500_000);
+    // Closed on a month's last day, it is out of that month, as in the quarter close; a day later, still in.
+    await deps.db.run("UPDATE accounts SET closed_at = '2026-09-30' WHERE id = ?", [car]);
+    expect(await line()).toEqual(months(5_000, 5_000));
+    await deps.db.run("UPDATE accounts SET closed_at = '2026-10-01' WHERE id = ?", [car]);
+    expect(await line()).toEqual(months(25_000, 5_000));
+  });
+
+  it("still leaves out an account that doesn't count, closed or not", async () => {
+    const { deps } = await makeDeps(undefined);
+    const lent = (await createManualAccount(deps, { name: "A friend's car", type: "property", balance_cents: 900_000, as_of: "2026-09-15" })).account_id;
+    await createManualAccount(deps, { name: "Cash", type: "depository", balance_cents: 500_000, as_of: "2026-09-15" });
+    await updateAccount(deps, lent, { include_in_net_worth: false, closed: true });
+    expect((await netWorthHistory(deps.db, TODAY, 2)).map((p) => p.net_cents)).toEqual([500_000, 500_000, 500_000]);
   });
 });
