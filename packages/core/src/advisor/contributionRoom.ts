@@ -95,10 +95,18 @@ async function plans(db: SqlDriver, y: Year): Promise<Watched[]> {
     const kinds = ["401k_pretax", "401k_roth"];
     if (!left.length || amount(p.ytd, ...kinds) <= 0) continue;
     // A plan statement can know of money no stub on file shows, such as a job left earlier this year.
-    const statement = y.lines.find((l) => l.kind === "401k" && l.owner_id === p.person)?.deferral?.cents ?? 0;
-    const soFar = Math.max(amount(p.ytd, ...kinds), statement);
+    const statement = y.lines.find((l) => l.kind === "401k" && l.owner_id === p.person)?.deferral;
     const each = amount(p.per_period, ...kinds);
-    const planned = soFar + each * left.length;
+    // Paydays since the last stub took their share too, though nothing on file shows it yet.
+    const unseen = p.remaining_pay_dates.filter((d) => d <= y.today);
+    const [byStubs, byStatement] = [
+      { cents: amount(p.ytd, ...kinds), unseen },
+      { cents: statement?.cents ?? 0, unseen: unseen.filter((d) => d > (statement?.as_of ?? "")) },
+    ];
+    const withUnseen = (x: typeof byStubs) => x.cents + each * x.unseen.length;
+    const known = withUnseen(byStatement) > withUnseen(byStubs) ? byStatement : byStubs;
+    const soFar = known.cents;
+    const planned = withUnseen(known) + each * left.length;
     const age = y.age(p.person);
     const limit = deferralLimitCents(y.params, age);
     const open = limit - planned;
@@ -113,11 +121,13 @@ async function plans(db: SqlDriver, y: Year): Promise<Watched[]> {
     const preTax = Math.min(fits, Math.max(0, base - planned));
     const saved = input && !entered && input.earners[i] ? -whatIfChange401k(input, { earner: i, traditionalRestOfYearCents: (input.earners[i]!.traditional401k?.restOfYearCents ?? 0) + preTax }).change.federalTaxCents : 0;
     const catchUp = preTax < fits;
+    const n = known.unseen.length;
+    const late = n === 1 ? `The ${shortDay(known.unseen[0]!, y.today)} paycheck, whose stub isn't in yet,` : `The last ${n} paychecks, whose stubs aren't in yet,`;
     out.push({
       key: `tax:room:401k:${y.year}:${p.person}`,
       kind: "tax",
       title: `${whoCan(p.person_name ?? "")} can still put ${wholeDollars(fits)} more in the 401(k) for ${y.year}`,
-      detail: `${wholeDollars(soFar)} is in so far, and the ${left.length} paycheck${left.length === 1 ? "" : "s"} left would bring it to ${wholeDollars(planned)} of the ${wholeDollars(limit)} limit.${
+      detail: `${wholeDollars(soFar)} is in so far${n ? `. ${late}` : ","} and the ${left.length} paycheck${left.length === 1 ? "" : "s"} left would bring it to ${wholeDollars(planned)} of the ${wholeDollars(limit)} limit.${
         fits < open ? ` That leaves ${wholeDollars(open)}, more than those paychecks can carry.` : ""
       }${saved >= 100 ? ` ${catchUp ? `Up to ${wholeDollars(base)} in all, put in pre-tax,` : "Put in pre-tax,"} it would lower ${y.year}'s federal tax by about ${wholeDollars(saved)}.` : ""}${
         catchUp ? ` Anything over ${wholeDollars(base)} has to go in as Roth, with no tax saved now, for someone paid more than ${wholeDollars(y.params.retirementPlans.rothCatchUpWages * 100)} by this employer in ${y.year - 1}.` : ""

@@ -171,6 +171,54 @@ describe("401(k) room", () => {
     expect(f!.action).toContain("about $4,500 a paycheck through Dec 31");
   });
 
+  /** Twice a month at $5,000 with $1,000 to a pre-tax 401(k): $21,000 in by November 13, the 21st payday of 24. */
+  const lateStub = async () => {
+    for (const [date, nth] of [["2026-10-15", 19], ["2026-10-30", 20], ["2026-11-13", 21]] as const)
+      await stub(date, [["regular", 5000, 5000 * nth], ["401k_pretax", -1000, -1000 * nth], ["federal_tax", -600, -600 * nth]]);
+  };
+
+  it("counts a payday whose stub isn't in yet", async () => {
+    await lateStub();
+    // In: 21,000, 1,000 on November 30, and 2 x 1,000: 24,000 of 24,500. The 500 left is taxed at 22%.
+    const expected = { planned_cents: 2_400_000, room_cents: 50_000, fits_cents: 50_000, paychecks_left: 2, tax_saved_cents: 11_000 };
+    const [f] = await found("contribution_room");
+    expect(f!.math).toMatchObject({ so_far_cents: 2_100_000, ...expected });
+    expect(f!.detail).toContain("$21,000 is in so far. The Nov 30 paycheck, whose stub isn't in yet, and the 2 paychecks left would bring it to $24,000 of the $24,500 limit.");
+    expect(f!.action).toContain("about $250 a paycheck through Dec 31");
+    // The stub changes nothing when it comes.
+    await stub("2026-11-30", [["regular", 5000, 110_000], ["401k_pretax", -1000, -22_000], ["federal_tax", -600, -13_200]]);
+    const [g] = await found("contribution_room");
+    expect(g!.math).toMatchObject({ so_far_cents: 2_200_000, ...expected });
+    expect(g!.detail).toContain("$22,000 is in so far, and the 2 paychecks left would bring it to $24,000 of the $24,500 limit.");
+  });
+
+  it("counts every payday since the last stub when none has come for a while", async () => {
+    for (const [date, nth] of [["2026-08-14", 15], ["2026-08-31", 16], ["2026-09-15", 17]] as const)
+      await stub(date, [["regular", 5000, 5000 * nth], ["401k_pretax", -500, -500 * nth], ["federal_tax", -600, -600 * nth]]);
+    // 8,500 in, five paydays since (Sep 30 to Nov 30) and two to come at 500: 12,000.
+    const [f] = await found("contribution_room");
+    expect(f!.math).toMatchObject({ so_far_cents: 850_000, planned_cents: 1_200_000, paychecks_left: 2 });
+    expect(f!.detail).toContain("$8,500 is in so far. The last 5 paychecks, whose stubs aren't in yet, and the 2 paychecks left would bring it to $12,000");
+  });
+
+  it("doesn't count that payday again when a plan statement has it", async () => {
+    await lateStub();
+    await account("plan", "401k", "owner-1");
+    const statement = async (end: string, dollars: number) => {
+      await db.run("DELETE FROM retirement_statements");
+      await db.run("INSERT INTO retirement_statements (id, account_id, document_id, period_start, period_end, summary, sources, investments, created_at) VALUES ('s', 'plan', ?, '2026-01-01', ?, '{}', ?, '[]', '2026-12-01T00:00:00Z')", [
+        await document("retirement_statement"),
+        end,
+        JSON.stringify([{ name: "Pre-tax", kind: "deferral", treatment: "traditional", balance_cents: dollars * 100, period_cents: dollars * 100 }]),
+      ]);
+      return (await found("contribution_room"))[0]?.math;
+    };
+    // Through November 30: 22,000 is all of it, with 2 x 1,000 to come.
+    expect(await statement("2026-11-30", 22_000)).toMatchObject({ planned_cents: 2_400_000 });
+    // $400 from another job, through the last stub: 21,400 + 3 x 1,000 leaves $100.
+    expect(await statement("2026-11-13", 21_400)).toMatchObject({ planned_cents: 2_440_000 });
+  });
+
   it("counts the higher limit from age 50", async () => {
     await profile({ filing_status: "single", birth_year: 1970 });
     await steady(600);
