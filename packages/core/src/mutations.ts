@@ -1060,6 +1060,20 @@ async function rowNow(db: SqlDriver, id: string): Promise<string> {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/** What each of those is called when an undo leaves it alone. */
+const INTENT_NAME: Record<string, string> = {
+  category_id: "the category",
+  category_source: "the category",
+  note: "the note",
+  claude_note: "Claude's note",
+  for_claude_at: "the hand-over to Claude",
+  flag: "the flag",
+  excluded: "whether it counts",
+  reviewed_at: "whether it's reviewed",
+  transfer_group_id: "the transfer",
+  tags: "the tags",
+};
+
 /** The parts of a rule a person sets. Hit counts move on their own. */
 const ruleContent = (r: Rule) => ({ priority: r.priority, enabled: r.enabled, match: r.match, actions: r.actions });
 
@@ -1081,7 +1095,7 @@ async function reverseChange(deps: Deps, row: ChangeRow, now: string): Promise<s
         if (!after || !(key in after) || !touched(key) || same(current[key], after[key])) continue;
         // A category that a rule or the bank moved since isn't anyone's newer work.
         if ((key === "category_id" || key === "category_source") && !byHand) continue;
-        return `${key} was changed again afterwards`;
+        return `${INTENT_NAME[key]} was changed again afterwards`;
       }
       if (before.transfer_group_id && touched("transfer_group_id")) {
         await db.run("INSERT OR IGNORE INTO transfer_groups (id, kind) VALUES (?, ?)", [

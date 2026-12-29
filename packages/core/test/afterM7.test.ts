@@ -243,6 +243,31 @@ describe("net worth history and the quarter close with old bank files", () => {
     ]);
   });
 
+  it("keeps them too when the old file is for an account only files feed", async () => {
+    const { deps } = await makeDeps(undefined);
+    await account(deps, "Old savings", "file", [["2025-06-15", 500_000, "file"]]);
+    await account(deps, "Checking", "plaid", [["2026-11-05", 30_000_000, "plaid"]]);
+    await recordNetWorthSnapshot(deps, { date: "2025-06-30", buckets: { cash: 20_000_000 } });
+    await recordNetWorthSnapshot(deps, { date: "2026-06-30", buckets: { cash: 28_000_000 } });
+    expect(await closeQuarter(deps, TODAY)).toBeNull();
+    expect(await line(deps)).toEqual([
+      ["2025-06-30", 200_000, "snapshot"],
+      ["2026-06-30", 280_000, "snapshot"],
+      [TODAY, 305_000, "live"],
+    ]);
+  });
+
+  it("shows a linked account's months from files when no snapshot covers them", async () => {
+    const { deps } = await makeDeps(undefined);
+    await account(deps, "Checking", "plaid", [["2026-08-28", 300_000, "file"], ["2026-09-28", 400_000, "file"], ["2026-10-28", 500_000, "file"], ["2026-11-05", 600_000, "plaid"]]);
+    expect(await line(deps)).toEqual([
+      ["2026-08-31", 3_000, "live"],
+      ["2026-09-30", 4_000, "live"],
+      ["2026-10-31", 5_000, "live"],
+      [TODAY, 6_000, "live"],
+    ]);
+  });
+
   it("still counts an account that only files feed as live, beside a linked one or alone", async () => {
     for (const linked of [true, false]) {
       const { deps } = await makeDeps(undefined);

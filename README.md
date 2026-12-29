@@ -65,6 +65,7 @@ On a Mac, `npm run fh -- app` (also part of `install`) builds **Finance Hub.app*
 | `npm run dev:demo` | Run the dashboard on made-up data at port 5201 |
 | `npm run build:demo` | Build the public demo into `packages/web/dist` |
 | `npm run check` | Lint, type-check and run the tests |
+| `npm run check:pages` | Click through the built pages (needs Playwright; see the top of `scripts/check-pages.mjs`) |
 
 ## Where things live
 

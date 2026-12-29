@@ -258,18 +258,22 @@ const mode = (values: (string | null)[]): string | null => {
 };
 
 /**
- * The latest step in price from a steady amount (two equal charges before it)
- * to one that has held since. A bill that varies has no price to step from,
- * though two of its months can be the same: it moves more often than it repeats.
+ * The latest step in price from a steady amount (two equal charges before it),
+ * and the first charge at the price it has now. A bill that varies has no price
+ * to step from, though two of its months can be the same: before the step or
+ * since, it moves more often than it repeats. One odd month doesn't make it one.
  */
 function priceStep(run: Charge[]): { from: number; to: Charge } | null {
   const i = run.findLastIndex((c, k) => k >= 2 && run[k - 1]!.cents === run[k - 2]!.cents && c.cents !== run[k - 1]!.cents);
   if (i < 0) return null;
   const moved = (a: Charge, b: Charge) => isRise(-a.cents, -b.cents) || isRise(-b.cents, -a.cents);
-  const before = run.slice(0, i);
-  const moves = before.filter((c, k) => k > 0 && moved(before[k - 1]!, c)).length;
-  if (moves > before.length - 1 - moves || run.slice(i).some((c) => moved(run[i]!, c))) return null;
-  return { from: run[i - 1]!.cents, to: run[i]! };
+  const varies = (part: Charge[]) => {
+    const moves = part.filter((c, k) => k > 0 && moved(part[k - 1]!, c)).length;
+    return moves > part.length - 1 - moves;
+  };
+  const since = run.slice(i);
+  if (varies(run.slice(0, i)) || varies(since)) return null;
+  return { from: run[i - 1]!.cents, to: since.find((c) => !moved(c, since.at(-1)!))! };
 }
 
 /** Every recurring series in a set of charges. Pure: the tests call it directly. */
@@ -525,7 +529,7 @@ export function upcomingCharges(series: RecurringView[], today: string, within =
     // A late charge is still expected; show it as due today.
     let date = s.next_expected_date < today ? today : s.next_expected_date;
     let n = 0;
-    while (date <= end && n < 5) {
+    while (date <= end) {
       out.push({
         series_id: s.id,
         label: s.label,

@@ -7,7 +7,7 @@ import { Card, Empty, ErrorNote, PageHeader } from "../components/Shell.tsx";
 import { Amount, accountLabel, CategorySelect, fieldJustHandledKey, Marks, NoteField, AppPaymentBox, AppPaymentLine, OrderItems, OrderLine, ReceiptChoice, SplitProposal } from "../components/tx.tsx";
 import { money, shortDate, txLink } from "../lib/format.ts";
 import { useEdit, type TransactionPatch, useCategories, useGet, useStatus, useUpdateTransaction } from "../lib/hooks.ts";
-import { sayFailed } from "../lib/undo.ts";
+import { clearFailed, sayFailed } from "../lib/undo.ts";
 
 type Tab = "all" | "claude" | "flagged" | "recent";
 
@@ -75,6 +75,7 @@ export function Review() {
   const edit = useEdit();
   const always = useMutation({
     mutationFn: (body: { key: string; label: string; on: boolean }) => api<{ always: AlwaysMerchant[] }>("/api/review/always", body),
+    onSuccess: clearFailed,
     onError: (err) => sayFailed(`Not saved: ${err.message}`),
     onSettled: () => client.invalidateQueries(),
   });
@@ -308,7 +309,7 @@ export function Review() {
                             "First charge from this merchant."
                           ) : (
                             <>
-                              <Link className="underline decoration-line underline-offset-2" to={txLink({ merchant: t.label })}>
+                              <Link className="underline decoration-line underline-offset-2" to={txLink({ merchant: t.label, to: t.posted_date })}>
                                 {history.count} earlier {history.count === 1 ? "charge" : "charges"}
                               </Link>
                               {history.first_date && ` since ${shortDate(history.first_date, today)}`}

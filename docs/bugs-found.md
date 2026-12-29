@@ -80,7 +80,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - **What happens:** five snapshots from June 2025 ($200,000) to June 2026 ($280,000) and $300,000 today from the bank feed. Import a QFX of the checking account that was saved back then, so its $5,000 balance is dated June 2025. (A file with today's balance is refused, and does no harm.) Every month from June 2025 to October 2026 now shows $5,000, the snapshots are gone from the line, and a lasting quarter-end snapshot of $5,000 is recorded for September 30, 2026.
 - **Should:** leave the snapshots alone. The code's own comments say "Live means a bank feed".
 - **Where:** `insights.ts:152` and `wealth.ts:837` test the account's feed, not where the balance came from, so a balance with `source = 'file'` on a linked account counts as live.
-- **Fixed.** Live means the bank feed, or a file on an account that only files feed; `closeQuarter` uses the same rule. Tests: `afterM7.test.ts`.
+- **Fixed.** Where recorded snapshots cover the time before a bank was linked, the live line starts at the bank's first balance, whatever older files say; `closeQuarter` uses the same rule. Tests: `afterM7.test.ts`.
 
 ### 12. Closing an account erases it from past net worth
 
@@ -120,7 +120,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 - **What happens:** a water bill of $31, $31, $45.12, $38.90, $52.33, $41.05, $36.75, $44.20 a month raises "Harbor Water went up from $31 to $44.20 a month … The new price first charged on May 14. It comes to $158.40 more a year." May 14 charged $45.12, and there is no new price. Two equal months anywhere are enough.
 - **Should:** be quiet: `priceSteps` promises a step "from a steady price".
 - **Where:** `recurring.ts:274` keeps the last step even if the amount keeps moving after it; `advisor/prices.ts:107` pairs that date with today's amount.
-- **Fixed.** The new price has to hold, and the charges before it have to repeat more than they move. Tests: `subscriptions.test.ts`.
+- **Fixed.** A price has to repeat more than it moves, before the step and since, so one odd month doesn't hide a real rise. The date given is the first charge at today's price. Tests: `subscriptions.test.ts`.
 
 ## Minor
 
@@ -208,7 +208,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 - An $80 charge every two weeks, due November 12, November 26 and December 10, and a $90 bill due November 19. "Next 30 days" shows two $90 charges, both on November 19. For a weekly charge it happens even when the bill falls on the charge's own day.
 - **Where:** `bills.ts:270`: the window is 10 days either way, and a bill can be used more than once.
-- **Fixed.** A bill stands in for one charge, the nearest. Tests: `bills.test.ts`.
+- **Fixed.** A bill stands in for one charge, the nearest, also when that one falls just past the days shown. Tests: `bills.test.ts`.
 
 ### 32. A wrong link between a gift and a charge can't be removed
 
@@ -226,7 +226,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 - If `pdftotext` is missing or fails during a scan of Downloads, every PDF there is marked as seen. After installing it, the next scan finds nothing; the same file with the scan's memory cleared is imported.
 - **Where:** `packages/server/src/documents.ts:221`.
-- **Fixed.** With no `pdftotext` a PDF waits until there is one; a PDF that fails to read gets three tries. PDFs already marked as seen aren't found again by themselves: import them by hand. Tests: `documentScan.test.ts`.
+- **Fixed.** With no `pdftotext` a PDF waits until there is one; a PDF that fails to read gets three tries. One put in the inbox waits there with an alert. PDFs an older version marked as seen aren't found again by themselves: delete `document-scan.json` in the data folder and the next scan reads Downloads afresh. Tests: `documentScan.test.ts`.
 
 ### 35. An older Social Security Statement overwrites newer earnings
 
@@ -250,7 +250,7 @@ The extra bug hunt (Z1, 2026-12-29), on commit `92d6d4a`. Worst first. Each one 
 
 - Demo, the Venmo charge of August 7, 2026, the first one: "7 earlier charges since Aug 22". All seven came after it. It should be "First charge from this merchant." Every Venmo row says 7, so all but the newest are wrong.
 - **Where:** `insights.ts:229`, `merchantHistory`, returns every other charge, whatever its date.
-- **Fixed.** Only charges before this one count. Tests: `reviewHandoff.test.ts`, `npm run check:pages`.
+- **Fixed.** Only charges before this one count. The link opens the charges up to this one. Tests: `reviewHandoff.test.ts`, `npm run check:pages`.
 
 ### 39. With the server down, Spending and Budget are blank
 

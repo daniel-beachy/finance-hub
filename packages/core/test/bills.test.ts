@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  type BillInput, type CoreDeps, createMcpServer, isRise, listAlerts, listBills, listFindings, listRecurring, needsYou, removeBill, saveBill, settle, undo, upcomingCharges, updateFinding, withBills,
+  type BillInput, comingCharges, type CoreDeps, createMcpServer, isRise, listAlerts, listBills, listFindings, listRecurring, needsYou, removeBill, saveBill, settle, undo, upcomingCharges, updateFinding, withBills,
 } from "../src/index.ts";
 import { makeDeps } from "./helpers.ts";
 
@@ -228,6 +228,19 @@ describe("a price above last time", () => {
     await settle(deps);
     const coming = withBills(upcomingCharges(await listRecurring(deps.db, today()), today(), 28), await listBills(deps.db), today());
     expect(coming.map((u) => [u.date, u.amount_cents])).toEqual([["2026-11-17", -2500], ["2026-11-24", -3000], ["2026-12-01", -2500], ["2026-12-08", -2500]]);
+  });
+
+  it("doesn't lose a charge to a bill that belongs to one just past the end", async () => {
+    for (const day of ["2026-10-20", "2026-10-27", "2026-11-03", "2026-11-10"]) await charge(day, -2500, "Trailhead Lessons", { category: "personal.education" });
+    await saveBill(deps, { kind: "bill", payee: "Trailhead Lessons", due_on: "2026-11-24", amount_cents: 3000 });
+    await settle(deps);
+    const coming = async (days: number) => comingCharges(await listRecurring(deps.db, today()), await listBills(deps.db), today(), days).map((u) => [u.date, u.amount_cents]);
+    const all = [["2026-11-17", -2500], ["2026-11-24", -3000], ["2026-12-01", -2500], ["2026-12-08", -2500], ["2026-12-15", -2500], ["2026-12-22", -2500]];
+    // Today is November 11 or 12: the 24th is outside 7 days, inside 14.
+    expect(await coming(7)).toEqual(all.slice(0, 1));
+    expect(await coming(14)).toEqual(all.slice(0, 2));
+    expect(await coming(30)).toEqual(all.slice(0, 4));
+    expect(await coming(42)).toEqual(all);
   });
 
   it("raises a step up nobody announced, once, with its yearly cost", async () => {

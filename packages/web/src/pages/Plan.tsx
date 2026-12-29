@@ -625,10 +625,13 @@ function HouseResult({ kind, run }: { kind: string; run: Run<Record<string, unkn
         <>
           <div className="font-serif text-[30px] leading-none">Nothing fits</div>
           <div className="mt-1 text-xs text-muted">
-            {r.maxHousingCents > 0
-              ? `Taxes and insurance alone cost more than the ${m(r.maxHousingCents)} a month left for housing`
-              : "Other debts leave no room for housing"}
-            {r.limitedBy === "front_end" ? ", at 28% of income." : ", with all debts at 36% of income."}
+            {!run.inputs.grossMonthlyIncomeCents
+              ? "There's no income to go by."
+              : `${
+                  r.maxHousingCents > 0
+                    ? `Taxes, insurance${run.inputs.hoaMonthlyCents ? " and HOA" : ""} alone cost more than the ${m(r.maxHousingCents)} a month left for housing`
+                    : "Other debts leave no room for housing"
+                }, with ${r.limitedBy === "front_end" ? "housing at 28%" : "all debts at 36%"} of income at most.`}
           </div>
         </>
       );

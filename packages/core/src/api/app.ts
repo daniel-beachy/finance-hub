@@ -22,7 +22,7 @@ import { listDocuments } from "../documents/importer.ts";
 import { stockRoutine } from "../equity.ts";
 import { esppSales } from "../esppSales.ts";
 import { InvalidInput, NotFound } from "../errors.ts";
-import { currentBills, removeBill, withBills } from "../bills.ts";
+import { comingCharges, currentBills, removeBill } from "../bills.ts";
 import { type GiftInput, listGifts, saveGift, updateGiftMatch } from "../gifts.ts";
 import { linkReceipt } from "../orders/receipts.ts";
 import {
@@ -83,7 +83,7 @@ import {
   syncHistory,
   type TransactionSort,
 } from "../queries.ts";
-import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
+import { listRecurring, seriesCharges } from "../recurring.ts";
 import { listAlwaysReview, setAlwaysReview } from "../review.ts";
 import { syncAll, syncConnection } from "../sync/sync.ts";
 import { manualTasks } from "../tasks.ts";
@@ -625,7 +625,7 @@ export function createApp(deps: CoreDeps, options: AppOptions = {}) {
   app.get("/api/recurring", async (c) => {
     const series = await listRecurring(deps.db, today());
     const bills = await currentBills(deps.db, today());
-    return c.json({ today: today(), series, upcoming: withBills(upcomingCharges(series, today(), 30), bills, today()), bills });
+    return c.json({ today: today(), series, upcoming: comingCharges(series, bills, today(), 30), bills });
   });
 
   app.delete("/api/bills/:id", async (c) => {

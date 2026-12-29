@@ -333,6 +333,23 @@ describe("a price change that isn't an increase", () => {
     ]);
   });
 
+  it("still sees a real rise with one odd month around it", async () => {
+    const odd: [string, number[], string, string][] = [
+      ["Clearwave", [5000, 5000, 5000, 5000, 5500, 6000, 6000, 6000, 6000, 6000], "$50 to $60", "Jun 5"],
+      ["Fiberline", [5000, 5000, 5000, 5000, 6000, 5500, 6000, 6000, 6000, 6000], "$50 to $60", "May 5"],
+      ["CloudNest", [1000, 1000, 1000, 1000, 1000, 1150, 1300, 1300, 1300, 1300], "$10 to $13", "Jul 5"],
+    ];
+    for (const [name, amounts] of odd) for (const [i, cents] of amounts.entries()) await charge(`2026-${String(i + 1).padStart(2, "0")}-05`, -cents, name, { category: "utilities.internet" });
+    setDay("2026-10-06");
+    const found = await raised();
+    for (const [name, , change, since] of odd) {
+      const f = found.find((x) => x.title.startsWith(name));
+      expect(f?.title, name).toBe(`${name} went up from ${change} a month`);
+      // The date is the first charge at the price it has now.
+      expect(f?.detail, name).toContain(`The new price first charged on ${since}.`);
+    }
+  });
+
   it("raises a rise from a steady price as it charges, while it lasts, and again at the next one", async () => {
     const seen = async (day: string, cents: number) => {
       await charge(day, -cents, "Clearwave", { category: "utilities.internet" });

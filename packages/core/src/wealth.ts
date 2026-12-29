@@ -816,11 +816,20 @@ export async function listSnapshots(db: SqlDriver): Promise<Snapshot[]> {
 }
 
 /**
- * Whether a balance (`balances b` of `accounts a`) shows where live data begins:
- * it came from the bank feed, or from a file for an account only files feed. A
- * value entered by hand, or an old file's balance on a linked account, doesn't.
+ * The day live balances begin, or null: the first from a bank or a file. Values
+ * entered by hand don't count, whatever their date. Nor does an old file where
+ * recorded snapshots, which hold everything, already cover the time before a
+ * bank was linked: then it's the first balance from the bank.
  */
-export const LIVE_BALANCE_SQL = "(b.source = 'plaid' OR a.feed = 'file')";
+export async function liveSince(db: SqlDriver): Promise<string | null> {
+  const [row] = await db.all<{ bank: string | null; first: string | null; recorded: string | null }>(
+    `SELECT MIN(CASE WHEN b.source = 'plaid' THEN b.as_of END) AS bank, MIN(b.as_of) AS first,
+       (SELECT MIN(date) FROM net_worth_snapshots WHERE source = 'import') AS recorded
+     FROM balances b JOIN accounts a ON a.id = b.account_id WHERE a.feed != 'manual' AND a.include_in_net_worth = 1`,
+  );
+  if (!row) return null;
+  return row.bank && row.recorded && row.recorded < row.bank ? row.bank : row.first;
+}
 
 /** The last quarter end strictly before `today`. */
 export function lastQuarterEnd(today: string): string {
@@ -844,10 +853,8 @@ export async function closeQuarter(deps: Pick<CoreDeps, "db" | "now">, today: st
   if ((exists[0]?.n ?? 0) > 0) return null;
   // Live data must reach back to the quarter's end: a backdated balance, by
   // hand or from an old file, doesn't make a snapshot.
-  const live = await db.all<{ first: string | null }>(
-    `SELECT MIN(b.as_of) AS first FROM balances b JOIN accounts a ON a.id = b.account_id WHERE ${LIVE_BALANCE_SQL}`,
-  );
-  if (!live[0]?.first || live[0].first > date) return null;
+  const first = await liveSince(db);
+  if (!first || first > date) return null;
   const rows = await db.all<{ type: string; subtype: string | null; tax_treatment: string; tax_split: string | null; current_cents: number }>(
     `SELECT a.type, a.subtype, a.tax_treatment, a.tax_split, b.current_cents
      FROM accounts a

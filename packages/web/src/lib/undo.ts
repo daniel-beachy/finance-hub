@@ -23,7 +23,10 @@ function emit() {
 }
 
 export function offerUndo(message: string, batchId: string | null | undefined): void {
-  if (!batchId) return;
+  if (!batchId) {
+    clearFailed();
+    return;
+  }
   current = { id: ++seq, message, batchId };
   clearTimeout(timer);
   timer = setTimeout(dismissUndo, 15_000);
@@ -35,6 +38,11 @@ export function sayFailed(message: string, batchId: string | null = null): void 
   current = { id: ++seq, message, batchId, failed: true };
   clearTimeout(timer);
   emit();
+}
+
+/** An edit went through: a message that an earlier one didn't is out of date. */
+export function clearFailed(): void {
+  if (current?.failed) dismissUndo();
 }
 
 export function dismissUndo(): void {

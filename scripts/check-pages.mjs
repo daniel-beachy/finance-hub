@@ -137,6 +137,12 @@ check(20, "a budget that fits no house says so", async (page) => {
   await page.locator("label", { hasText: "Down payment" }).locator("input").fill("100,000");
   await until(async () => /nothing fits|no house fits|no price fits/i.test(await text(main(page))), "it doesn't say that nothing fits");
   ok(!/most you could pay/.test(await text(main(page))), "it still gives a most you could pay");
+  ok(/Other debts leave no room/.test(await text(main(page))), "the reason isn't the debts");
+  await page.locator("label", { hasText: "Other debt payments" }).locator("input").fill("0");
+  await page.locator("label", { hasText: "HOA a month" }).locator("input").fill("900");
+  await until(async () => /insurance and HOA alone cost more than the \$840/.test(await text(main(page))), "the reason isn't the HOA");
+  await page.locator("label", { hasText: "Gross income a month" }).locator("input").fill("0");
+  await until(async () => /no income to go by/.test(await text(main(page))), "the reason isn't the income");
 });
 
 check(25, "an undone profile change stays undone at the next save", async (page) => {
@@ -233,6 +239,14 @@ check(6, "an edit that fails says it wasn't saved", async (page, { fail }) => {
   await page.locator("main li button[aria-expanded]").first().click();
   await page.getByRole("button", { name: "Not recurring" }).click();
   await says("a change on Recurring");
+  // A retry that works takes the message away, also when it has nothing to undo.
+  await page.goto("/review");
+  const always = page.locator("label", { hasText: "Always ask me" }).locator("input");
+  await always.click();
+  await says("always asking");
+  fail(() => false);
+  await always.click();
+  await until(async () => (await always.isChecked()) && (await page.getByRole("alert").count()) === 0, "the message stays after it was saved");
 });
 
 check(7, "Enter opens links on Review", async (page) => {
@@ -315,6 +329,13 @@ check(38, "earlier charges on Review are earlier", async (page) => {
   await page.getByLabel("Note").first().waitFor();
   const { items } = await page.evaluate(() => fetch("/api/review?tab=all").then((r) => r.json()));
   for (const { transaction: t, history } of items) for (const r of history.recent) ok(r.posted_date <= t.posted_date, `${t.label} of ${t.posted_date} counts one of ${r.posted_date}`);
+  const link = page.getByRole("link", { name: /earlier charges?$/ }).first();
+  if (await link.count()) {
+    const n = Number((await text(link)).match(/\d+/)[0]);
+    await link.click();
+    // The charge itself is in the list too.
+    await until(async () => new RegExp(`^${n + 1} transactions`, "m").test(await text(main(page))), `${n} earlier charges open another number`);
+  }
 });
 
 // ─── Money pages ────────────────────────────────────────────────────────────

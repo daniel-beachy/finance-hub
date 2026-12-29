@@ -1,4 +1,4 @@
-import { currentBills, withBills } from "../bills.ts";
+import { comingCharges, currentBills } from "../bills.ts";
 import { listAlerts, refreshAlerts } from "../alerts.ts";
 import { listBenefits } from "../benefits.ts";
 import { budgetStatus } from "../budgets.ts";
@@ -50,7 +50,7 @@ import {
 import { listPaychecks, paycheckLines, payrollYears } from "../payroll.ts";
 import { listScenarios, PROJECTION_KINDS, type ProjectionKind, planInputs, runProjection, socialSecurityView } from "../plan.ts";
 import { listAccounts, listCategories, listConnections, listTransactions, type ReviewTab, syncHistory } from "../queries.ts";
-import { listRecurring, seriesCharges, upcomingCharges } from "../recurring.ts";
+import { listRecurring, seriesCharges } from "../recurring.ts";
 import { listAlwaysReview, setAlwaysReview } from "../review.ts";
 import { manualTasks } from "../tasks.ts";
 import { taxFormsOverview } from "../taxForms.ts";
@@ -225,7 +225,7 @@ const READ: ToolDef[] = [
       const connections = await listConnections(ctx.read);
       const alerts = (await listAlerts(ctx.read, { limit: 20 })).map((x) => ({ id: x.id, kind: x.kind, date: x.date, message: x.message }));
       const budget = await budgetStatus(ctx.read, o.month.month, o.today);
-      const upcoming = withBills(upcomingCharges(await listRecurring(ctx.read, o.today), o.today, 7), await currentBills(ctx.read, o.today), o.today);
+      const upcoming = comingCharges(await listRecurring(ctx.read, o.today), await currentBills(ctx.read, o.today), o.today, 7);
       return {
         today: o.today,
         net_worth: o.net_worth,
@@ -521,7 +521,7 @@ const READ: ToolDef[] = [
           since: x.first_date,
           yearly_cents: x.yearly_cents,
         })),
-        upcoming: withBills(upcomingCharges(all, today(ctx), days), await currentBills(ctx.read, today(ctx)), today(ctx)),
+        upcoming: comingCharges(all, await currentBills(ctx.read, today(ctx)), today(ctx), days),
       };
     },
   },

@@ -227,6 +227,8 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
     pages = await store.pages(file.bytes, file.name);
   } catch (err) {
     if (options.onlyFinancial) return { file: file.name, status: "skipped", message: `Couldn't read text: ${(err as Error).message}`, unread: err instanceof NoPdfReader ? "no_reader" : "failed" };
+    // Kept without its text it would be a nameless file, and a copy of itself once there is a reader.
+    if (err instanceof NoPdfReader) return { file: file.name, status: "error", message: err.message };
     pages = [];
   }
   const read = pages.some((p) => p.trim()) ? await readDocument(pages, file.name) : { parsed: null, error: null };

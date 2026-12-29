@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type CoreDeps, createMemoryArchive, createMemorySecretStore, createWasmDriver, type DocumentStore, migrate, NoPdfReader } from "@finance-hub/core";
+import { type CoreDeps, createMemoryArchive, createMemorySecretStore, createWasmDriver, type DocumentStore, migrate, NoPdfReader, processInbox } from "@finance-hub/core";
 import initSqlJs from "sql.js";
 import { describe, expect, it } from "vitest";
 import { importDocumentPaths } from "../src/documents.ts";
@@ -29,7 +29,7 @@ async function setup() {
   let n = 0;
   const deps: CoreDeps = { db, secrets: createMemorySecretStore({}), archive: createMemoryArchive(), now: () => new Date("2026-10-15T12:00:00Z"), newId: () => `id-${++n}`, documents };
   const scan = async () => (await importDocumentPaths(deps, [downloads], { keep: "financial", depth: 2, seenFile: join(root, "scan.json") })).outcomes;
-  return { reader, scan, downloads };
+  return { reader, scan, downloads, deps };
 }
 
 describe("a PDF in Downloads that couldn't be read", () => {
@@ -52,6 +52,27 @@ describe("a PDF in Downloads that couldn't be read", () => {
     expect(await scan()).toEqual([]);
     writeFileSync(join(downloads, "w2.pdf"), "%PDF-1.4 made up, saved again");
     expect(await scan()).toMatchObject([{ status: "imported" }]);
+  });
+
+  it("waits in the inbox, with one alert, when there's nothing to read it with", async () => {
+    const { reader, deps } = await setup();
+    const waiting = new Map([["w2.pdf", new TextEncoder().encode("%PDF-1.4 made up")]]);
+    deps.inbox = {
+      list: async () => [...waiting].map(([name, bytes]) => ({ name, bytes })),
+      put: async (name) => name,
+      archive: async (name) => void waiting.delete(name),
+      discard: async (name) => void waiting.delete(name),
+    };
+    const alerts = () => deps.db.all("SELECT message FROM alerts WHERE kind = 'import' AND dismissed_at IS NULL");
+    reader.fails = new NoPdfReader("pdftotext isn't installed (brew install poppler)");
+    await processInbox(deps);
+    await processInbox(deps);
+    expect([...waiting.keys()]).toEqual(["w2.pdf"]);
+    expect(await alerts()).toEqual([{ message: "w2.pdf: pdftotext isn't installed (brew install poppler)" }]);
+    reader.fails = null;
+    expect(await processInbox(deps)).toMatchObject([{ status: "document", document: { status: "imported", kind: "w2" } }]);
+    expect(waiting.size).toBe(0);
+    expect(await alerts()).toEqual([]);
   });
 
   it("is retried inside a zip too", async () => {
