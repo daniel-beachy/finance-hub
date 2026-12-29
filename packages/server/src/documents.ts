@@ -23,6 +23,7 @@ import {
   looksLikeVenmoStatementName,
   isTaxSummaryCsv,
   isXlsx,
+  NoPdfReader,
   readXlsx,
   sheetsToPages,
 } from "@finance-hub/core";
@@ -32,6 +33,8 @@ const run = promisify(execFile);
 /** Largest PDF the scan reads, and the largest zip it opens. */
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
 export const MAX_ZIP_BYTES = 200 * 1024 * 1024;
+/** How many scans try a file that can't be read before leaving it alone. */
+const READ_TRIES = 3;
 
 /** launchd's PATH is short, so look where Homebrew puts poppler too. */
 function findTool(name: string): string | null {
@@ -52,7 +55,7 @@ export function createDocumentStore(dir: string): DocumentStore {
       if (isTaxSummaryCsv(filename) && !isPdf(bytes)) return [new TextDecoder().decode(bytes)];
       if (!isPdf(bytes)) return [];
       const pdftotext = findTool("pdftotext");
-      if (!pdftotext) throw new Error("pdftotext isn't installed (brew install poppler)");
+      if (!pdftotext) throw new NoPdfReader("pdftotext isn't installed (brew install poppler)");
       const tmp = await mkdtemp(join(tmpdir(), "fh-doc-"));
       try {
         const file = join(tmp, "in.pdf");
@@ -198,12 +201,14 @@ export async function importDocumentPaths(deps: CoreDeps, paths: string[], optio
   }
   for (const c of candidates) {
     const stamp = `${c.size}:${Math.round(c.mtimeMs)}`;
-    if (seen[c.path] === stamp) continue;
+    const before = seen[c.path];
+    if (before === stamp) continue;
     const isZip = /\.zip$/i.test(c.path);
     if (c.size > (isZip ? MAX_ZIP_BYTES : MAX_DOCUMENT_BYTES)) {
       seen[c.path] = stamp;
       continue;
     }
+    const already = result.outcomes.length;
     try {
       if (isZip) {
         // A zip's contents were found, not named: only a hint on the zip itself keeps them all.
@@ -218,7 +223,11 @@ export async function importDocumentPaths(deps: CoreDeps, paths: string[], optio
           result.outcomes.push(await importOrderExport(deps, file, await unzippedOrderFiles(c.path), { dryRun: options.dryRun }));
         } else result.outcomes.push(await importDocument(deps, { name: basename(c.path), bytes, source: options.source ?? dirname(c.path) }, docOptions(c)));
       }
-      if (!options.dryRun) seen[c.path] = stamp;
+      const unread = result.outcomes.slice(already).flatMap((o) => (o.status === "skipped" && o.unread ? [o.unread] : []));
+      // With no PDF reader the file waits for one. A file that fails to read gets a few tries.
+      if (unread.includes("no_reader")) continue;
+      const tried = before?.startsWith(`${stamp} tried `) ? Number(before.split(" tried ")[1]) + 1 : 1;
+      seen[c.path] = unread.length && tried < READ_TRIES ? `${stamp} tried ${tried}` : stamp;
     } catch (err) {
       result.outcomes.push({ file: basename(c.path), status: "error", message: (err as Error).message });
     }

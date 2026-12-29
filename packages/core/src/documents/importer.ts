@@ -19,7 +19,7 @@ import { setTaxSplit } from "../mutations.ts";
 import { parseTaxSplit } from "../wealth.ts";
 import { saveStockAwards } from "../equity.ts";
 import { isXlsx } from "../util/xlsx.ts";
-import { type DocumentKind, DocumentParseError, type DocumentParser, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
+import { type DocumentKind, DocumentParseError, type DocumentParser, NoPdfReader, type ParsedDocument, type ParsedPaycheck, type ParsedSsStatement } from "./types.ts";
 
 /** In detection order. Anything no parser reads may still be recognized by `classifyDocument`. */
 export const DOCUMENT_PARSERS: DocumentParser[] = [stockAwardsParser, retirementStatementParser, taxFormParser, yearEndStatementParser, paystubParser, ssStatementParser, benefitsParser];
@@ -60,7 +60,14 @@ export type DocumentOutcome =
       similar_to?: SimilarDocument;
     }
   | { file: string; status: "duplicate"; document_id: string; title: string }
-  | { file: string; status: "skipped"; message: string; text_preview?: string }
+  | {
+      file: string;
+      status: "skipped";
+      message: string;
+      text_preview?: string;
+      /** Nobody read it, so it says nothing about the file: there was no PDF reader, or reading failed. */
+      unread?: "no_reader" | "failed";
+    }
   | { file: string; status: "error"; message: string; document_id?: string }
   | {
       /** A preview: what importing would do, with nothing written. */
@@ -219,7 +226,7 @@ export async function importDocument(deps: CoreDeps, file: DocumentFile, options
   try {
     pages = await store.pages(file.bytes, file.name);
   } catch (err) {
-    if (options.onlyFinancial) return { file: file.name, status: "skipped", message: `Couldn't read text: ${(err as Error).message}` };
+    if (options.onlyFinancial) return { file: file.name, status: "skipped", message: `Couldn't read text: ${(err as Error).message}`, unread: err instanceof NoPdfReader ? "no_reader" : "failed" };
     pages = [];
   }
   const read = pages.some((p) => p.trim()) ? await readDocument(pages, file.name) : { parsed: null, error: null };
