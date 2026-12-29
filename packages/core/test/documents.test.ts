@@ -3,6 +3,7 @@ import {
   type CoreDeps,
   claimFactor,
   classifyDocument,
+  computeFederalTax,
   type DocumentStore,
   earnerFromPayroll,
   estimateSocialSecurity,
@@ -17,6 +18,7 @@ import {
   processInbox,
   remainingPayDates,
   savingsFromPayroll,
+  taxDefaults,
 } from "../src/index.ts";
 import { makeDeps } from "./helpers.ts";
 
@@ -128,6 +130,17 @@ describe("pay stub parser", () => {
     expect(lineKind("Stock Award Income", "Earnings")).toBe("stock");
     expect(lineKind("Stock Award Taxes Offset", "Other")).toBe("offset");
     expect(lineKind("Imputed Life Ins", "Other Benefits and Information")).toBe("imputed");
+  });
+
+  it("tells life insurance paid out of the check from the employer's cover, which is taxed", () => {
+    expect(lineKind("Voluntary Life Insurance", "After-Tax Deductions")).toBe("other_deduction");
+    expect(lineKind("Spouse Life Ins", "Deductions")).toBe("other_deduction");
+    expect(lineKind("Voluntary Life Insurance", "Benefits", true)).toBe("other_deduction");
+    expect(lineKind("Life Insurance", "Before-Tax Deductions")).toBe("health"); // off taxable pay, like the other premiums there
+    for (const section of ["Earnings", "Benefits", "Other Benefits and Information"]) expect(lineKind("Group Term Life", section)).toBe("imputed");
+    expect(lineKind("GTL", "Other Benefits and Information")).toBe("imputed");
+    expect(lineKind("Imputed Life Ins", "Deductions", true)).toBe("imputed");
+    expect(lineKind("Group Term Life", "Earnings", true)).toBe("imputed"); // a correction
   });
 });
 
@@ -364,6 +377,19 @@ describe("a year of pay from odd stubs", () => {
     const y = await year("2026-12-31");
     expect(y.ytd).toEqual({ regular: 250_000, "401k_pretax": 20_000, federal_tax: 40_000, "401k_match": 15_000 });
     expect(y.per_period.regular).toBe(250_000);
+  });
+
+  it.each([["After-Tax Deductions"], ["Benefits"]])("leaves life insurance paid under %s out of taxable pay, and counts the employer's cover", async (section) => {
+    const page = stub({ date: "12/31/2026", regular: "4,000.00", regularYtd: "96,000.00", fed: "400.00-", fedYtd: "9,600.00-", net: "2,844.00", adv: "000000103", taxableYtd: "91,320.00" })
+      .replace("2,000.00-", "4,800.00-")
+      .replace("Benefits".padEnd(20), section.padEnd(20))
+      .replace("HSA EE Contribution", "Voluntary Life Ins ");
+    const lines = [...parseStubPage(page)!.lines, { kind: lineKind("Group Term Life", "Other Benefits and Information"), label: "Group Term Life", current_cents: 500, ytd_cents: 12_000 }];
+    expect(lines.find((l) => l.label === "Voluntary Life Ins")).toMatchObject({ section, current_cents: -5_000, ytd_cents: -50_000 });
+    await add("2026-12-31", lines.map((l) => [l.kind, l.label, l.current_cents, l.ytd_cents]));
+    // $96,000 less $4,800 of pre-tax 401(k), plus $120 for the employer's cover.
+    const { input } = await taxDefaults(deps.db, "2026-12-31");
+    expect(computeFederalTax(input!).income.wagesCents).toBe(9_132_000);
   });
 
   it("reads a stub that prints its deductions without a minus", async () => {
