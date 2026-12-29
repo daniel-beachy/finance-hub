@@ -260,6 +260,25 @@ describe("documents store", () => {
     expect(earnings[0]!.n).toBe(9);
   });
 
+  it("keeps the newest statement's earnings, whatever order the statements come in", async () => {
+    /** A statement whose record holds these years, in dollars. */
+    const statement = (date: string, years: Record<number, string>) => {
+      const rows = Object.entries(years).map(([y, d]) => `   ${y}              ${d}                        ${d}`);
+      return pdf([...SSA.split("\n").filter((l) => !/^ {3}20\d\d /.test(l)).map((l) => (l === "November 30, 2026" ? date : l === " Work Year     Taxed Social Security Earnings    Taxed Medicare Earnings" ? [l, ...rows].join("\n") : l))].join("\n"));
+    };
+    const record = async () => (await deps.db.all<{ year: number; ss_cents: number; medicare_cents: number }>("SELECT year, ss_cents, medicare_cents FROM ss_earnings ORDER BY year")).map((r) => [r.year, r.ss_cents / 100, r.medicare_cents / 100]);
+    await importDocument(deps, { name: "2026.pdf", bytes: statement("November 30, 2026", { 2023: "$70,000", 2024: "$100,000" }) });
+    await importDocument(deps, { name: "2023.pdf", bytes: statement("November 30, 2023", { 2021: "$48,000", 2022: "$55,000", 2023: "$61,000" }) });
+    // The older one still fills in years the newest leaves out.
+    expect(await record()).toEqual([[2021, 48_000, 48_000], [2022, 55_000, 55_000], [2023, 70_000, 70_000], [2024, 100_000, 100_000]]);
+    // One in between corrects the older one's years, and none of the newest's.
+    await importDocument(deps, { name: "2025.pdf", bytes: statement("November 30, 2025", { 2022: "$60,000", 2023: "$69,000", 2024: "$62,000" }) });
+    expect(await record()).toEqual([[2021, 48_000, 48_000], [2022, 60_000, 60_000], [2023, 70_000, 70_000], [2024, 100_000, 100_000]]);
+    // A newer one corrects them all.
+    await importDocument(deps, { name: "2027.pdf", bytes: statement("November 30, 2027", { 2023: "$71,000", 2024: "$101,000" }) });
+    expect(await record()).toEqual([[2021, 48_000, 48_000], [2022, 60_000, 60_000], [2023, 71_000, 71_000], [2024, 101_000, 101_000]]);
+  });
+
   it("fills the Plan from stubs and the statement", async () => {
     await importDocument(deps, { name: "ssa.pdf", bytes: pdf(SSA) });
     const sep = stub({ date: "09/30/2026", regular: "4,000.00", regularYtd: "36,000.00", fed: "400.00-", fedYtd: "3,600.00-", net: "2,844.00", adv: "000000100", taxableYtd: "33,750.00" });
