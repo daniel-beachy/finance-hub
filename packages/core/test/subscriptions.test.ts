@@ -245,6 +245,22 @@ describe("trials that turned paid", () => {
     expect((await listAlerts(deps.db)).filter((a) => ["price_increase", "new_subscription"].includes(a.kind))).toEqual([]);
   });
 
+  it("doesn't come back as a price increase once it's old news, but a later rise is one", async () => {
+    await monthly("Pageturner", "05", "2026-03", "2026-05", -100, { category: "software.subscriptions" });
+    await charge("2026-06-05", -1199, "Pageturner", { category: "software.subscriptions" });
+    setDay("2026-06-10");
+    const [trial] = await raised();
+    expect(trial!.title).toBe("Pageturner went from a $1 first price to $11.99");
+    await updateFinding(deps, trial!.id, { status: "dismissed" });
+    await monthly("Pageturner", "05", "2026-07", "2026-09", -1199, { category: "software.subscriptions" });
+    setDay("2026-09-10");
+    expect(await titles()).toEqual([]);
+    expect((await listAlerts(deps.db)).filter((a) => a.kind === "price_increase")).toEqual([]);
+    await monthly("Pageturner", "05", "2026-10", "2026-11", -1399, { category: "software.subscriptions" });
+    setDay("2026-11-10");
+    expect(await titles()).toEqual(["Pageturner went up from $11.99 to $13.99 a month"]);
+  });
+
   it("is quiet about a bigger plan, a shop, a day pass years ago and purchases", async () => {
     // One person's plan became a family's.
     await charge("2026-10-08", -1199, "Tunebox");

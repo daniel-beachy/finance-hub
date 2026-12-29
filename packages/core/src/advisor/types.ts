@@ -32,6 +32,8 @@ export interface WatchResult {
   findings: Watched[];
   /** What it couldn't watch and why, such as a tax year with no figures on file. */
   gaps?: string[];
+  /** Keys of alerts it knows to be wrong or old news, with no finding in their place. */
+  quiet?: string[];
 }
 
 /**
